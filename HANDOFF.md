@@ -9,10 +9,10 @@
 
 **可回退落点**：改造前从 `main` 新建分支 **`feat/ai-consult`**，`main` 保持 2026-11-24 状态（最新提交 `2aef7a9`），**未推送**。仓库根用户提供的 `单轮对话问题解决.pdf` / `多轮对话改造.pdf` / `ai-consult.html` 未改动，只是参考材料。
 
-- **构建层**：`pom.xml` 父版本 Boot 4.0.8 → **3.5.9**，webmvc starter/test → `starter-web` / `starter-test`，Lombok `annotationProcessor` → `provided`，MyBatis starter 4.0.1 → 3.0.5，新增 `spring-ai-alibaba-starter-dashscope:1.1.2.1`；`application.properties` 新增 `spring.ai.dashscope.api-key=${DASH_SCOPE_API_KEY:sk-local-placeholder}` 与 `model=qwen-plus`（占位值保证无 Key 也能编译/测试，真实调用需设环境变量并重启）。
+- **构建层**：`pom.xml` 父版本 Boot 4.0.8 → **3.5.9**，webmvc starter/test → `starter-web` / `starter-test`，Lombok `annotationProcessor` → `provided`，MyBatis starter 4.0.1 → 3.0.5，新增 `spring-ai-starter-model-openai:1.1.2`；`application.properties` 新增 `spring.ai.openai.api-key=${AI_API_KEY:sk-local-placeholder}`、`base-url=https://www.anzhiyu.com`、`chat.options.model=${AI_MODEL:deepseek-v4.1-flash-1017}`。用户提供的网关是 **OpenAI 兼容协议**，只允许 `deepseek-v4.1-flash-1017`（`qwen-plus` 返回 `API_KEY_MODEL_NOT_ALLOWED`），故未采用指导书里的 DashScope starter。占位 Key 保证无 Key 也能编译/测试。
 - **代码层**：新增 `domain/Result.java`（从 `bak/jsj2434-20261103-100731` 恢复）、`service/ChatTurn.java`、`service/AiConsultService.java`（单轮重载 + `.system()`/`.messages()` 拼装 + 最近 12 条截断）、`controller/AiConsultController.java`（页面 + POST/GET 接口 + 局部 `@ExceptionHandler`）；`WebAuthConfig` 放行 `/ai-consult` 与 `/api/public/**`，CSRF 仍关闭。
 - **模板**：新增 `templates/ai-consult.html`，基于用户给的参考文件；补 CSRF meta + fetch 请求头、先取文本再解析响应、`json.msg || json.error || HTTP` 兜底、错误轮次不进历史、`.slice(-12)` 与后端对齐，返回首页链接由不存在的 `/dashboard` 改为 `/`。
-- **测试**：Boot 3 的 `AutoConfigureMockMvc` 导入包变更；`SecurityConfigTests` 两条重定向断言改为 `redirectedUrlPattern("**/login")`（Boot 3.5 输出绝对 URL，Boot 4 输出相对 URL，语义不变）。新增 3 个测试类共 12 个用例，全部用桩 `ChatModel`，不调百炼。
+- **测试**：Boot 3 的 `AutoConfigureMockMvc` 导入包变更；`SecurityConfigTests` 两条重定向断言改为 `redirectedUrlPattern("**/login")`（Boot 3.5 输出绝对 URL，Boot 4 输出相对 URL，语义不变）。新增 3 个测试类共 12 个用例，全部用桩 `ChatModel`，不调远端网关。
 
 ### 实跑验证（2026-12-01，本机）
 
@@ -25,7 +25,19 @@
   POST 带症状（无 Key）→ {"code":500,"msg":"AI 服务调用失败：HTTP 401 ...","data":null}
 ```
 
-无 Key 的 401 也返回 `Result` 结构，证明前端不会再读到 `undefined`；设置真实 `DASH_SCOPE_API_KEY` 后同一接口应返回分诊建议。冒烟实例已停止，8083 已释放。
+无 Key 的错误也返回 `Result` 结构，证明前端不会再读到 `undefined`。冒烟实例已停止，8083 已释放。
+
+### 真实网关三轮实测（2026-12-01，用用户提供的 Key）
+
+Key 只在启动进程的环境变量 `AI_API_KEY` 中使用，**未写入任何仓库文件**，测试后已清理临时文件。
+
+| 轮次 | 请求 | 模型返回（摘录） |
+| --- | --- | --- |
+| 1 | 头痛发烧三天，该看什么科？history=[] | 「请问您的年龄？另外，除了头痛发烧，有没有脖子发硬、恶心呕吐或身上起皮疹？」→ 首轮按提示词先追问，不给科室 |
+| 2 | 没有咳嗽，但有点恶心；带上第 1 轮 history | 「了解，还有点恶心。还想确认两点：您的年龄是多少？另外有没有脖子发硬、低头困难的情况？」→ 承接上文，未把首轮信息当新问题 |
+| 3 | 28 岁、无脖子发硬、无皮疹；带上前 2 轮 history | 给出「发热门诊或感染科 / 神经内科」+ 就医注意事项 + 「本建议仅供参考，不能替代医生诊断」 |
+
+三轮均 `{"code":200,...}`，证明 `.messages()` 拼装、角色区分和「先追问后建议」在真实模型上生效。切换为 OpenAI 兼容 starter 后复跑全量仍为 **35/35 / BUILD SUCCESS**。
 
 ### 回退步骤
 
@@ -35,10 +47,10 @@
 
 ### 风险与待办
 
-1. `/api/public/**` 匿名可调且 CSRF 关闭，任何人都能消耗百炼额度；生产delivery 前必须加认证/限流或恢复 token 校验（材料里的「临时放行」只适合演示）。
+1. `/api/public/**` 匿名可调且 CSRF 关闭，任何人都能消耗模型网关额度；交付前必须加认证/限流或恢复 token 校验（材料里的「临时放行」只适合演示）。
 2. Boot 降级影响全项目：Security 7 → 6、MyBatis starter 4.0.1 → 3.0.5，已跑通 35 测试但换环境需重新验证。
 3. Vue 3 仍走 CDN，问诊页需要联网才能交互（项目其余页面全离线）；失败时有明确提示而非白屏。
-4. 真实模型链路（有效 Key + qwen-plus）本机未验证，因为环境变量 `DASH_SCOPE_API_KEY` 未设置；桩模型已覆盖消息拼装与错误处理。
+4. 真实模型链路已用用户提供的 Key 验证通过（见上表）；但该 Key 只在测试进程中使用，换机器/重启后需在环境变量里重新设置 `AI_API_KEY`，否则会退回占位值并报 401。若网关模型权限变化，用 `AI_MODEL` 覆盖模型名。
 
 ## 一句话现状
 
