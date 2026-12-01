@@ -3,10 +3,47 @@
 > 本节是最新状态，优先于下面所有历史章节。
 > 历史章节从「2026-11-03 覆盖事件」起保留供追溯，其中**状态类描述已不再准确**，不要据此操作。
 
+## 0-新6. 本次改动（2026-12-01）：智能问诊接入 + 多轮对话（在功能分支上，未推送）
+
+按用户提供的《单轮对话问题解决.pdf》《多轮对话改造.pdf》和 `ai-consult.html`，在 `jsj2434` 上落地智能预问诊：修复 `出错了：undefined` 的前后端契约问题，并实现前端回传 history 的多轮追问。
+
+**可回退落点**：改造前从 `main` 新建分支 **`feat/ai-consult`**，`main` 保持 2026-11-24 状态（最新提交 `2aef7a9`），**未推送**。仓库根用户提供的 `单轮对话问题解决.pdf` / `多轮对话改造.pdf` / `ai-consult.html` 未改动，只是参考材料。
+
+- **构建层**：`pom.xml` 父版本 Boot 4.0.8 → **3.5.9**，webmvc starter/test → `starter-web` / `starter-test`，Lombok `annotationProcessor` → `provided`，MyBatis starter 4.0.1 → 3.0.5，新增 `spring-ai-alibaba-starter-dashscope:1.1.2.1`；`application.properties` 新增 `spring.ai.dashscope.api-key=${DASH_SCOPE_API_KEY:sk-local-placeholder}` 与 `model=qwen-plus`（占位值保证无 Key 也能编译/测试，真实调用需设环境变量并重启）。
+- **代码层**：新增 `domain/Result.java`（从 `bak/jsj2434-20261103-100731` 恢复）、`service/ChatTurn.java`、`service/AiConsultService.java`（单轮重载 + `.system()`/`.messages()` 拼装 + 最近 12 条截断）、`controller/AiConsultController.java`（页面 + POST/GET 接口 + 局部 `@ExceptionHandler`）；`WebAuthConfig` 放行 `/ai-consult` 与 `/api/public/**`，CSRF 仍关闭。
+- **模板**：新增 `templates/ai-consult.html`，基于用户给的参考文件；补 CSRF meta + fetch 请求头、先取文本再解析响应、`json.msg || json.error || HTTP` 兜底、错误轮次不进历史、`.slice(-12)` 与后端对齐，返回首页链接由不存在的 `/dashboard` 改为 `/`。
+- **测试**：Boot 3 的 `AutoConfigureMockMvc` 导入包变更；`SecurityConfigTests` 两条重定向断言改为 `redirectedUrlPattern("**/login")`（Boot 3.5 输出绝对 URL，Boot 4 输出相对 URL，语义不变）。新增 3 个测试类共 12 个用例，全部用桩 `ChatModel`，不调百炼。
+
+### 实跑验证（2026-12-01，本机）
+
+```
+改造前基线：Boot 4.0.8，Tests run: 23, Failures: 0 / BUILD SUCCESS
+改造后全量：.\mvnw.cmd -B -o clean test → Tests run: 35, Failures: 0, Errors: 0 / BUILD SUCCESS
+冒烟（8080 被别的 java 进程占用，故用 --server.port=8083）：
+  GET  /ai-consult                       → HTTP 200，含 CSRF meta
+  POST /api/public/ai/consult {"symptom":""} → {"code":500,"msg":"症状描述不能为空","data":null}
+  POST 带症状（无 Key）→ {"code":500,"msg":"AI 服务调用失败：HTTP 401 ...","data":null}
+```
+
+无 Key 的 401 也返回 `Result` 结构，证明前端不会再读到 `undefined`；设置真实 `DASH_SCOPE_API_KEY` 后同一接口应返回分诊建议。冒烟实例已停止，8083 已释放。
+
+### 回退步骤
+
+1. 一键回退到改造前：在仓库根执行 `git checkout main`（所有改动都在 `feat/ai-consult` 分支且已提交，切回 main 即整树恢复；未推送，不影响远端）。
+2. 再次启用：`git checkout feat/ai-consult`。
+3. 若只想撤回其中一类改动，可按提交拆分处理；根目录下用户提供的三个参考文件不在提交内，不会被回退影响。
+
+### 风险与待办
+
+1. `/api/public/**` 匿名可调且 CSRF 关闭，任何人都能消耗百炼额度；生产delivery 前必须加认证/限流或恢复 token 校验（材料里的「临时放行」只适合演示）。
+2. Boot 降级影响全项目：Security 7 → 6、MyBatis starter 4.0.1 → 3.0.5，已跑通 35 测试但换环境需重新验证。
+3. Vue 3 仍走 CDN，问诊页需要联网才能交互（项目其余页面全离线）；失败时有明确提示而非白屏。
+4. 真实模型链路（有效 Key + qwen-plus）本机未验证，因为环境变量 `DASH_SCOPE_API_KEY` 未设置；桩模型已覆盖消息拼装与错误处理。
+
 ## 一句话现状
 
 主项目是 **`jsj2434/`**，其余工程已归档到 `archive/`；**`hospital-registration/`** 是 2026-11-13 新增的实验二独立子项目（:8082，39 测试，已提交推送，详见其自身文档）。
-**2026-11-17 在 jsj2434 补全 Spring Security 7 认证改造**；**2026-11-20 把认证来源换成老师给的 1117 样本 `sys_user` 三表**；**2026-11-24 登录统一到 Spring Security，并抽取三角色公共页头**。前两批已由 `dada1ba` / `d9ab55b` 提交推送，最后一批见 0-新5。测试基线 23/23。
+**2026-11-17 在 jsj2434 补全 Spring Security 7 认证改造**；**2026-11-20 把认证来源换成老师给的 1117 样本 `sys_user` 三表**；**2026-11-24 登录统一到 Spring Security，并抽取三角色公共页头**。**2026-12-01 在分支 `feat/ai-consult` 接入智能问诊（Boot 降到 3.5.9，测试 35/35）**。前两批已由 `dada1ba` / `d9ab55b` 提交推送，最后一批见 0-新5；智能问诊批次仅本地提交、未推送，回退见 0-新6。
 
 ## 0-新5. 本次改动（2026-11-24 晚）：统一三角色页面导航
 

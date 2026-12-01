@@ -3,7 +3,7 @@ package com.zjsru;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
@@ -55,7 +56,9 @@ public class SecurityConfigTests {
     public void protectedRouteRedirectsToLoginWhenAnonymous() throws Exception {
         mockMvc.perform(get("/departmentList"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("/login"));
+                // Boot 3.5 的 Security 输出绝对 URL（http://localhost/login），Boot 4 输出相对 /login；
+                // 用模式断言兼容两者，断言的语义（落到登录页）不变。
+                .andExpect(redirectedUrlPattern("**/login"));
     }
 
     // 正确账号密码：POST /login 登录成功，重定向到 /selectAllUsers
@@ -193,7 +196,7 @@ public class SecurityConfigTests {
 
         mockMvc.perform(get("/departmentList").session(session))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("/login"));
+                .andExpect(redirectedUrlPattern("**/login"));
     }
 
     // 登录页把 ?error / ?logout 翻译成可见提示，而不是只改 URL

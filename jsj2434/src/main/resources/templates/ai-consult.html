@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<!--
+  智能预问诊：Thymeleaf + Vue 3（多轮追问版）
+  分工：
+    - Thymeleaf：服务端渲染页面骨架，并通过 th:inline 把接口地址注入 JS；
+    - Vue 3：接管全部交互——v-model 绑定输入、v-for 渲染对话、methods 里发请求；
+    - formatAiText()：把 AI 返回的纯文本格式化成结构化 HTML。
+  多轮原理：模型没有记忆，每轮把"历史问答 + 本轮输入"一起发给后端。
+  后端由 AiConsultController 接收 POST /api/public/ai/consult 返回 Result<String>。
+
+  单轮故障修复点（见《单轮对话问题解决.pdf》）：
+    1. head 暴露 CSRF token/头名，fetch 真正带上请求头；
+    2. 响应先取文本再解析，非 JSON / 登录失效 / 容器错误结构都有可读提示；
+    3. 后端 @ExceptionHandler 兜底，保证业务异常也返回 Result{code,msg,data}。
+-->
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- CSRF 只是"放在页面上"，真正发送靠下面脚本读取并写入请求头。
+         当前项目 CSRF 关闭，_csrf 为 null，这里用三元表达式避免模板取值报错。 -->
+    <meta name="_csrf" th:content="${_csrf != null ? _csrf.token : ''}">
+    <meta name="_csrf_header" th:content="${_csrf != null ? _csrf.headerName : ''}">
+    <title th:text="${pageTitle}">智能预问诊助手</title>
+    <style>
+        [v-cloak] { display: none; }
+        body { font-family: "Microsoft YaHei", sans-serif; margin: 0; background: #f2f6fb; }
+        .wrap { max-width: 760px; margin: 40px auto; background: #fff; border-radius: 12px;
+                box-shadow: 0 4px 20px rgba(0,0,0,.08); overflow: hidden; }
+        h1 { margin: 0; padding: 18px 24px; background: #2b7c78; color: #fff; font-size: 20px; }
+        .tip { padding: 10px 24px; color: #888; font-size: 13px; background: #fafafa; }
+        .back { display: inline-block; margin: 14px 24px 0; color: #2b7c78; font-size: 14px; text-decoration: none; }
+        .back:hover { text-decoration: underline; }
+        #msgs { height: 420px; overflow-y: auto; padding: 20px 24px; box-sizing: border-box; }
+        .empty { color: #aaa; text-align: center; margin: 120px 0; font-size: 14px; }
+        .msg { margin-bottom: 16px; line-height: 1.7; }
+        .msg b { display: block; font-size: 13px; color: #2b7c78; margin-bottom: 4px; }
+        .msg.ai b { color: #c0392b; }
+        .msg .bubble { background: #f5f7fa; padding: 10px 14px; border-radius: 8px; white-space: pre-wrap; }
+        .msg.ai .bubble { background: #eef7f6; }
+
+        /* 前端格式化后的样式 */
+        .ai-answer p { margin: 6px 0; }
+        .ai-answer ul { margin: 8px 0; padding-left: 22px; }
+        .ai-answer li { margin: 4px 0; }
+        .ai-answer .dept { color: #0f6e56; font-weight: 500; }
+        .ai-answer .urgent { color: #c0392b; font-weight: 500; }
+        .ai-answer .disclaimer {
+            margin-top: 12px; padding-top: 8px; border-top: 1px dashed #ddd;
+            color: #aaa; font-size: 12px;
+        }
+        .bar { display: flex; border-top: 1px solid #eee; padding: 14px 24px; gap: 10px; align-items: stretch; }
+        textarea { flex: 1; resize: none; height: 56px; padding: 10px; border: 1px solid #ddd;
+                   border-radius: 8px; font-family: inherit; font-size: 14px; }
+        button { padding: 0 24px; background: #2b7c78; color: #fff; border: none;
+                 border-radius: 8px; font-size: 15px; cursor: pointer; white-space: nowrap; }
+        button.ghost { background: #fff; color: #2b7c78; border: 1px solid #2b7c78; padding: 0 16px; }
+        button:disabled { background: #aaa; color: #fff; border-color: #aaa; cursor: not-allowed; }
+        .load-fail { margin: 40px auto; max-width: 600px; padding: 20px; background: #fff;
+                     border-radius: 10px; color: #c0392b; text-align: center; }
+    </style>
+</head>
+<body>
+
+<!-- Vue 挂载点：v-cloak 防止 Vue 初始化前的闪烁 -->
+<div id="app" class="wrap" v-cloak>
+    <h1 th:text="${pageTitle}">智能预问诊助手</h1>
+    <div class="tip" th:text="${tip}">输入症状描述</div>
+    <a class="back" href="/">← 返回首页</a>
+
+    <!-- 对话列表：v-for 渲染，空状态用 v-if -->
+    <div id="msgs" ref="msgs">
+        <div v-if="messages.length === 0" class="empty">{{ emptyTip }}</div>
+        <div v-for="(m, i) in messages" :key="i" class="msg" :class="{ ai: m.who === 'ai' }">
+            <b>{{ m.who === 'me' ? '我' : 'AI 预问诊助手' }}</b>
+            <div class="bubble" v-html="m.html"></div>
+        </div>
+    </div>
+
+    <!-- 输入区：v-model 双向绑定，@keydown/@click 触发 send -->
+    <div class="bar">
+        <textarea v-model="symptom" @keydown.enter.exact.prevent="send"
+                  :placeholder="messages.length === 0 ? '请描述您的主要症状……' : '请回答助手的问题……'"></textarea>
+        <button class="ghost" @click="reset" :disabled="loading || messages.length === 0">新咨询</button>
+        <button @click="send" :disabled="loading || !symptom.trim()">
+            {{ loading ? '思考中…' : '发送' }}
+        </button>
+    </div>
+</div>
+
+<!-- Vue 3 走 CDN 引入：避免改动后端 SecurityConfig 去放行本地静态 js -->
+<script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+<script th:inline="javascript">
+/*<![CDATA[*/
+// 若 CDN 加载失败，给个明确提示，而不是白屏
+if (typeof Vue === 'undefined') {
+    document.getElementById('app').outerHTML =
+        '<div class="load-fail">Vue 加载失败，请检查网络后刷新页面。</div>';
+} else {
+    // Thymeleaf 把服务端变量注入到 JS，接口地址不用写死
+    const API_URL = /*[[${apiUrl}]]*/ '/api/public/ai/consult';
+    const SERVER_EMPTY_TIP = /*[[${emptyTip}]]*/ '还没有对话，请在下方输入症状开始咨询……';
+
+    // 读取页面里的 CSRF 信息；项目关闭 CSRF 时两者为空，不会附加请求头
+    const CSRF_TOKEN = (document.querySelector('meta[name="_csrf"]') || {}).content || '';
+    const CSRF_HEADER = (document.querySelector('meta[name="_csrf_header"]') || {}).content || '';
+    const MAX_HISTORY = 12;   // 与后端 AiConsultService.MAX_HISTORY_MESSAGES 保持一致
+
+    const { createApp } = Vue;
+
+    createApp({
+        // 所有响应式状态集中在 data
+        data() {
+            return {
+                symptom: '',      // 输入框内容（v-model 绑定）
+                messages: [],     // 对话列表：{ who, text 原文, html 展示, ok 是否成功轮次 }
+                loading: false,   // 是否正在等模型返回
+                emptyTip: SERVER_EMPTY_TIP
+            };
+        },
+
+        methods: {
+            escapeHtml(s) {
+                return String(s).replace(/[&<>"']/g, c => ({
+                    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+                }[c]));
+            },
+
+            /**
+             * 前端格式化：把 AI 返回的纯文本转成结构化 HTML。
+             * 格式化是"展示层"职责，放在前端；后端只给原始文本。
+             */
+            formatAiText(text) {
+                const raw = String(text == null ? '' : text);
+                // 拆出末尾免责声明，单独放到灰色小字区
+                let disclaimer = '';
+                let body = raw;
+                const dMatch = body.match(/[^\n]*(仅供参考|不能替代医生诊断)[^\n]*/);
+                if (dMatch) {
+                    disclaimer = dMatch[0].trim();
+                    body = body.replace(dMatch[0], '').trim();
+                }
+
+                const lines = body.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
+                let html = '<div class="ai-answer">';
+                let inList = false;
+                for (const line of lines) {
+                    // 列表项：- xxx / • xxx / 1. xxx
+                    const listMatch = line.match(/^(?:[-•*]|\d+[.、])\s*(.+)$/);
+                    if (listMatch) {
+                        if (!inList) { html += '<ul>'; inList = true; }
+                        let item = this.escapeHtml(listMatch[1]);
+                        // 科室名高亮：把"xxx科 / xxx门诊"包成绿色
+                        item = item.replace(/([\u4e00-\u9fa5]{2,8}(?:科|门诊|中心))/g, '<span class="dept">$1</span>');
+                        html += '<li>' + item + '</li>';
+                        continue;
+                    }
+                    if (inList) { html += '</ul>'; inList = false; }
+
+                    // 急症提示：含"急诊/立即就医"整行标红
+                    if (/急诊|立即就医|拨打120/.test(line)) {
+                        html += '<p class="urgent">' + this.escapeHtml(line) + '</p>';
+                    } else {
+                        html += '<p>' + this.escapeHtml(line) + '</p>';
+                    }
+                }
+                if (inList) html += '</ul>';
+                if (disclaimer) html += '<p class="disclaimer">' + this.escapeHtml(disclaimer) + '</p>';
+                html += '</div>';
+                return html;
+            },
+
+            // 统一错误展示：失败轮次 ok=false，text 为空，不会污染下一轮上下文
+            showError(reason) {
+                this.messages.push({
+                    who: 'ai', text: '', ok: false,
+                    html: this.escapeHtml('出错了：' + reason)
+                });
+            },
+
+            /**
+             * 把已成功的历史轮次组装成 [{role, content}]。
+             * 关键点 1：必须在追加本轮消息"之前"调用，否则本轮症状会被发两遍。
+             * 关键点 2：只传 ok 为 true 的轮次；报错文本不能进历史，
+             *           否则模型下一轮会学着说"出错了…"。
+             */
+            buildHistory() {
+                return this.messages
+                    .filter(m => m.ok && m.text)
+                    .slice(-MAX_HISTORY)   // 与后端上限一致，避免上下文无限增长
+                    .map(m => ({
+                        role: m.who === 'me' ? 'user' : 'assistant',
+                        content: m.text
+                    }));
+            },
+
+            // 发送消息：带上历史调 REST 接口，结果交给前端格式化
+            async send() {
+                const symptom = this.symptom.trim();
+                if (!symptom || this.loading) return;
+
+                // ① 先取历史（此时 messages 里还没有本轮输入）
+                const history = this.buildHistory();
+
+                // ② 再把本轮患者消息追加到界面，同时保存原文 text 供后续轮次使用
+                this.messages.push({ who: 'me', text: symptom, html: this.escapeHtml(symptom), ok: true });
+                this.symptom = '';
+                this.loading = true;
+
+                try {
+                    const resp = await fetch(API_URL, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...(CSRF_TOKEN && CSRF_HEADER ? { [CSRF_HEADER]: CSRF_TOKEN } : {})
+                        },
+                        body: JSON.stringify({ symptom: symptom, history: history })
+                    });
+
+                    // 会话失效时会 302 到登录页，返回 HTML；直接 resp.json() 会抛解析异常。
+                    // 先取文本再解析，并兼容容器级错误结构 {status,error,path}。
+                    const text = await resp.text();
+                    let json = null;
+                    try { json = JSON.parse(text); } catch (ignore) { json = null; }
+
+                    if (!json) {
+                        const reason = resp.url.indexOf('/login') >= 0
+                            ? '登录状态已失效，请重新登录后再试'
+                            : '返回内容不是 JSON（HTTP ' + resp.status + '）';
+                        this.showError(reason);
+                    } else if (resp.ok && json.code === 200) {
+                        this.messages.push({
+                            who: 'ai', text: json.data,
+                            html: this.formatAiText(json.data), ok: true
+                        });
+                    } else {
+                        this.showError(json.msg || json.error || ('HTTP ' + resp.status));
+                    }
+                } catch (e) {
+                    this.showError('请求失败：' + e.message);
+                } finally {
+                    this.loading = false;
+                }
+            },
+
+            // 开始新咨询：清空前端消息。后端无状态，无需清理服务端。
+            reset() {
+                if (this.loading) return;
+                this.messages = [];
+                this.symptom = '';
+            }
+        },
+
+        // 每次 DOM 更新后把对话区滚到底部（Vue 里不用手动操作 setTimeout）
+        updated() {
+            const box = this.$refs.msgs;
+            if (box) box.scrollTop = box.scrollHeight;
+        }
+    }).mount('#app');
+}
+/*]]>*/
+</script>
+</body>
+</html>

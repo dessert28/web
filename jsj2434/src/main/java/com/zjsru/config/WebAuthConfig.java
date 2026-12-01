@@ -52,8 +52,11 @@ public class WebAuthConfig {
                 .csrf(csrf -> csrf.disable())
                 .authorizeHttpRequests(auth -> auth
                         // 公开页面与静态资源
+                        // 智能问诊页与接口显式放行：匿名患者可用。注意 /api/public/** 谁都能调，
+                        // 会消耗 DashScope 额度，仅适合课程演示；生产环境应加登录/限流。
                         .requestMatchers(
                                 "/", "/toLogin", "/login", "/logout", "/forbidden",
+                                "/ai-consult", "/api/public/**",
                                 "/css/**", "/vendor/**", "/webjars/**",
                                 "/favicon.ico", "/error"
                         ).permitAll()

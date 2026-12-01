@@ -4,7 +4,8 @@
 
 包名 `com.zjsru`，端口 8080。
 
-- 技术栈：Spring Boot 4.0.8 · Java 21 · Thymeleaf · MyBatis · MySQL 8 · **Spring Security 7**
+- 技术栈：Spring Boot **3.5.9** · Java 21 · Thymeleaf · MyBatis · MySQL 8 · **Spring Security 6** · Spring AI Alibaba 1.1.2.1
+- 版本说明：为接入智能问诊，父版本从 4.0.8 降到 3.5.9（Spring AI Alibaba 1.1.2.x 只兼容 Boot 3.5.x）；webmvc 专用 starter/测试包换回 Boot 3 名字，MyBatis starter 4.0.1 → 3.0.5。回退见 [HANDOFF.md](../HANDOFF.md) 顶部「0-新6」节。
 - 演示账号：数据库 `sys_user` 三表里的 `admin` / `doctor` / `patient`，密码统一 `1234`（BCrypt），角色决定登录后的落点
 - 界面：Material Design（风格来源 [`archive/material-design-style-pack/`](../archive/material-design-style-pack/)），**全离线**，不依赖任何 CDN
 
@@ -12,10 +13,13 @@
 
 ```powershell
 $env:JAVA_HOME = 'D:\pc\.jdks\graalvm-jdk-21.0.7'
+$env:DASH_SCOPE_API_KEY = 'sk-你的百炼Key'   # 真实调用问诊接口前必须设置
 .\mvnw.cmd spring-boot:run      # http://localhost:8080/
 .\mvnw.cmd -B clean compile     # 编译验证
-.\mvnw.cmd -B clean test        # 23 个测试（1 上下文 + 7 Department + 15 Security），需 MySQL
+.\mvnw.cmd -B clean test        # 35 个测试（原 23 + 12 个问诊测试），需 MySQL
 ```
+
+> 不设 `DASH_SCOPE_API_KEY` 也能编译、启动和跑测试：`application.properties` 里的占位值只用于让上下文启动；真正调用会返回 `Result{code:500,msg:"AI 服务调用失败：HTTP 401 ..."}`，不会是 `undefined`。设置环境变量后需重启应用。
 
 前置条件：本机 MySQL 8 已启动，`localhost:3306`，账号 `root/root`，库 `mybatis` 已建好 `tb_users`、`doctor_info`、`doctor_department` 与认证用的 `sys_user`、`sys_role`、`sys_user_role` 表。全量建表 + 演示数据脚本在仓库根 [`mybatis.sql`](../mybatis.sql)（Navicat 导出，含数十张表），手动导入一次即可：
 
@@ -48,6 +52,9 @@ mysql -uroot -p < ..\mybatis.sql
 | POST | `/updateDoctor` | 动态更新（JSON），只更新传入字段；id 为空或无可用字段时返回 0 |
 | GET | `/queryDepartmentInfoAndDoctorsByDeptId?deptId=` | 科室 + 医生一对多关联查询（JSON）；`deptId` 缺失或不存在时返回空正文（200） |
 | GET | `/departmentList` | 渲染 `departmentList.html`，每个科室一张卡片 + 该科室医生表格 |
+| GET | `/ai-consult` | 智能预问诊页（Thymeleaf + Vue 3，匿名可访问） |
+| POST | `/api/public/ai/consult` | 问诊接口，请求体 `{symptom, history?}`，返回 `Result<String>`；`history` 是 `[{role,content}]`，最多回传最近 12 条 |
+| GET | `/api/public/ai/consult?symptom=` | 课堂演示入口，固定单轮（不带历史） |
 
 ## 代码结构
 
@@ -57,7 +64,9 @@ mysql -uroot -p < ..\mybatis.sql
 - `mapper/UserMapper.java` + `resources/mapper/UserMapper.xml`：注解 SQL 操作 `tb_users`，XML 的 `findByUsername` / `findRolesByUserId` 查 `sys_*` 三表做认证
 - `mapper/DoctorMapper.java` + `resources/mapper/DoctorMapper.xml`：MyBatis XML 映射，操作 `doctor_info`（`<where>` 条件、`<choose>` 单条件、`<set>` 动态更新、`<foreach>` 批量查询）
 - `mapper/DepartmentMapper.java` + `resources/mapper/DepartmentMapper.xml`：MyBatis XML 映射，`doctor_department` **LEFT JOIN** `doctor_info`，用 `<resultMap>` + `<collection>` 做一对多聚合
-- `service/`：`UserService`/`UserServiceImpl`、`DoctorService`/`DoctorServiceImpl`、`DepartmentService`/`DepartmentServiceImpl`、`DataBaseUserDeatilsService`（Security 的 `UserDetailsService` 实现）
+- `service/`：`UserService`/`UserServiceImpl`、`DoctorService`/`DoctorServiceImpl`、`DepartmentService`/`DepartmentServiceImpl`、`DataBaseUserDeatilsService`（Security 的 `UserDetailsService` 实现）、`AiConsultService`（system + messages 拼装、历史截断）、`ChatTurn`（一轮历史记录）
+- `controller/AiConsultController.java`：问诊页面与 POST/GET 接口，含局部 `@ExceptionHandler` 统一返回 `Result`
+- `domain/Result.java`：统一 JSON 响应 `code/msg/data`（从 2026-11-03 覆盖前快照恢复）
 - `domain/Users.java`、`domain/Doctor.java`、`domain/Department.java`：Lombok `@Data`
 - `templates/`：`index` / `login` / `main` / `doctorList` / `doctorQuery` / `departmentList`
 
@@ -74,12 +83,13 @@ mysql -uroot -p < ..\mybatis.sql
 
 ## 说明
 
-- **Spring Security 7（`config/WebAuthConfig.java`）**：认证来源是 `DataBaseUserDeatilsService` → `UserMapper` 查 `sys_user` / `sys_user_role` / `sys_role`，密码由 BCrypt 校验；`ADMIN` 可进用户管理，医生增改限 `ADMIN`/`DOCTOR`，科室与医生列表三种角色都能看。`/`、`/login`、`/toLogin`、静态资源公开，其余路由需登录；CSRF 关闭（登录表单无 token）。
+- **Spring Security 6（`config/WebAuthConfig.java`，随 Boot 3.5.9）**：认证来源是 `DataBaseUserDeatilsService` → `UserMapper` 查 `sys_user` / `sys_user_role` / `sys_role`，密码由 BCrypt 校验；`ADMIN` 可进用户管理，医生增改限 `ADMIN`/`DOCTOR`，科室与医生列表三种角色都能看。`/`、`/login`、`/toLogin`、`/ai-consult`、`/api/public/**`、静态资源公开，其余路由需登录；CSRF 关闭（登录表单无 token）。注意 `/api/public/**` 匿名可调，会消耗百炼额度，仅适合课程演示。
+- **智能问诊**：模型无状态，多轮靠前端回传 `history`（成功轮次纯文本原文），后端用 `.system()` + `.messages()` 拼装，只保留最近 12 条历史，本次输入永远在最后。前端同时保存展示用 HTML 与回传用原文，错误轮次 `ok:false` 不进上下文。模板里的 CSRF meta 会在启用 CSRF 后自动随 fetch 请求头发送。
 - 手工登录代码已清除：`UserService.login` / `UserServiceImpl.login` 的 `admin/123` 判断、`/logout2` 提示页都不再存在，登录与注销只有 Spring Security 一条路径；`queryUserByNameAndPassword` 等按明文查库的演示接口不受影响。
 - **行为变化**：全站（除公开页）需要登录，未登录访问受保护路由会 302 到 `/login`；退出是真正的会话销毁。
 - `DoctorMapper.xml#queryDoctorById` 用单参数 `#{doctorid}`（对应方法参数名 `doctorid`），若改成多个参数需加 `@Param`。
 - 无全局异常处理（`GlobalExceptionHandler`/`Result` 已随覆盖删除），异常走 Spring Boot 默认处理。
-- 测试（共 23 个）：`Jsj2434ApplicationTests.contextLoads`（1）+ `DepartmentModuleTests`（7，覆盖页面渲染、关联查询、缺参/不存在的科室、`<collection>` 一对多聚合与空科室回归，`@AutoConfigureMockMvc(addFilters=false)` 只测业务、不测安全）+ `SecurityConfigTests`（15，覆盖公开页放行、未登录重定向、三种角色登录与越权、登录成功/失败、带会话访问受保护路由、注销使会话失效、角色映射与未知用户，走真实过滤器链）。
+- 测试（共 35 个）：`Jsj2434ApplicationTests.contextLoads`（1）+ `DepartmentModuleTests`（7）+ `SecurityConfigTests`（15，原断言 `/login` 改为 `redirectedUrlPattern("**/login")`，兼容 Boot 3.5 绝对 URL 与 Boot 4 相对 URL）+ `AiConsultServiceTests`（5，桩模型截获消息，验证首轮 2 条、一轮历史 4 条、20 条历史截断到 14 条、脏历史过滤）+ `AiConsultControllerTests`（5，页面参数由真实上下文测试覆盖，这里测 POST/GET、空症状、异常兜底）+ `AiConsultSecurityTests`（2，问诊页与接口匿名可达）。AI 测试全部用桩 `ChatModel`，不联网、不消耗额度。
 - 科室关联查询依赖 `doctor_info.department_id` 外键。`mybatis.sql` 已补 `doctor_department` 的 6 条科室种子数据、`dept_phone` 列，以及把 `department_id` 按 `department` 文本回填的 `UPDATE`；**用旧库升级时需手动执行这三段**（仅重导 `mybatis.sql` 会 `DROP` 重建全部表）。
 - `doctor_info` 同时存在 `department`（历史文本列）与 `department_id`（外键）两套科室表达，关联查询只认后者，两者的口径应保持一致。
 - 界面改造前的快照与回滚步骤见 [`bak/jsj2434-md-20261103-110723/ROLLBACK.md`](../bak/jsj2434-md-20261103-110723/ROLLBACK.md)。
