@@ -27,6 +27,9 @@
             <a href="/departmentList"
                th:classappend="${active == 'departments'} ? 'underline underline-offset-4' : ''"
                class="text-white transition-colors duration-200 ease-[cubic-bezier(0.4,0,0.2,1)]">科室与医生</a>
+            <a href="/ai-consult"
+               th:classappend="${active == 'consult'} ? 'underline underline-offset-4' : ''"
+               class="text-white transition-colors duration-200 ease-[cubic-bezier(0.4,0,0.2,1)]">智能预问诊</a>
             <span th:if="${navUsername != null and navUsername != ''}"
                   class="hidden md:inline text-white/70 text-xs" th:text="${navUsername}"></span>
             <a href="/logout" th:if="${navRole != null and navRole != ''}"
