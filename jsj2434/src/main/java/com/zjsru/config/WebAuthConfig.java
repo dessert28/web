@@ -17,7 +17,7 @@ import java.util.Objects;
  * Spring Security 配置：认证走数据库，授权按 {@code sys_role} 分权。
  *
  * <p>账号与角色来自 1117 样本的三表：{@code sys_user} / {@code sys_role} /
- * {@code sys_user_role}，由 {@link com.zjsru.service.DataBaseUserDeatilsService} 加载。</p>
+ * {@code sys_user_role}，由 {@link com.zjsru.service.DataBaseUserDetailsService} 加载。</p>
  *
  * <h3>授权矩阵</h3>
  * <ul>

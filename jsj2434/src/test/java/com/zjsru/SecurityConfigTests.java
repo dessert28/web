@@ -33,7 +33,7 @@ public class SecurityConfigTests {
     @Autowired
     private MockMvc mockMvc;
 
-    /** 由 DataBaseUserDeatilsService 提供，验证 userdata 层。 */
+    /** 由 DataBaseUserDetailsService 提供，验证 userdata 层。 */
     @Autowired
     private UserDetailsService userDetailsService;
 

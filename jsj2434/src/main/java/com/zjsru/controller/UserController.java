@@ -16,7 +16,7 @@ import java.util.List;
  * <ul>
  *   <li>{@code GET /login}（兼容 {@code /toLogin}）只负责渲染登录表单；</li>
  *   <li>{@code POST /login} 由 {@code UsernamePasswordAuthenticationFilter} 处理，
- *       认证来源是 {@code DataBaseUserDeatilsService} 查的 {@code sys_user} 三表；</li>
+ *       认证来源是 {@code DataBaseUserDetailsService} 查的 {@code sys_user} 三表；</li>
  *   <li>{@code GET/POST /logout} 由 {@code LogoutFilter} 处理；</li>
  *   <li>失败重定向到 {@code /login?error}，注销成功重定向到 {@code /login?logout}，
  *       本类只负责把这两个参数翻译成页面提示。</li>
