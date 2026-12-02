@@ -25,8 +25,8 @@
 
 | 规则 | 内容 |
 | --- | --- |
-| JDK | 主项目 `jsj2434` 用 **JDK 21**。主开发机：`D:\pc\.jdks\graalvm-jdk-21.0.7`；本机（2026-11-09 实测）：`D:\project\.jdks\graalvm-jdk-21.0.7`。归档工程 `archive/shiyan2` 需 JDK 17。**跑之前一律显式设 `JAVA_HOME`**，PATH 上未必有 `java` |
-| Maven | 本机**未安装** `mvn`。一律使用项目自带的 `.\mvnw.cmd`（wrapper 3.3.4 / Maven 3.9.16）。首次构建需联网下载依赖（本机 `~\.m2` 无缓存） |
+| JDK | 主项目 `jsj2434` 用 **JDK 21**。**本机（ASUS TUF Gaming F16，hostname `LAPTOP-FM427Q8Q`，2026-12-02 实测）：`D:\pc\.jdks\graalvm-jdk-21.0.7`**；旧文档写的 `D:\project\.jdks\...` **在本机不存在**，不要再照抄。归档工程 `archive/shiyan2` 需 JDK 17（本机 `D:\pc\.jdks\graalvm-jdk-17.0.12`）。**跑之前一律显式设 `JAVA_HOME`**：PATH 上的 `java` 是 **JDK 15.0.1**，不设必失败 |
+| Maven | 本机**未安装** `mvn`。一律使用项目自带的 `.\mvnw.cmd`（wrapper 3.3.4 / Maven 3.9.16）。首次构建需联网下载依赖；本机 `~\.m2` 已有缓存，依赖齐全时可用 `-o` 离线跑 |
 | 依赖镜像 | 不要删改 `.mvn/settings.xml` 的阿里云镜像与 `.mvn/maven.config` 的 `--settings`，离线/内网环境下它们是能否解析依赖的关键 |
 | MySQL | 仅 `jsj2434` 需要：MySQL 8 于 `localhost:3306`，`root/root`，库 **`mybatis`**；表结构由仓库根 [`mybatis.sql`](mybatis.sql)（Navicat 导出）创建，需手动导入，项目内无自动建表 |
 | 编码 | 源码与 HTML 为 UTF-8；PowerShell 查看中文输出可能乱码，判断构建结果看 `BUILD SUCCESS/FAILURE`、`Tests run:` 与退出码 |
@@ -37,9 +37,9 @@
 改任何代码后，**必须**跑对应项目的全量测试并把结果写进交付说明。日常只维护主项目：
 
 ```powershell
-# jsj2434（主项目，Java 21，需要 MySQL 8 已启动、mybatis 库已建好）—— 期望 Tests run: 1, Failures: 0
+# jsj2434（主项目，Java 21，需要 MySQL 8 已启动、mybatis 库已建好）—— 期望 Tests run: 35, Failures: 0
 cd D:\project\githubclone\web\jsj2434
-$env:JAVA_HOME = 'D:\project\.jdks\graalvm-jdk-21.0.7'   # 主开发机改成 D:\pc\.jdks\...
+$env:JAVA_HOME = 'D:\pc\.jdks\graalvm-jdk-21.0.7'   # 本机 ASUS 实测路径；不要用 D:\project\.jdks
 .\mvnw.cmd -B clean test
 ```
 
@@ -48,17 +48,17 @@ $env:JAVA_HOME = 'D:\project\.jdks\graalvm-jdk-21.0.7'   # 主开发机改成 D:
 ```powershell
 # archive/demo（Java 21）
 cd D:\project\githubclone\web\archive\demo
-$env:JAVA_HOME = 'D:\project\.jdks\graalvm-jdk-21.0.7'
+$env:JAVA_HOME = 'D:\pc\.jdks\graalvm-jdk-21.0.7'
 .\mvnw.cmd -B clean test
 
 # archive/shiyan2（Java 17）
 cd D:\project\githubclone\web\archive\shiyan2
-$env:JAVA_HOME = 'D:\project\.jdks\graalvm-jdk-17.0.12'
+$env:JAVA_HOME = 'D:\pc\.jdks\graalvm-jdk-17.0.12'
 .\mvnw.cmd -B clean test
 
 # archive/Test34（Java 21）—— 可编译，无测试
 cd D:\project\githubclone\web\archive\Test34
-$env:JAVA_HOME = 'D:\project\.jdks\graalvm-jdk-21.0.7'
+$env:JAVA_HOME = 'D:\pc\.jdks\graalvm-jdk-21.0.7'
 .\mvnw.cmd -B clean compile
 ```
 
@@ -80,7 +80,7 @@ $env:JAVA_HOME = 'D:\project\.jdks\graalvm-jdk-21.0.7'
 - 提交信息沿用现有风格：`feat(jsj2434): ...` / `fix: ...` / `docs: ...` / `chore: ...` / `build(Test34): ...`，涉及具体项目时带作用域；正文写清“为什么改、改了哪几处、怎么验证的”。
 - 提交前：`git status`（确认没有 `target/`、`.idea/`、`.vs/`、`data/`、`uploads/`）→ 跑受影响子项目测试 → 再 `git add` 具体文件（不要 `git add -A`）。
 - 一个提交只做一类事：文档、依赖/构建、业务行为、仓库清理分开提交。
-- 推送前确认远端状态；仓库是个人练习仓库，远端 `origin` 当前配置为 HTTPS（无凭据时 fetch/push 会失败），SSH 通道 `git@github.com:dessert28/web.git` 可用。
+- 推送前确认远端状态；仓库是个人练习仓库，远端 `origin` 现为 **SSH** `git@github.com:dessert28/web.git`（2026-12-02 实测可直接 fetch/push；本机全局 `url.git@github.com:.insteadOf=https://github.com/` 会把 HTTPS 地址改写成 SSH，连不上时先想到这条）。
 
 ## 6. 沟通与交付约定
 

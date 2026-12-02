@@ -5,10 +5,28 @@
 
 ## 总结
 
-- **当前分支**：`feat/ai-consult`（2026-12-01，本地提交完成，**未推送**）
-- **主分支**：`main`（2026-11-24，`2aef7a9`，三角色页面统一导航）
-- **区别**：`feat/ai-consult` 追加了 Spring AI 1.1.2 + 智能问诊功能，Boot 版本从 4.0.8 降至 3.5.9，测试从 23 增至 35，端口改为 8083
-- **推送状态**：`main` 分支已推送完毕；`feat/ai-consult` 仅本地提交，待确认后决定是否推送或回退
+- **当前分支**：`feat/ai-consult`（2026-12-02，已推送，与 `origin/feat/ai-consult` 一致）
+- **主分支**：`main`（2026-12-02，已快进合并 `feat/ai-consult` 并推送）
+- **区别**：`feat/ai-consult` 追加了 Spring AI 1.1.2 + 智能问诊功能，Boot 版本从 4.0.8 降至 3.5.9，测试从 23 增至 35，端口改为 8083；现已全部并入 `main`，两分支指向同一提交
+- **推送状态**：`main`、`feat/ai-consult`、`backup/2026-11-10-before-reset` 三个分支均与远端一致
+
+## 0-新7. 本次改动（2026-12-02）：分支全部上云 + JDK 路径修正
+
+- **上云结果**：远端 `origin` 现有 3 个分支全部与本地一致 —— `main`、`feat/ai-consult`、`backup/2026-11-10-before-reset`。`feat/ai-consult` 首次建立 upstream（`git push -u`），随后用 `git merge --ff-only` 快进并入 `main`（`2aef7a9` → `1eb3605`，无合并提交），两个分支再一起推送。
+- **修掉一个会挂的坑**：`jsj2434/src/main/java/com/zjsru/service/DataBaseUserDetailsService.java` 长期**未被 git 跟踪**，而 `SecurityConfigTests` 注入的 `UserDetailsService` bean 唯一来源就是这个类。若只推原有 4 个提交，干净检出必定因缺 bean 测试失败。已补提交（`5dbf04f`）。
+- **实跑验证（ASUS 本机，2026-12-02）**：
+
+  ```
+  cd D:\project\githubclone\web\jsj2434
+  $env:JAVA_HOME = 'D:\pc\.jdks\graalvm-jdk-21.0.7'
+  .\mvnw.cmd -B clean test
+  → Tests run: 35, Failures: 0, Errors: 0, Skipped: 0 / BUILD SUCCESS
+  ```
+
+  分测试类：AiConsultController 5 / AiConsultSecurity 2 / AiConsultService 5 / DepartmentModule 7 / Jsj2434Application 1 / SecurityConfig 15。
+- **`.gitignore` 新增排除**：`zero-one-his2607-v1.0.0/`（1.2G）、`zero-one-his2607-v1.0.0.7z`（580M）、`jsj2434.zip`；根目录三份课程 PDF 与 `1201/` 内同名文件 md5 完全相同，只保留 `1201/` 中的副本。GitHub 单文件 100MB 上限下这些本来也推不上去。
+- **`1201/` 已入库**（63 个文件）：`javaweb.sql`、整棵项目副本、`jsj2434.rar`、`util/` 与三份课程 PDF；副本内的 `target/`、`.idea/` 由其自带 `.gitignore` 挡住。注意 `1201/jsj2434/jsj2434/` 与 `jsj2434/` 内容重复，属有意留档，不要当代码主线改。
+- **JDK 路径修正**：AGENTS.md 第 2 节原先写「本机 `D:\project\.jdks\...`、主开发机 `D:\pc\.jdks\...`」，恰好写反，且 `D:\project\.jdks` 在本机根本不存在。已统一为 **ASUS 本机（`LAPTOP-FM427Q8Q`）= `D:\pc\.jdks\graalvm-jdk-21.0.7`**，并把 `jsj2434` 的期望测试数从过时的 `Tests run: 1` 改为 `35`。
 
 ## 0-新6. 本次改动（2026-12-01）：智能问诊接入 + 多轮对话（功能分支 `feat/ai-consult`）
 
@@ -224,7 +242,7 @@ $env:JAVA_HOME = 'D:\pc\.jdks\graalvm-jdk-21.0.7'
 
 ## 2. 环境事实（2026-11-10 实测，修正此前错误）
 
-历次文档里的环境描述与实际不符，本节为**当前实机**核实结果（本机为主开发机）：
+历次文档里的环境描述与实际不符，本节为**当前实机**核实结果（本机即主开发机：**ASUS TUF Gaming F16，hostname `LAPTOP-FM427Q8Q`**）：
 
 | 项 | 旧说法 | 实测（2026-11-10） |
 | --- | --- | --- |
@@ -288,10 +306,10 @@ $env:JAVA_HOME = 'D:\pc\.jdks\graalvm-jdk-21.0.7'
 
 | 项 | 值 |
 | --- | --- |
-| 仓库 / 远端 | `D:\project\githubclone\web` / `github.com/dessert28/web`（HTTPS），分支 `main` |
+| 仓库 / 远端 | `D:\project\githubclone\web` / `github.com/dessert28/web`（origin 为 SSH `git@github.com:dessert28/web.git`），主分支 `main` |
 | 主项目 | `jsj2434/`（`com.zjsru`，端口 8080，账号 `admin/123`） |
-| JDK 21 | 本机 `D:\project\.jdks\graalvm-jdk-21.0.7`；主开发机 `D:\pc\.jdks\graalvm-jdk-21.0.7` |
-| JDK 17 | 本机 `D:\project\.jdks\graalvm-jdk-17.0.12`（仅归档的 shiyan2 用） |
+| JDK 21 | **ASUS 本机 `D:\pc\.jdks\graalvm-jdk-21.0.7`**（`D:\project\.jdks\` 在本机不存在，2026-12-02 复核） |
+| JDK 17 | `D:\pc\.jdks\graalvm-jdk-17.0.12`（仅归档的 shiyan2 用） |
 | Maven | 无全局 `mvn`，统一 `.\mvnw.cmd` |
 | MySQL | `localhost:3306`，`root/root`，库 **`mybatis`**，用根 `mybatis.sql` 手工导入 |
 | 只读备份区 | `bak/`（只允许读取和新建，不允许修改） |
