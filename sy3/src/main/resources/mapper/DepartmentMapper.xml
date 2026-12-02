@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zjsru.sy3.mapper.DepartmentMapper">
+
+    <select id="findAll" resultType="com.zjsru.sy3.domain.Department">
+        SELECT id,
+               dept_name AS deptName,
+               dept_desc AS deptDesc,
+               location,
+               dept_phone AS deptPhone
+        FROM doctor_department
+        <where>
+            <if test="keyword != null and keyword.trim() != ''">
+                (dept_name LIKE CONCAT('%', #{keyword}, '%')
+                 OR location LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+        </where>
+        ORDER BY id ASC
+    </select>
+
+    <select id="findById" resultType="com.zjsru.sy3.domain.Department">
+        SELECT id,
+               dept_name AS deptName,
+               dept_desc AS deptDesc,
+               location,
+               dept_phone AS deptPhone
+        FROM doctor_department
+        WHERE id = #{id}
+    </select>
+
+</mapper>

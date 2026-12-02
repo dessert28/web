@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/appbar :: head('科室首页 - 智能预问诊与门诊挂号')}"></head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+<header th:replace="~{fragments/appbar :: appbar('home')}"></header>
+
+<main class="max-w-6xl mx-auto px-4 md:px-6 lg:px-8 py-8 space-y-6">
+    <!-- 顶部横幅与检索区 -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+            <h1 class="text-2xl font-semibold text-slate-900">门诊科室导航</h1>
+            <p class="text-sm text-slate-600 mt-1">
+                不确定挂哪个科？可先使用智能预问诊获取分诊建议，或直接检索并选择下方科室预约挂号。
+            </p>
+        </div>
+        <a th:href="@{/ai-consult}"
+           class="inline-flex items-center justify-center rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap">
+            智能预问诊助手 →
+        </a>
+    </section>
+
+    <!-- 检索表单 -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+        <form th:action="@{/}" method="get" class="flex flex-col sm:flex-row gap-3">
+            <input type="text" name="keyword" th:value="${keyword}"
+                   placeholder="输入科室名称或门诊位置关键词（如：心内科、门诊楼3层）"
+                   class="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-teal-600 focus:outline-none">
+            <button type="submit"
+                    class="rounded-lg bg-teal-700 px-5 py-2 text-sm font-medium text-white hover:bg-teal-800 cursor-pointer">
+                检索科室
+            </button>
+            <a th:if="${keyword != null and keyword != ''}" th:href="@{/}"
+               class="inline-flex items-center justify-center rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">
+                重置
+            </a>
+        </form>
+    </section>
+
+    <!-- 空结果提示 -->
+    <section th:if="${#lists.isEmpty(departments)}"
+             class="bg-amber-50 border border-amber-200 rounded-xl p-8 text-center">
+        <p class="text-amber-900 font-medium text-base"
+           th:text="${keyword != null and keyword != '' ? '未找到与“' + keyword + '”匹配的科室，请更换关键词重试。' : '当前暂无科室数据。'}">
+            未找到匹配的科室
+        </p>
+        <a th:if="${keyword != null and keyword != ''}" th:href="@{/}"
+           class="inline-block mt-3 text-sm text-teal-700 underline">查看全部科室</a>
+    </section>
+
+    <!-- 科室卡片列表 -->
+    <section th:if="${!#lists.isEmpty(departments)}" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <article th:each="dept : ${departments}"
+                 class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 flex flex-col justify-between hover:shadow-md transition-shadow">
+            <div>
+                <div class="flex items-start justify-between gap-2">
+                    <h2 class="text-lg font-semibold text-slate-900" th:text="${dept.deptName}">心内科</h2>
+                    <span class="rounded-full bg-teal-50 text-teal-700 px-2.5 py-0.5 text-xs font-medium shrink-0"
+                          th:text="${dept.location}">门诊楼3层</span>
+                </div>
+                <p class="text-sm text-slate-600 mt-2.5 leading-relaxed"
+                   th:text="${dept.deptDesc != null and dept.deptDesc != '' ? dept.deptDesc : '提供专业门诊诊疗与复诊服务'}">
+                    科室简介
+                </p>
+                <p class="text-xs text-slate-500 mt-3"
+                   th:if="${dept.deptPhone != null and dept.deptPhone != ''}"
+                   th:text="${'科室电话：' + dept.deptPhone}">科室电话</p>
+            </div>
+            <div class="mt-5 pt-3 border-t border-slate-100 flex justify-end">
+                <a th:href="@{/department/{id}(id=${dept.id})}"
+                   class="text-sm font-medium text-teal-700 hover:text-teal-900">
+                    查看科室医生 →
+                </a>
+            </div>
+        </article>
+    </section>
+</main>
+</body>
+</html>

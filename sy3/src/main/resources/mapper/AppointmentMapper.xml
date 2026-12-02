@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zjsru.sy3.mapper.AppointmentMapper">
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO sy3_appointment (
+            appointment_no, patient_user_id, doctor_id, schedule_id, visit_date, slot, status
+        ) VALUES (
+            #{appointmentNo}, #{patientUserId}, #{doctorId}, #{scheduleId}, #{visitDate}, #{slot}, #{status}
+        )
+    </insert>
+
+    <select id="findById" resultType="com.zjsru.sy3.domain.Appointment">
+        SELECT id,
+               appointment_no AS appointmentNo,
+               patient_user_id AS patientUserId,
+               doctor_id AS doctorId,
+               schedule_id AS scheduleId,
+               visit_date AS visitDate,
+               slot,
+               status,
+               created_at AS createdAt
+        FROM sy3_appointment
+        WHERE id = #{id}
+    </select>
+
+    <select id="countActiveByPatientDoctorDateSlot" resultType="int">
+        SELECT COUNT(*)
+        FROM sy3_appointment
+        WHERE patient_user_id = #{patientUserId}
+          AND doctor_id = #{doctorId}
+          AND visit_date = #{visitDate}
+          AND slot = #{slot}
+          AND status = 'PENDING'
+    </select>
+
+    <select id="findByPatientUserId" resultType="com.zjsru.sy3.domain.AppointmentVO">
+        SELECT a.id,
+               a.appointment_no AS appointmentNo,
+               a.patient_user_id AS patientUserId,
+               u.username AS patientName,
+               a.doctor_id AS doctorId,
+               d.doctorName AS doctorName,
+               d.title AS doctorTitle,
+               COALESCE(dept.dept_name, d.department) AS deptName,
+               dept.location AS deptLocation,
+               a.visit_date AS visitDate,
+               a.slot,
+               a.status,
+               a.created_at AS createdAt
+        FROM sy3_appointment a
+        INNER JOIN sys_user u ON u.id = a.patient_user_id
+        INNER JOIN doctor_info d ON d.id = a.doctor_id
+        LEFT JOIN doctor_department dept ON dept.id = d.department_id
+        WHERE a.patient_user_id = #{patientUserId}
+        ORDER BY a.created_at DESC, a.id DESC
+    </select>
+
+    <update id="cancelPending">
+        UPDATE sy3_appointment
+        SET status = 'CANCELLED'
+        WHERE id = #{id}
+          AND patient_user_id = #{patientUserId}
+          AND status = 'PENDING'
+    </update>
+
+    <select id="findByDoctorCondition" resultType="com.zjsru.sy3.domain.AppointmentVO">
+        SELECT a.id,
+               a.appointment_no AS appointmentNo,
+               a.patient_user_id AS patientUserId,
+               u.username AS patientName,
+               a.doctor_id AS doctorId,
+               d.doctorName AS doctorName,
+               d.title AS doctorTitle,
+               COALESCE(dept.dept_name, d.department) AS deptName,
+               dept.location AS deptLocation,
+               a.visit_date AS visitDate,
+               a.slot,
+               a.status,
+               a.created_at AS createdAt
+        FROM sy3_appointment a
+        INNER JOIN sys_user u ON u.id = a.patient_user_id
+        INNER JOIN doctor_info d ON d.id = a.doctor_id
+        LEFT JOIN doctor_department dept ON dept.id = d.department_id
+        <where>
+            a.doctor_id = #{doctorId}
+            <if test="visitDate != null">
+                AND a.visit_date = #{visitDate}
+            </if>
+            <if test="status != null and status != '' and status != 'ALL'">
+                AND a.status = #{status}
+            </if>
+            <if test="patientName != null and patientName.trim() != ''">
+                AND u.username LIKE CONCAT('%', #{patientName}, '%')
+            </if>
+        </where>
+        ORDER BY a.visit_date ASC, FIELD(a.slot, 'AM', 'PM'), a.created_at ASC
+    </select>
+
+</mapper>

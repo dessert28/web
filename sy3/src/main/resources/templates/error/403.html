@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/appbar :: head('403 权限不足')}"></head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+<header th:replace="~{fragments/appbar :: appbar('home')}"></header>
+<main class="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-8 space-y-4">
+        <p class="text-4xl font-bold text-red-600">403</p>
+        <h1 class="text-xl font-semibold text-slate-900">权限不足</h1>
+        <p class="text-sm text-slate-600"
+           th:text="${errorMessage != null ? errorMessage : '当前账号角色无法访问此功能'}"></p>
+        <div class="pt-2">
+            <a th:href="@{/}" class="inline-block rounded-lg bg-teal-700 px-5 py-2 text-sm text-white hover:bg-teal-800">返回首页</a>
+        </div>
+    </div>
+</main>
+</body>
+</html>

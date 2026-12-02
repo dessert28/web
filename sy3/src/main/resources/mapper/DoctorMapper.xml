@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zjsru.sy3.mapper.DoctorMapper">
+
+    <select id="findByDepartmentId" resultType="com.zjsru.sy3.domain.Doctor">
+        SELECT d.id,
+               d.doctorName AS doctorName,
+               d.gender,
+               d.department,
+               d.title,
+               d.specialty,
+               d.phone,
+               d.department_id AS departmentId,
+               d.user_id AS userId,
+               COALESCE(SUM(CASE WHEN s.visit_date &gt; #{today} THEN s.remaining ELSE 0 END), 0) AS totalRemaining
+        FROM doctor_info d
+        LEFT JOIN sy3_schedule s ON s.doctor_id = d.id
+        WHERE d.department_id = #{deptId}
+        GROUP BY d.id, d.doctorName, d.gender, d.department, d.title, d.specialty, d.phone, d.department_id, d.user_id
+        <choose>
+            <when test="sort == 'remaining'">
+                ORDER BY totalRemaining DESC, d.id ASC
+            </when>
+            <otherwise>
+                ORDER BY FIELD(d.title, '主任医师', '副主任医师', '主治医师', '住院医师'), d.id ASC
+            </otherwise>
+        </choose>
+    </select>
+
+    <select id="findById" resultType="com.zjsru.sy3.domain.Doctor">
+        SELECT d.id,
+               d.doctorName AS doctorName,
+               d.gender,
+               d.department,
+               d.title,
+               d.specialty,
+               d.phone,
+               d.department_id AS departmentId,
+               d.user_id AS userId,
+               dept.dept_name AS deptName,
+               dept.location AS deptLocation
+        FROM doctor_info d
+        LEFT JOIN doctor_department dept ON dept.id = d.department_id
+        WHERE d.id = #{id}
+    </select>
+
+    <select id="findByUserId" resultType="com.zjsru.sy3.domain.Doctor">
+        SELECT d.id,
+               d.doctorName AS doctorName,
+               d.gender,
+               d.department,
+               d.title,
+               d.specialty,
+               d.phone,
+               d.department_id AS departmentId,
+               d.user_id AS userId,
+               dept.dept_name AS deptName,
+               dept.location AS deptLocation
+        FROM doctor_info d
+        LEFT JOIN doctor_department dept ON dept.id = d.department_id
+        WHERE d.user_id = #{userId}
+    </select>
+
+</mapper>

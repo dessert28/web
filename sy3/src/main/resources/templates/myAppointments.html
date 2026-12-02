@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/appbar :: head('我的预约 - 智能预问诊与门诊挂号')}"></head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+<header th:replace="~{fragments/appbar :: appbar('myAppointments')}"></header>
+
+<main class="max-w-6xl mx-auto px-4 md:px-6 lg:px-8 py-8 space-y-6">
+    <section class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+            <h1 class="text-2xl font-semibold text-slate-900">我的门诊预约</h1>
+            <p class="text-sm text-slate-500 mt-1">按提交时间倒序排列，仅「待就诊」预约支持取消并自动回补号源</p>
+        </div>
+        <a th:href="@{/}" class="rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 self-start">
+            继续挂号 →
+        </a>
+    </section>
+
+    <div id="cancel-feedback" class="hidden rounded-lg border px-4 py-3 text-sm"></div>
+
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <div th:if="${#lists.isEmpty(appointments)}" class="p-10 text-center text-sm text-slate-500">
+            您还没有预约记录，请先在首页选择科室与医生挂号。
+        </div>
+
+        <div th:if="${!#lists.isEmpty(appointments)}" class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+                <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+                <tr>
+                    <th class="px-5 py-3 font-medium">预约号</th>
+                    <th class="px-5 py-3 font-medium">医生 / 职称</th>
+                    <th class="px-5 py-3 font-medium">科室</th>
+                    <th class="px-5 py-3 font-medium">就诊日期与时段</th>
+                    <th class="px-5 py-3 font-medium">状态</th>
+                    <th class="px-5 py-3 font-medium">提交时间</th>
+                    <th class="px-5 py-3 font-medium text-right">操作</th>
+                </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                <tr th:each="item : ${appointments}" class="hover:bg-slate-50/60">
+                    <td class="px-5 py-3.5 font-mono text-xs text-slate-700" th:text="${item.appointmentNo}">A202612030001</td>
+                    <td class="px-5 py-3.5">
+                        <span class="font-medium text-slate-900" th:text="${item.doctorName}">张伟</span>
+                        <span class="text-xs text-slate-500 ml-1" th:text="${item.doctorTitle}">主任医师</span>
+                    </td>
+                    <td class="px-5 py-3.5 text-slate-700" th:text="${item.deptName}">心内科</td>
+                    <td class="px-5 py-3.5">
+                        <span th:text="${item.visitDate}">2026-12-03</span>
+                        <span class="ml-1 text-xs text-slate-500"
+                              th:text="${item.slot == 'AM' ? '上午(AM)' : '下午(PM)'}">上午(AM)</span>
+                    </td>
+                    <td class="px-5 py-3.5">
+                        <span th:if="${item.status == 'PENDING'}"
+                              class="rounded-full bg-teal-50 text-teal-800 px-2.5 py-0.5 text-xs font-medium">待就诊</span>
+                        <span th:if="${item.status == 'COMPLETED'}"
+                              class="rounded-full bg-slate-100 text-slate-700 px-2.5 py-0.5 text-xs font-medium">已就诊</span>
+                        <span th:if="${item.status == 'CANCELLED'}"
+                              class="rounded-full bg-red-50 text-red-700 px-2.5 py-0.5 text-xs font-medium">已取消</span>
+                    </td>
+                    <td class="px-5 py-3.5 text-xs text-slate-500"
+                        th:text="${item.createdAt != null ? #temporals.format(item.createdAt, 'yyyy-MM-dd HH:mm') : ''}"></td>
+                    <td class="px-5 py-3.5 text-right">
+                        <button th:if="${item.status == 'PENDING'}"
+                                type="button"
+                                th:attr="data-id=${item.id}"
+                                onclick="cancelAppt(this.getAttribute('data-id'))"
+                                class="rounded border border-red-300 px-3 py-1 text-xs text-red-700 hover:bg-red-50 cursor-pointer">
+                            取消预约
+                        </button>
+                        <span th:if="${item.status != 'PENDING'}" class="text-xs text-slate-400">—</span>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+</main>
+
+<script>
+const CSRF_TOKEN = (document.querySelector('meta[name="_csrf"]') || {}).content || '';
+const CSRF_HEADER = (document.querySelector('meta[name="_csrf_header"]') || {}).content || '';
+
+async function cancelAppt(id) {
+    const box = document.getElementById('cancel-feedback');
+    try {
+        const resp = await fetch('/api/appointment/cancel', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                ...(CSRF_TOKEN && CSRF_HEADER ? { [CSRF_HEADER]: CSRF_TOKEN } : {})
+            },
+            body: JSON.stringify({ appointmentId: Number(id) })
+        });
+        const text = await resp.text();
+        let json = null;
+        try { json = JSON.parse(text); } catch (ignore) { json = null; }
+
+        box.classList.remove('hidden', 'bg-teal-50', 'border-teal-200', 'text-teal-900', 'bg-red-50', 'border-red-200', 'text-red-700');
+        if (json && resp.ok && json.code === 200) {
+            box.classList.add('bg-teal-50', 'border-teal-200', 'text-teal-900');
+            box.textContent = json.msg || '已取消';
+            setTimeout(() => window.location.reload(), 400);
+        } else {
+            box.classList.add('bg-red-50', 'border-red-200', 'text-red-700');
+            box.textContent = (json && (json.msg || json.error)) || ('取消失败（HTTP ' + resp.status + '）');
+        }
+    } catch (e) {
+        box.classList.remove('hidden');
+        box.classList.add('bg-red-50', 'border-red-200', 'text-red-700');
+        box.textContent = '网络错误：' + e.message;
+    }
+}
+</script>
+</body>
+</html>

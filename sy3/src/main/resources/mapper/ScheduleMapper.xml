@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zjsru.sy3.mapper.ScheduleMapper">
+
+    <select id="findFutureByDoctorId" resultType="com.zjsru.sy3.domain.Schedule">
+        SELECT id,
+               doctor_id AS doctorId,
+               visit_date AS visitDate,
+               slot,
+               total,
+               remaining
+        FROM sy3_schedule
+        WHERE doctor_id = #{doctorId}
+          AND visit_date &gt; #{today}
+        ORDER BY visit_date ASC, FIELD(slot, 'AM', 'PM')
+    </select>
+
+    <select id="findByDoctorDateSlot" resultType="com.zjsru.sy3.domain.Schedule">
+        SELECT id,
+               doctor_id AS doctorId,
+               visit_date AS visitDate,
+               slot,
+               total,
+               remaining
+        FROM sy3_schedule
+        WHERE doctor_id = #{doctorId}
+          AND visit_date = #{visitDate}
+          AND slot = #{slot}
+    </select>
+
+    <select id="findById" resultType="com.zjsru.sy3.domain.Schedule">
+        SELECT id,
+               doctor_id AS doctorId,
+               visit_date AS visitDate,
+               slot,
+               total,
+               remaining
+        FROM sy3_schedule
+        WHERE id = #{id}
+    </select>
+
+    <update id="decrementRemaining">
+        UPDATE sy3_schedule
+        SET remaining = remaining - 1
+        WHERE id = #{scheduleId}
+          AND remaining &gt; 0
+    </update>
+
+    <update id="incrementRemaining">
+        UPDATE sy3_schedule
+        SET remaining = remaining + 1
+        WHERE id = #{scheduleId}
+          AND remaining &lt; total
+    </update>
+
+</mapper>

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="_csrf" th:content="${_csrf != null ? _csrf.token : ''}">
+    <meta name="_csrf_header" th:content="${_csrf != null ? _csrf.headerName : ''}">
+    <title th:text="${pageTitle}">智能预问诊助手</title>
+    <style>
+        [v-cloak] { display: none; }
+        body { font-family: "Microsoft YaHei", sans-serif; margin: 0; background: #f2f6fb; }
+        .wrap { max-width: 780px; margin: 36px auto; background: #fff; border-radius: 12px;
+                box-shadow: 0 4px 20px rgba(0,0,0,.08); overflow: hidden; }
+        h1 { margin: 0; padding: 18px 24px; background: #0f766e; color: #fff; font-size: 20px; }
+        .tip { padding: 10px 24px; color: #64748b; font-size: 13px; background: #f8fafc; }
+        .back { display: inline-block; margin: 14px 24px 0; color: #0f766e; font-size: 14px; text-decoration: none; }
+        .back:hover { text-decoration: underline; }
+        #msgs { height: 420px; overflow-y: auto; padding: 20px 24px; box-sizing: border-box; }
+        .empty { color: #94a3b8; text-align: center; margin: 120px 0; font-size: 14px; }
+        .msg { margin-bottom: 16px; line-height: 1.7; }
+        .msg b { display: block; font-size: 13px; color: #0f766e; margin-bottom: 4px; }
+        .msg.ai b { color: #b91c1c; }
+        .msg .bubble { background: #f1f5f9; padding: 10px 14px; border-radius: 8px; white-space: pre-wrap; }
+        .msg.ai .bubble { background: #eef7f6; }
+        .ai-answer p { margin: 6px 0; }
+        .ai-answer ul { margin: 8px 0; padding-left: 22px; }
+        .ai-answer li { margin: 4px 0; }
+        .ai-answer .dept { color: #0f6e56; font-weight: 500; }
+        .ai-answer .urgent { color: #b91c1c; font-weight: 500; }
+        .ai-answer .disclaimer {
+            margin-top: 12px; padding-top: 8px; border-top: 1px dashed #cbd5e1;
+            color: #64748b; font-size: 12px;
+        }
+        .bar { display: flex; border-top: 1px solid #e2e8f0; padding: 14px 24px; gap: 10px; align-items: stretch; }
+        textarea { flex: 1; resize: none; height: 56px; padding: 10px; border: 1px solid #cbd5e1;
+                   border-radius: 8px; font-family: inherit; font-size: 14px; }
+        button { padding: 0 24px; background: #0f766e; color: #fff; border: none;
+                 border-radius: 8px; font-size: 15px; cursor: pointer; white-space: nowrap; }
+        button.ghost { background: #fff; color: #0f766e; border: 1px solid #0f766e; padding: 0 16px; }
+        button:disabled { background: #94a3b8; color: #fff; border-color: #94a3b8; cursor: not-allowed; }
+        .load-fail { margin: 40px auto; max-width: 600px; padding: 20px; background: #fff;
+                     border-radius: 10px; color: #b91c1c; text-align: center; }
+    </style>
+</head>
+<body>
+
+<div id="app" class="wrap" v-cloak>
+    <h1 th:text="${pageTitle}">智能预问诊助手</h1>
+    <div class="tip" th:text="${tip}">输入症状描述</div>
+    <div style="display:flex; justify-content:space-between; align-items:center; padding-right:24px;">
+        <a class="back" href="/">← 返回科室首页</a>
+        <a class="back" href="/ai-settings">⚙ 模型设置</a>
+    </div>
+
+    <div id="msgs" ref="msgs">
+        <div v-if="messages.length === 0" class="empty">{{ emptyTip }}</div>
+        <div v-for="(m, i) in messages" :key="i" class="msg" :class="{ ai: m.who === 'ai' }">
+            <b>{{ m.who === 'me' ? '我' : 'AI 预问诊助手' }}</b>
+            <div class="bubble" v-html="m.html"></div>
+        </div>
+    </div>
+
+    <div class="bar">
+        <textarea v-model="symptom" @keydown.enter.exact.prevent="send"
+                  :placeholder="messages.length === 0 ? '请描述您的主要症状……' : '请继续补充或追问……'"></textarea>
+        <button class="ghost" @click="reset" :disabled="loading || messages.length === 0">新对话</button>
+        <button @click="send" :disabled="loading || !symptom.trim()">
+            {{ loading ? '思考中…' : '发送' }}
+        </button>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+<script th:inline="javascript">
+/*<![CDATA[*/
+if (typeof Vue === 'undefined') {
+    document.getElementById('app').outerHTML =
+        '<div class="load-fail">Vue 加载失败，请检查网络后刷新页面。</div>';
+} else {
+    const API_URL = /*[[${apiUrl}]]*/ '/api/public/ai/consult';
+    const SERVER_EMPTY_TIP = /*[[${emptyTip}]]*/ '还没有对话，请在下方输入症状开始咨询……';
+    const CSRF_TOKEN = (document.querySelector('meta[name="_csrf"]') || {}).content || '';
+    const CSRF_HEADER = (document.querySelector('meta[name="_csrf_header"]') || {}).content || '';
+    const MAX_HISTORY = 12;
+
+    const { createApp } = Vue;
+
+    createApp({
+        data() {
+            return {
+                symptom: '',
+                messages: [],
+                loading: false,
+                emptyTip: SERVER_EMPTY_TIP
+            };
+        },
+        mounted() {
+            this.syncLocalLlmConfig();
+        },
+        methods: {
+            async syncLocalLlmConfig() {
+                try {
+                    const raw = localStorage.getItem('sy3:llm-config');
+                    if (!raw) return;
+                    const cfg = JSON.parse(raw);
+                    if (!cfg || !cfg.apiKey) return;
+                    await fetch('/api/llm-config', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...(CSRF_TOKEN && CSRF_HEADER ? { [CSRF_HEADER]: CSRF_TOKEN } : {})
+                        },
+                        body: JSON.stringify(cfg)
+                    });
+                } catch (ignore) { /* 静默同步失败不影响进入页面 */ }
+            },
+            escapeHtml(s) {
+                return String(s).replace(/[&<>"']/g, c => ({
+                    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+                }[c]));
+            },
+            formatAiText(text) {
+                const raw = String(text == null ? '' : text);
+                let disclaimer = '';
+                let body = raw;
+                const dMatch = body.match(/[^\n]*(仅供参考|不能替代医生诊断)[^\n]*/);
+                if (dMatch) {
+                    disclaimer = dMatch[0].trim();
+                    body = body.replace(dMatch[0], '').trim();
+                }
+
+                const lines = body.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
+                let html = '<div class="ai-answer">';
+                let inList = false;
+                for (const line of lines) {
+                    const listMatch = line.match(/^(?:[-•*]|\d+[.、])\s*(.+)$/);
+                    if (listMatch) {
+                        if (!inList) { html += '<ul>'; inList = true; }
+                        let item = this.escapeHtml(listMatch[1]);
+                        item = item.replace(/([\u4e00-\u9fa5]{2,8}(?:科|门诊|中心))/g, '<span class="dept">$1</span>');
+                        html += '<li>' + item + '</li>';
+                        continue;
+                    }
+                    if (inList) { html += '</ul>'; inList = false; }
+
+                    if (/急诊|立即就医|拨打120/.test(line)) {
+                        html += '<p class="urgent">' + this.escapeHtml(line) + '</p>';
+                    } else {
+                        html += '<p>' + this.escapeHtml(line) + '</p>';
+                    }
+                }
+                if (inList) html += '</ul>';
+                if (disclaimer) html += '<p class="disclaimer">' + this.escapeHtml(disclaimer) + '</p>';
+                html += '</div>';
+                return html;
+            },
+            showError(reason) {
+                this.messages.push({
+                    who: 'ai', text: '', ok: false,
+                    html: this.escapeHtml('出错了：' + reason)
+                });
+            },
+            buildHistory() {
+                return this.messages
+                    .filter(m => m.ok && m.text)
+                    .slice(-MAX_HISTORY)
+                    .map(m => ({
+                        role: m.who === 'me' ? 'user' : 'assistant',
+                        content: m.text
+                    }));
+            },
+            async send() {
+                const symptom = this.symptom.trim();
+                if (!symptom || this.loading) return;
+
+                const history = this.buildHistory();
+                this.messages.push({ who: 'me', text: symptom, html: this.escapeHtml(symptom), ok: true });
+                this.symptom = '';
+                this.loading = true;
+
+                try {
+                    const resp = await fetch(API_URL, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...(CSRF_TOKEN && CSRF_HEADER ? { [CSRF_HEADER]: CSRF_TOKEN } : {})
+                        },
+                        body: JSON.stringify({ symptom: symptom, history: history })
+                    });
+
+                    const text = await resp.text();
+                    let json = null;
+                    try { json = JSON.parse(text); } catch (ignore) { json = null; }
+
+                    if (!json) {
+                        const reason = resp.url.indexOf('/login') >= 0
+                            ? '登录状态已失效，请重新登录后再试'
+                            : '返回内容不是 JSON（HTTP ' + resp.status + '）';
+                        this.showError(reason);
+                    } else if (resp.ok && json.code === 200) {
+                        this.messages.push({
+                            who: 'ai', text: json.data,
+                            html: this.formatAiText(json.data), ok: true
+                        });
+                    } else {
+                        this.showError(json.msg || json.error || ('HTTP ' + resp.status));
+                    }
+                } catch (e) {
+                    this.showError('请求失败：' + e.message);
+                } finally {
+                    this.loading = false;
+                }
+            },
+            reset() {
+                if (this.loading) return;
+                this.messages = [];
+                this.symptom = '';
+            }
+        },
+        updated() {
+            const box = this.$refs.msgs;
+            if (box) box.scrollTop = box.scrollHeight;
+        }
+    }).mount('#app');
+}
+/*]]>*/
+</script>
+</body>
+</html>

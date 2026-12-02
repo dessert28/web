@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/appbar :: head('预约提交 - 智能预问诊与门诊挂号')}"></head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+<header th:replace="~{fragments/appbar :: appbar('home')}"></header>
+
+<main class="max-w-xl mx-auto px-4 py-8 space-y-6">
+    <div>
+        <a th:href="@{/doctor/{id}(id=${doctor.id})}" class="text-sm text-teal-700 hover:underline">← 返回医生详情</a>
+    </div>
+
+    <section id="booking-app" class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-5">
+        <div>
+            <h1 class="text-xl font-semibold text-slate-900">确认门诊预约</h1>
+            <p class="text-sm text-slate-600 mt-1"
+               th:text="${doctor.doctorName + '（' + doctor.title + '） · ' + (doctor.deptName != null ? doctor.deptName : doctor.department)}"></p>
+        </div>
+
+        <div class="space-y-4">
+            <div>
+                <label class="block text-sm font-medium text-slate-700 mb-1">就诊日期（仅支持未来日期）</label>
+                <input type="date" v-model="visitDate"
+                       class="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-teal-600 focus:outline-none">
+            </div>
+
+            <div>
+                <label class="block text-sm font-medium text-slate-700 mb-1">就诊时段</label>
+                <select v-model="slot"
+                        class="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-teal-600 focus:outline-none">
+                    <option value="AM">上午 (AM)</option>
+                    <option value="PM">下午 (PM)</option>
+                </select>
+            </div>
+
+            <div th:if="${!#lists.isEmpty(schedules)}" class="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+                <p class="font-medium text-slate-700 mb-1.5">该医生近期有号时段（点击快速填入）：</p>
+                <div class="flex flex-wrap gap-1.5">
+                    <button type="button"
+                            th:each="sch : ${schedules}"
+                            th:if="${sch.remaining > 0}"
+                            th:attr="data-date=${sch.visitDate},data-slot=${sch.slot}"
+                            @click="pickSchedule($event)"
+                            class="rounded border border-teal-600/40 bg-white px-2.5 py-1 text-teal-800 hover:bg-teal-50 cursor-pointer"
+                            th:text="${sch.visitDate + ' ' + (sch.slot == 'AM' ? '上午' : '下午') + ' (余' + sch.remaining + ')'}">
+                    </button>
+                </div>
+            </div>
+
+            <button type="button" @click="submitBooking" :disabled="submitting"
+                    class="w-full rounded-lg bg-teal-700 py-2.5 text-sm font-medium text-white hover:bg-teal-800 disabled:bg-slate-400 cursor-pointer">
+                {{ submitting ? '提交中...' : '确认提交预约' }}
+            </button>
+        </div>
+
+        <div v-if="resultMsg"
+             :class="success ? 'bg-teal-50 border-teal-200 text-teal-900' : 'bg-red-50 border-red-200 text-red-700'"
+             class="rounded-lg border p-4 text-sm space-y-2">
+            <p class="font-medium">{{ resultMsg }}</p>
+            <p v-if="appointmentNo">预约号：<span class="font-mono font-semibold">{{ appointmentNo }}</span></p>
+            <div v-if="success" class="pt-1">
+                <a th:href="@{/appointment/my}" class="text-teal-700 underline font-medium">查看我的预约 →</a>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+<script th:inline="javascript">
+/*<![CDATA[*/
+const DOCTOR_ID = /*[[${doctor.id}]]*/ 1;
+const INIT_DATE = /*[[${initDate}]]*/ '';
+const INIT_SLOT = /*[[${initSlot}]]*/ 'AM';
+const CSRF_TOKEN = (document.querySelector('meta[name="_csrf"]') || {}).content || '';
+const CSRF_HEADER = (document.querySelector('meta[name="_csrf_header"]') || {}).content || '';
+
+if (typeof Vue !== 'undefined') {
+    Vue.createApp({
+        data() {
+            return {
+                visitDate: INIT_DATE,
+                slot: INIT_SLOT || 'AM',
+                submitting: false,
+                success: false,
+                resultMsg: '',
+                appointmentNo: ''
+            };
+        },
+        methods: {
+            pickSchedule(event) {
+                const btn = event.currentTarget;
+                this.visitDate = btn.getAttribute('data-date') || '';
+                this.slot = btn.getAttribute('data-slot') || 'AM';
+            },
+            async submitBooking() {
+                if (this.submitting) return;
+                this.submitting = true;
+                this.resultMsg = '';
+                this.appointmentNo = '';
+                try {
+                    const resp = await fetch('/api/appointment/create', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...(CSRF_TOKEN && CSRF_HEADER ? { [CSRF_HEADER]: CSRF_TOKEN } : {})
+                        },
+                        body: JSON.stringify({
+                            doctorId: DOCTOR_ID,
+                            visitDate: this.visitDate,
+                            slot: this.slot
+                        })
+                    });
+                    const text = await resp.text();
+                    let json = null;
+                    try { json = JSON.parse(text); } catch (ignore) { json = null; }
+
+                    if (!json) {
+                        this.success = false;
+                        this.resultMsg = resp.url.indexOf('/login') >= 0
+                            ? '登录状态已失效，请重新登录后再试'
+                            : '请求响应异常（HTTP ' + resp.status + '）';
+                    } else if (resp.ok && json.code === 200) {
+                        this.success = true;
+                        this.resultMsg = json.msg || '预约成功';
+                        this.appointmentNo = json.data && json.data.appointmentNo ? json.data.appointmentNo : '';
+                    } else {
+                        this.success = false;
+                        this.resultMsg = json.msg || json.error || ('HTTP ' + resp.status);
+                    }
+                } catch (e) {
+                    this.success = false;
+                    this.resultMsg = '网络请求失败：' + e.message;
+                } finally {
+                    this.submitting = false;
+                }
+            }
+        }
+    }).mount('#booking-app');
+}
+/*]]>*/
+</script>
+</body>
+</html>

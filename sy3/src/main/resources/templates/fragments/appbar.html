@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:fragment="head(title)">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="_csrf" th:content="${_csrf != null ? _csrf.token : ''}">
+    <meta name="_csrf_header" th:content="${_csrf != null ? _csrf.headerName : ''}">
+    <title th:text="${title}">智能预问诊与预约挂号</title>
+    <script th:src="@{/vendor/tailwindcss-3.4.16.js}"></script>
+    <script th:src="@{/vendor/md-material.config.js}"></script>
+    <link rel="stylesheet" th:href="@{/vendor/md-roboto.css}">
+    <link rel="stylesheet" th:href="@{/css/md-material.css}">
+</head>
+<body>
+<header th:fragment="appbar(active)" class="md-appbar px-4 md:px-6 lg:px-8">
+    <div class="md-appbar__inner max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+        <a th:href="@{/}" class="font-sans font-medium tracking-tight text-lg md:text-xl text-white">
+            智能预问诊与门诊挂号
+        </a>
+        <nav class="flex flex-wrap items-center gap-3 md:gap-5 text-sm">
+            <a th:href="@{/}"
+               th:classappend="${active == 'home'} ? 'underline underline-offset-4 font-medium' : ''"
+               class="text-white hover:text-white/90">科室首页</a>
+
+            <a th:href="@{/ai-consult}"
+               th:if="${(navRole != null and navRole != '') or (aiDemoMode == true)}"
+               th:classappend="${active == 'consult'} ? 'underline underline-offset-4 font-medium' : ''"
+               class="text-white hover:text-white/90">智能预问诊</a>
+
+            <a th:href="@{/ai-settings}"
+               th:if="${(navRole != null and navRole != '') or (aiDemoMode == true)}"
+               th:classappend="${active == 'aiSettings'} ? 'underline underline-offset-4 font-medium' : ''"
+               class="text-white hover:text-white/90">模型设置</a>
+
+            <a th:href="@{/appointment/my}"
+               th:if="${navRole == 'PATIENT'}"
+               th:classappend="${active == 'myAppointments'} ? 'underline underline-offset-4 font-medium' : ''"
+               class="text-white hover:text-white/90">我的预约</a>
+
+            <a th:href="@{/doctor/workbench}"
+               th:if="${navRole == 'DOCTOR' or navRole == 'ADMIN'}"
+               th:classappend="${active == 'workbench'} ? 'underline underline-offset-4 font-medium' : ''"
+               class="text-white hover:text-white/90">医生工作台</a>
+
+            <span th:if="${navUsername != null and navUsername != ''}"
+                  class="hidden md:inline-block rounded-full bg-white/15 px-2.5 py-0.5 text-xs text-white"
+                  th:text="${navUsername + ' (' + navRole + ')'}"></span>
+
+            <a th:href="@{/login}"
+               th:if="${navRole == null or navRole == ''}"
+               th:classappend="${active == 'login'} ? 'underline underline-offset-4 font-medium' : ''"
+               class="rounded bg-white/15 px-3 py-1 text-white hover:bg-white/25">登录</a>
+
+            <form th:if="${navRole != null and navRole != ''}"
+                  th:action="@{/logout}" method="post" class="inline">
+                <button type="submit"
+                        class="rounded bg-white/15 px-3 py-1 text-white hover:bg-white/25 cursor-pointer">
+                    退出登录
+                </button>
+            </form>
+        </nav>
+    </div>
+</header>
+</body>
+</html>

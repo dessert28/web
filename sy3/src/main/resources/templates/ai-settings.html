@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/appbar :: head('模型设置 - 智能预问诊与门诊挂号')}"></head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+<header th:replace="~{fragments/appbar :: appbar('aiSettings')}"></header>
+
+<main id="settings-app" class="max-w-2xl mx-auto px-4 py-8 space-y-5" v-cloak>
+    <section class="flex items-center justify-between gap-3">
+        <div>
+            <h1 class="text-2xl font-semibold text-slate-900">AI 模型设置</h1>
+            <p class="text-sm text-slate-500 mt-1">自定义接口地址（Base URL）、模型名称与 API Key，即时生效于智能预问诊</p>
+        </div>
+        <a th:href="@{/ai-consult}"
+           class="rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap">
+            前往智能预问诊 →
+        </a>
+    </section>
+
+    <!-- 当前生效状态 -->
+    <section v-if="serverState"
+             :class="serverState.configured ? 'border-teal-200 bg-teal-50 text-teal-900' : 'border-slate-200 bg-white text-slate-600'"
+             class="rounded-xl border px-4 py-3 text-sm">
+        <template v-if="serverState.configured">
+            当前生效：
+            <strong class="font-medium">
+                {{ serverState.source === 'runtime' ? '本页运行时配置' : '服务端环境变量配置' }}
+            </strong>
+            <span class="ml-1 font-mono text-xs" v-if="serverState.model">（{{ serverState.model }}）</span>
+            <div class="mt-1 font-mono text-xs opacity-80" v-if="serverState.baseURL">
+                {{ serverState.baseURL }}
+            </div>
+        </template>
+        <template v-else>
+            当前尚未配置有效 API Key（占位值不计入），请在下方填写并保存后使用智能预问诊。
+        </template>
+    </section>
+
+    <!-- 显眼安全边界提示（对齐 zhidao 设计） -->
+    <section class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900">
+        <p class="font-semibold">安全边界提示：API Key 会保存在本机浏览器的 localStorage 中</p>
+        <p class="mt-1 text-amber-800">
+            刷新页面或重启服务后可自动同步，无需重填；但任何能打开此浏览器页面或查看开发者工具的人都能看到它。
+            服务端仅在进程内存中临时持有、不落盘、不写日志、任何接口都不会回显 Key。请勿在公用电脑填写个人付费 Key。
+        </p>
+    </section>
+
+    <!-- 配置表单 -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-4">
+        <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">服务商预设</label>
+            <select v-model="provider" @change="applyPreset"
+                    class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none">
+                <option v-for="p in presets" :key="p.id" :value="p.id">{{ p.label }}</option>
+            </select>
+        </div>
+
+        <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">接口地址（Base URL）</label>
+            <input type="text" v-model="baseURL" @input="saved = false"
+                   placeholder="https://www.anzhiyu.com 或 https://api.deepseek.com/v1"
+                   class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-teal-600 focus:outline-none">
+            <p class="mt-1 text-xs text-slate-400">支持带或不带末尾 /v1 的 OpenAI 兼容地址</p>
+        </div>
+
+        <div>
+            <div class="flex items-center justify-between mb-1">
+                <label class="block text-xs font-medium text-slate-600">模型名称</label>
+                <button v-if="modelState === 'ok' && models.length > 0"
+                        type="button" @click="switchToManualModel"
+                        class="text-xs text-teal-700 hover:underline cursor-pointer">
+                    改为手动输入
+                </button>
+            </div>
+            <div class="flex gap-2">
+                <select v-if="modelState === 'ok' && models.length > 0"
+                        v-model="model" @change="saved = false"
+                        class="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-teal-600 focus:outline-none">
+                    <option v-if="!models.includes(model)" value="">（当前模型不在列表中）</option>
+                    <option v-for="m in models" :key="m" :value="m">{{ m }}</option>
+                </select>
+                <input v-else type="text" v-model="model" @input="saved = false"
+                       placeholder="deepseek-v4.1-flash-1017"
+                       class="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-teal-600 focus:outline-none">
+                <button type="button" @click="loadModels" :disabled="modelState === 'loading'"
+                        class="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer">
+                    {{ modelState === 'loading' ? '获取中…' : '获取模型列表' }}
+                </button>
+            </div>
+            <p v-if="modelState === 'ok'" class="mt-1 text-xs text-slate-500">已拉取 {{ models.length }} 个可用模型。</p>
+            <p v-else-if="modelState === 'fail'" class="mt-1 text-xs text-amber-700">{{ modelHint }}</p>
+            <p v-else class="mt-1 text-xs text-slate-400">可先保存后点击「获取模型列表」，或直接手动填写模型名。</p>
+        </div>
+
+        <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">API Key</label>
+            <div class="flex gap-2">
+                <input :type="showKey ? 'text' : 'password'" v-model="apiKey" @input="saved = false"
+                       placeholder="sk-..." autocomplete="off"
+                       class="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-teal-600 focus:outline-none">
+                <button type="button" @click="showKey = !showKey"
+                        class="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 cursor-pointer">
+                    {{ showKey ? '隐藏' : '显示' }}
+                </button>
+            </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5 pt-2">
+            <button type="button" @click="saveConfig" :disabled="saving"
+                    class="rounded-lg bg-teal-700 px-5 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:bg-slate-400 cursor-pointer">
+                {{ saving ? '保存中…' : '保存' }}
+            </button>
+            <button type="button" @click="runTest" :disabled="testing"
+                    class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer">
+                {{ testing ? '测试中…' : '测试连接' }}
+            </button>
+            <button type="button" @click="clearAll"
+                    class="rounded-lg px-3 py-2 text-xs text-slate-500 underline underline-offset-2 hover:text-slate-700 cursor-pointer">
+                清除配置
+            </button>
+            <span v-if="saved" class="text-xs text-teal-700 font-medium">已保存并生效</span>
+        </div>
+
+        <div v-if="feedbackMsg"
+             :class="feedbackOk ? 'bg-teal-50 border-teal-200 text-teal-900' : 'bg-amber-50 border-amber-200 text-amber-900'"
+             class="rounded-lg border px-4 py-2.5 text-xs leading-relaxed">
+            {{ feedbackMsg }}
+        </div>
+    </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+<script>
+const STORAGE_KEY = 'sy3:llm-config';
+const CSRF_TOKEN = (document.querySelector('meta[name="_csrf"]') || {}).content || '';
+const CSRF_HEADER = (document.querySelector('meta[name="_csrf_header"]') || {}).content || '';
+
+const PRESETS = [
+    { id: 'anzhiyu', label: 'Anzhiyu 默认网关', baseURL: 'https://www.anzhiyu.com', model: 'deepseek-v4.1-flash-1017' },
+    { id: 'deepseek', label: 'DeepSeek', baseURL: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+    { id: 'openai', label: 'OpenAI', baseURL: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+    { id: 'qwen', label: '通义千问（兼容模式）', baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+    { id: 'moonshot', label: '月之暗面 (Moonshot)', baseURL: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
+    { id: 'ollama', label: '本地 Ollama', baseURL: 'http://localhost:11434/v1', model: 'qwen2.5:7b' },
+    { id: 'custom', label: '自定义', baseURL: '', model: '' }
+];
+
+function csrfHeaders(extra) {
+    return Object.assign(
+        extra || {},
+        CSRF_TOKEN && CSRF_HEADER ? { [CSRF_HEADER]: CSRF_TOKEN } : {}
+    );
+}
+
+async function parseResult(resp) {
+    const text = await resp.text();
+    try {
+        return JSON.parse(text);
+    } catch (e) {
+        if (resp.url && resp.url.indexOf('/login') >= 0) {
+            return { code: 500, msg: '登录状态已失效，请重新登录后再试', data: null };
+        }
+        return { code: 500, msg: '响应格式异常（HTTP ' + resp.status + '）', data: null };
+    }
+}
+
+if (typeof Vue !== 'undefined') {
+    Vue.createApp({
+        data() {
+            return {
+                presets: PRESETS,
+                provider: 'anzhiyu',
+                baseURL: PRESETS[0].baseURL,
+                model: PRESETS[0].model,
+                apiKey: '',
+                showKey: false,
+                saving: false,
+                saved: false,
+                testing: false,
+                serverState: null,
+                models: [],
+                modelState: 'idle',
+                modelHint: '',
+                feedbackOk: false,
+                feedbackMsg: ''
+            };
+        },
+        mounted() {
+            this.loadLocal();
+            this.refreshServer();
+        },
+        methods: {
+            loadLocal() {
+                try {
+                    const raw = localStorage.getItem(STORAGE_KEY);
+                    if (!raw) return;
+                    const cfg = JSON.parse(raw);
+                    if (cfg.provider) this.provider = cfg.provider;
+                    if (cfg.baseURL !== undefined) this.baseURL = cfg.baseURL;
+                    if (cfg.model !== undefined) this.model = cfg.model;
+                    if (cfg.apiKey) this.apiKey = cfg.apiKey;
+                } catch (ignore) { /* ignore */ }
+            },
+            async refreshServer() {
+                try {
+                    const resp = await fetch('/api/llm-config');
+                    const json = await parseResult(resp);
+                    if (resp.ok && json.code === 200) {
+                        this.serverState = json.data;
+                    }
+                } catch (ignore) { /* ignore */ }
+            },
+            applyPreset() {
+                const p = this.presets.find(x => x.id === this.provider);
+                if (p && p.id !== 'custom') {
+                    this.baseURL = p.baseURL;
+                    this.model = p.model;
+                }
+                this.saved = false;
+                this.feedbackMsg = '';
+                this.models = [];
+                this.modelState = 'idle';
+                this.modelHint = '';
+            },
+            switchToManualModel() {
+                this.models = [];
+                this.modelState = 'idle';
+                this.modelHint = '';
+            },
+            async saveConfig() {
+                if (!this.apiKey.trim()) {
+                    this.feedbackOk = false;
+                    this.feedbackMsg = '请先填写 API Key。';
+                    return;
+                }
+                this.saving = true;
+                this.feedbackMsg = '';
+                const payload = {
+                    provider: this.provider,
+                    baseURL: this.baseURL.trim(),
+                    model: this.model.trim(),
+                    apiKey: this.apiKey.trim()
+                };
+                try {
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+                } catch (ignore) { /* ignore */ }
+
+                try {
+                    const resp = await fetch('/api/llm-config', {
+                        method: 'POST',
+                        headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+                        body: JSON.stringify(payload)
+                    });
+                    const json = await parseResult(resp);
+                    if (resp.ok && json.code === 200) {
+                        this.saved = true;
+                        this.serverState = json.data;
+                        this.feedbackOk = true;
+                        this.feedbackMsg = json.msg || '配置已保存';
+                    } else {
+                        this.saved = false;
+                        this.feedbackOk = false;
+                        this.feedbackMsg = json.msg || '保存失败';
+                    }
+                } catch (e) {
+                    this.feedbackOk = false;
+                    this.feedbackMsg = '请求失败：' + e.message;
+                } finally {
+                    this.saving = false;
+                }
+            },
+            async loadModels() {
+                this.modelState = 'loading';
+                this.modelHint = '';
+                try {
+                    const resp = await fetch('/api/llm-config/models');
+                    const json = await parseResult(resp);
+                    if (resp.ok && json.code === 200 && json.data && Array.isArray(json.data.models) && json.data.models.length > 0) {
+                        this.models = json.data.models;
+                        this.modelState = 'ok';
+                        if (!this.model || !this.models.includes(this.model)) {
+                            this.model = this.models[0];
+                        }
+                    } else {
+                        this.models = [];
+                        this.modelState = 'fail';
+                        this.modelHint = json.msg || '拉取失败，请手动填写模型名称';
+                    }
+                } catch (e) {
+                    this.models = [];
+                    this.modelState = 'fail';
+                    this.modelHint = '无法连接服务端，请手动填写模型名称';
+                }
+            },
+            async runTest() {
+                this.testing = true;
+                this.feedbackMsg = '';
+                try {
+                    const resp = await fetch('/api/llm-config/test', {
+                        method: 'POST',
+                        headers: csrfHeaders()
+                    });
+                    const json = await parseResult(resp);
+                    this.feedbackOk = resp.ok && json.code === 200;
+                    this.feedbackMsg = json.msg || '测试完成';
+                } catch (e) {
+                    this.feedbackOk = false;
+                    this.feedbackMsg = '连接测试请求失败：' + e.message;
+                } finally {
+                    this.testing = false;
+                }
+            },
+            async clearAll() {
+                try { localStorage.removeItem(STORAGE_KEY); } catch (ignore) { /* ignore */ }
+                this.apiKey = '';
+                this.saved = false;
+                this.models = [];
+                this.modelState = 'idle';
+                try {
+                    const resp = await fetch('/api/llm-config', {
+                        method: 'POST',
+                        headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+                        body: JSON.stringify({ apiKey: '' })
+                    });
+                    const json = await parseResult(resp);
+                    if (resp.ok && json.code === 200) {
+                        this.serverState = json.data;
+                        this.feedbackOk = true;
+                        this.feedbackMsg = json.msg || '已清除运行时配置';
+                    }
+                } catch (ignore) { /* ignore */ }
+            }
+        }
+    }).mount('#settings-app');
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/appbar :: head('医生工作台 - 智能预问诊与门诊挂号')}"></head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+<header th:replace="~{fragments/appbar :: appbar('workbench')}"></header>
+
+<main class="max-w-6xl mx-auto px-4 md:px-6 lg:px-8 py-8 space-y-6">
+    <section>
+        <h1 class="text-2xl font-semibold text-slate-900">医生接诊工作台</h1>
+        <p class="text-sm text-slate-500 mt-1">仅展示当前登录医生本人名下的预约患者（数据按登录身份自动隔离）</p>
+    </section>
+
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+        <form th:action="@{/doctor/workbench}" method="get" class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">就诊日期（默认当日）</label>
+                <input type="text" name="date" th:value="${workbench.queryDate}"
+                       placeholder="YYYY-MM-DD"
+                       class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none">
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">预约状态</label>
+                <select name="status"
+                        class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none">
+                    <option value="ALL" th:selected="${workbench.status == 'ALL'}">全部状态</option>
+                    <option value="PENDING" th:selected="${workbench.status == 'PENDING'}">待就诊</option>
+                    <option value="COMPLETED" th:selected="${workbench.status == 'COMPLETED'}">已就诊</option>
+                    <option value="CANCELLED" th:selected="${workbench.status == 'CANCELLED'}">已取消</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">患者账号/姓名（选填）</label>
+                <input type="text" name="patientName" th:value="${workbench.patientName}"
+                       placeholder="支持模糊检索"
+                       class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none">
+            </div>
+            <div class="flex gap-2">
+                <button type="submit"
+                        class="flex-1 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 cursor-pointer">
+                    查询
+                </button>
+                <a th:href="@{/doctor/workbench}"
+                   class="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-100">今日</a>
+            </div>
+        </form>
+    </section>
+
+    <section th:if="${workbench.warningMsg != null}"
+             class="rounded-xl bg-amber-50 border border-amber-200 px-5 py-4 text-sm text-amber-900"
+             th:text="${workbench.warningMsg}"></section>
+
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <div th:if="${#lists.isEmpty(workbench.appointments)}" class="p-10 text-center text-sm text-slate-500">
+            所选条件下暂无预约患者记录。
+        </div>
+
+        <div th:if="${!#lists.isEmpty(workbench.appointments)}" class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+                <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+                <tr>
+                    <th class="px-5 py-3 font-medium">预约号</th>
+                    <th class="px-5 py-3 font-medium">患者姓名/账号</th>
+                    <th class="px-5 py-3 font-medium">就诊日期</th>
+                    <th class="px-5 py-3 font-medium">时段</th>
+                    <th class="px-5 py-3 font-medium">状态</th>
+                    <th class="px-5 py-3 font-medium">提交时间</th>
+                </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                <tr th:each="item : ${workbench.appointments}" class="hover:bg-slate-50/60">
+                    <td class="px-5 py-3.5 font-mono text-xs text-slate-700" th:text="${item.appointmentNo}"></td>
+                    <td class="px-5 py-3.5 font-medium text-slate-900" th:text="${item.patientName}">patient</td>
+                    <td class="px-5 py-3.5" th:text="${item.visitDate}">2026-12-02</td>
+                    <td class="px-5 py-3.5" th:text="${item.slot == 'AM' ? '上午(AM)' : '下午(PM)'}">上午(AM)</td>
+                    <td class="px-5 py-3.5">
+                        <span th:if="${item.status == 'PENDING'}"
+                              class="rounded-full bg-teal-50 text-teal-800 px-2.5 py-0.5 text-xs font-medium">待就诊</span>
+                        <span th:if="${item.status == 'COMPLETED'}"
+                              class="rounded-full bg-slate-100 text-slate-700 px-2.5 py-0.5 text-xs font-medium">已就诊</span>
+                        <span th:if="${item.status == 'CANCELLED'}"
+                              class="rounded-full bg-red-50 text-red-700 px-2.5 py-0.5 text-xs font-medium">已取消</span>
+                    </td>
+                    <td class="px-5 py-3.5 text-xs text-slate-500"
+                        th:text="${item.createdAt != null ? #temporals.format(item.createdAt, 'yyyy-MM-dd HH:mm') : ''}"></td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+</main>
+</body>
+</html>

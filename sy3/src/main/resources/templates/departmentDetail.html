@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/appbar :: head(${department.deptName + ' - 医生列表'})}"></head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+<header th:replace="~{fragments/appbar :: appbar('home')}"></header>
+
+<main class="max-w-6xl mx-auto px-4 md:px-6 lg:px-8 py-8 space-y-6">
+    <div>
+        <a th:href="@{/}" class="text-sm text-teal-700 hover:underline">← 返回科室首页</a>
+    </div>
+
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+            <div class="flex items-center gap-3">
+                <h1 class="text-2xl font-semibold text-slate-900" th:text="${department.deptName}">心内科</h1>
+                <span class="rounded-full bg-teal-50 text-teal-700 px-3 py-0.5 text-xs font-medium"
+                      th:text="${department.location}">门诊楼3层</span>
+            </div>
+            <p class="text-sm text-slate-600 mt-2"
+               th:text="${department.deptDesc != null and department.deptDesc != '' ? department.deptDesc : '提供专科门诊诊疗服务'}"></p>
+            <p class="text-xs text-slate-500 mt-1"
+               th:if="${department.deptPhone != null and department.deptPhone != ''}"
+               th:text="${'科室电话：' + department.deptPhone}"></p>
+        </div>
+        <div class="flex items-center gap-2 text-sm">
+            <span class="text-slate-500">排序方式：</span>
+            <a th:href="@{/department/{id}(id=${department.id}, sort='title')}"
+               th:classappend="${activeSort == 'title'} ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'"
+               class="rounded-lg px-3 py-1.5 text-xs font-medium">按职称排序</a>
+            <a th:href="@{/department/{id}(id=${department.id}, sort='remaining')}"
+               th:classappend="${activeSort == 'remaining'} ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'"
+               class="rounded-lg px-3 py-1.5 text-xs font-medium">按剩余号源排序</a>
+        </div>
+    </section>
+
+    <section th:if="${#lists.isEmpty(doctors)}"
+             class="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-500 text-sm">
+        该科室暂未配置出诊医生
+    </section>
+
+    <section th:if="${!#lists.isEmpty(doctors)}" class="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <article th:each="doc : ${doctors}"
+                 class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 flex flex-col justify-between">
+            <div>
+                <div class="flex items-center justify-between gap-2">
+                    <h2 class="text-lg font-semibold text-slate-900" th:text="${doc.doctorName}">张伟</h2>
+                    <span class="rounded bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700"
+                          th:text="${doc.title}">主任医师</span>
+                </div>
+                <p class="text-sm text-slate-600 mt-2.5"
+                   th:text="${'擅长：' + (doc.specialty != null and doc.specialty != '' ? doc.specialty : '专科常见病及疑难症诊治')}"></p>
+            </div>
+            <div class="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between">
+                <span class="text-xs"
+                      th:classappend="${doc.totalRemaining != null and doc.totalRemaining > 0} ? 'text-teal-700 font-medium' : 'text-slate-400'"
+                      th:text="${'未来可约剩余号源：' + (doc.totalRemaining != null ? doc.totalRemaining : 0)}">
+                    未来可约剩余号源：10
+                </span>
+                <a th:href="@{/doctor/{id}(id=${doc.id})}"
+                   class="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-teal-800">
+                    查看详情与排班
+                </a>
+            </div>
+        </article>
+    </section>
+</main>
+</body>
+</html>
