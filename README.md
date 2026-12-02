@@ -75,6 +75,7 @@ git checkout feat/ai-consult   # 回到功能分支，Boot 3.5.9，35 测试，�
 
 | 目录 | 内容 | 技术栈 | 状态 |
 | --- | --- | --- | --- |
+| [`zhizhentong/`](zhizhentong/) | Web 课程大作业：智诊通患者端智能导诊系统（从 `zhidao` 仓库 `homework/spring-ai-adapter@5a1e0b4` 干净快照迁入） | Spring Boot · Spring AI · Vue 3 | 已并入 `main` |
 | `hospital-registration/` | 2026-11-13 新增的实验二独立子项目（医院挂号系统）| Spring Boot 3.5.9 · MyBatis · MySQL 8 · Java 21 | **独立仓库**，39 测试已推送 |
 
 `hospital-registration/` 是独立的 Git 子仓库（有自己的 `.git` 和远端），工作流与本仓库隔离。

@@ -1,14 +1,20 @@
-# HANDOFF.md — 当前交接状态（2026-12-01）
+# HANDOFF.md — 当前交接状态（2026-12-02）
 
-> **读这里** — 最新状态在下面「0-新6」节（智能问诊在 `feat/ai-consult` 分支）。
+> **读这里** — 最新状态在下面「0-新8」节（`main` 已迁入 `zhizhentong/` 大作业）。
 > 历史章节从「0-新5」起保留供追溯，其中**状态类描述已不再准确**，不要据此操作。
 
 ## 总结
 
-- **当前分支**：`feat/ai-consult`（2026-12-02，已推送，与 `origin/feat/ai-consult` 一致）
-- **主分支**：`main`（2026-12-02，已快进合并 `feat/ai-consult` 并推送）
-- **区别**：`feat/ai-consult` 追加了 Spring AI 1.1.2 + 智能问诊功能，Boot 版本从 4.0.8 降至 3.5.9，测试从 23 增至 35，端口改为 8083；现已全部并入 `main`，两分支指向同一提交
+- **当前分支**：`main`（2026-12-02，已迁入 `zhizhentong/` 并推送 `origin/main`）
+- **功能分支**：`feat/ai-consult`（停留在 `82597a1`，与 `origin/feat/ai-consult` 一致）
+- **区别**：`main` 在 `82597a1`（含 `feat/ai-consult` 全部能力）基础上新增了独立子目录 [`zhizhentong/`](zhizhentong/)（Web 课程大作业）；`feat/ai-consult` 保持不含 `zhizhentong/`
 - **推送状态**：`main`、`feat/ai-consult`、`backup/2026-11-10-before-reset` 三个分支均与远端一致
+
+## 0-新8. 本次改动（2026-12-02）：迁入智诊通大作业（`zhizhentong/`）
+
+- **迁移方式**：按方案 1（`git archive` 干净快照，不带旧提交历史）将 `dessert28/zhidao` 分支 `homework/spring-ai-adapter`（提交 `5a1e0b4`）迁入本仓库 `main` 分支的 [`zhizhentong/`](zhizhentong/) 目录（提交 `e96cd3a`）。
+- **文件校验**：排除 `zhizhentong/.gitignore` 本身忽略的 15 个 `ppt/智诊通答辩/.cache/` 缓存文件后，共迁入 **448 个文件**，Python UTF-8 逐路径比对与源分支 1:1 一致（`missing=0, extra=0`），中文文件名均正常；工作区原有未跟踪的 `sy3/` 未受影响。
+- **源仓库清理**：在 `web` `main` 推送 `origin/main` 校验一致后，删除 `zhidao` 仓库中的本地与远端 `homework/spring-ai-adapter` 分支（仅保留 `master`）。
 
 ## 0-新7. 本次改动（2026-12-02）：分支全部上云 + JDK 路径修正
 
