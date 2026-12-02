@@ -75,6 +75,7 @@ git checkout feat/ai-consult   # 回到功能分支，Boot 3.5.9，35 测试，�
 
 | 目录 | 内容 | 技术栈 | 状态 |
 | --- | --- | --- | --- |
+| [`sy3/`](sy3/) | 综合实验：智能预问诊与门诊预约挂号系统（端口 8084） | Spring Boot 3.5.9 · Spring Security 6 · Spring AI 1.1.2 · MyBatis · Vue 3 | 已并入 `main` |
 | [`zhizhentong/`](zhizhentong/) | Web 课程大作业：智诊通患者端智能导诊系统（从 `zhidao` 仓库 `homework/spring-ai-adapter@5a1e0b4` 干净快照迁入） | Spring Boot · Spring AI · Vue 3 | 已并入 `main` |
 | `hospital-registration/` | 2026-11-13 新增的实验二独立子项目（医院挂号系统）| Spring Boot 3.5.9 · MyBatis · MySQL 8 · Java 21 | **独立仓库**，39 测试已推送 |
 

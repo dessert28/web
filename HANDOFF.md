@@ -1,14 +1,35 @@
 # HANDOFF.md — 当前交接状态（2026-12-02）
 
-> **读这里** — 最新状态在下面「0-新8」节（`main` 已迁入 `zhizhentong/` 大作业）。
+> **读这里** — 最新状态在下面「0-新9」节（`main` 已新增综合实验子项目 `sy3/` 并推送 `origin/main`）。
 > 历史章节从「0-新5」起保留供追溯，其中**状态类描述已不再准确**，不要据此操作。
 
 ## 总结
 
-- **当前分支**：`main`（2026-12-02，已迁入 `zhizhentong/` 并推送 `origin/main`）
+- **当前分支**：`main`（2026-12-02，已新增 `zhizhentong/` 与 `sy3/` 并推送 `origin/main`）
 - **功能分支**：`feat/ai-consult`（停留在 `82597a1`，与 `origin/feat/ai-consult` 一致）
-- **区别**：`main` 在 `82597a1`（含 `feat/ai-consult` 全部能力）基础上新增了独立子目录 [`zhizhentong/`](zhizhentong/)（Web 课程大作业）；`feat/ai-consult` 保持不含 `zhizhentong/`
+- **区别**：`main` 在 `82597a1`（含 `feat/ai-consult` 全部能力）基础上新增了独立子目录 [`zhizhentong/`](zhizhentong/)（Web 课程大作业）与 [`sy3/`](sy3/)（《智能预问诊与门诊预约挂号》综合实验）；`feat/ai-consult` 保持不含这两个目录
 - **推送状态**：`main`、`feat/ai-consult`、`backup/2026-11-10-before-reset` 三个分支均与远端一致
+
+## 0-新9. 本次改动（2026-12-02）：新增综合实验子项目 `sy3/`
+
+- **项目定位与端口**：基于 `jsj2434/` 演进的独立 Maven 子项目（`com.zjsru:sy3`，端口 **`8084`**），实现《智能预问诊与门诊预约挂号》综合实验全部要求，不修改 `jsj2434/` 与 `hospital-registration/`。技术栈：Spring Boot 3.5.9 · Java 21 · MyBatis 3.0.5 · Spring Security 6（数据库 RBAC + 开启 CSRF + `SavedRequest` 回跳）· Spring AI 1.1.2（OpenAI 兼容协议）· Thymeleaf + Vue 3（CDN）+ 离线 Material Design 资产。
+- **核心能力**：
+  - **多轮智能预问诊与动态模型配置**：`/ai-consult`、`/api/public/ai/consult` 支持携带最近 12 条历史多轮追问；`/ai-settings`、`/api/llm-config/**` 支持前端动态配置网关 URL、模型名与 API Key（支持预设、拉取模型、连接测试与 `localStorage` 静默同步）。
+  - **科室浏览与医生排班**：首页 `/` 科室浏览与关键词模糊检索、`/department/{id}` 科室医生列表（按职称/剩余号源排序）、`/doctor/{id}` 医生详情与未来出诊排班。
+  - **并发防超卖挂号与取消**：`sy3_schedule`（含 `CHECK (remaining >= 0 AND remaining <= total)`）+ `sy3_appointment`（存储生成列 `active_flag` + 联合唯一索引 `uk_active_patient_slot` 防止同一患者重复抢号，同时支持取消后号源回补与重约）。
+  - **医生工作台数据隔离**：`/doctor/workbench`、`/api/doctor/appointments` 按登录医生身份隔离（`doctor` 绑定张伟、`doctor2` 绑定李娜，另有 `patient` / `patient2` / `admin`，统一密码 `1234`）。
+- **数据库增量脚本**：[`sy3/db/sy3-init.sql`](sy3/db/sy3-init.sql) 复用本地 MySQL 8 `mybatis` 库，幂等增量补列及新建 `sy3_schedule` / `sy3_appointment` 与种子数据，不 `DROP`、不破坏 `jsj2434` 与 `hospital-registration` 既有数据。
+- **实跑验证（ASUS 本机，2026-12-02）**：
+
+  ```powershell
+  cd D:\project\githubclone\web\sy3
+  $env:JAVA_HOME = 'D:\pc\.jdks\graalvm-jdk-21.0.7'
+  .\mvnw.cmd -B clean test
+  → Tests run: 19, Failures: 0, Errors: 0, Skipped: 0 / BUILD SUCCESS
+  ```
+
+  分测试类：`AiConsultServiceTests` 3 / `AppointmentTransactionTests` 3 / `DoctorWorkbenchTests` 3 / `LlmConfigTests` 3 / `SecurityAccessTests` 5 / `Sy3ApplicationTests` 2。
+- **入库文件数**：`sy3/` 共 **83 个**源码、配置与文档文件（`target/` 与 `.mvn/wrapper/maven-wrapper.jar` 已由 `.gitignore` 排除）。
 
 ## 0-新8. 本次改动（2026-12-02）：迁入智诊通大作业（`zhizhentong/`）
 
