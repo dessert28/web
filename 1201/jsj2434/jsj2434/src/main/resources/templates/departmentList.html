@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/appbar :: head('科室与医生')}"></head>
+<body class="min-h-screen bg-surface-dim text-on-surface font-sans antialiased">
+
+<header th:replace="~{fragments/appbar :: appbar('departments')}"></header>
+
+<main class="max-w-6xl mx-auto px-4 md:px-6 lg:px-8 py-8 md:py-12">
+
+    <h1 class="text-2xl md:text-3xl font-sans font-medium tracking-tight">科室与医生</h1>
+    <p class="text-sm md:text-base text-[#757575] mt-2">
+        一对多关联查询：以 doctor_department 为主表，LEFT JOIN doctor_info，共
+        <span th:text="${departments != null ? #lists.size(departments) : 0}">0</span> 个科室。
+    </p>
+
+    <section th:each="dept : ${departments}"
+             class="mt-8 rounded-xl bg-white p-4 md:p-6 shadow-[0_1px_3px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.24)] transition-all ease-[cubic-bezier(0.4,0,0.2,1)] duration-[250ms] hover:-translate-y-1 hover:shadow-[0_14px_28px_rgba(0,0,0,0.25),0_10px_10px_rgba(0,0,0,0.22)]">
+
+        <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <h2 class="text-xl md:text-2xl font-sans font-medium tracking-tight" th:text="${dept.deptName}">科室名称</h2>
+            <span class="text-sm text-[#757575]">位置：<span th:text="${dept.location}">-</span></span>
+            <span class="text-sm text-[#757575]">电话：<span th:text="${dept.deptPhone}">-</span></span>
+            <span class="text-sm text-[#757575]">医生：<span th:text="${dept.doctorList != null ? #lists.size(dept.doctorList) : 0}">0</span> 人</span>
+        </div>
+
+        <div class="md-table-wrap mt-4">
+            <table class="md-table">
+                <thead>
+                <tr>
+                    <th scope="col">医生ID</th>
+                    <th scope="col">医生姓名</th>
+                    <th scope="col">医生性别</th>
+                    <th scope="col">医生职称</th>
+                    <th scope="col">医生电话</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="doctor : ${dept.doctorList}">
+                    <td th:text="${doctor.id}"></td>
+                    <td th:text="${doctor.doctorName}"></td>
+                    <td th:text="${doctor.gender}"></td>
+                    <td th:text="${doctor.title}"></td>
+                    <td th:text="${doctor.phone}"></td>
+                </tr>
+                <tr th:if="${#lists.isEmpty(dept.doctorList)}">
+                    <td colspan="5" class="text-center text-sm md:text-base text-[#757575] py-8">该科室暂无医生</td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <div th:if="${#lists.isEmpty(departments)}"
+         class="mt-8 rounded-xl bg-white p-8 text-center text-sm md:text-base text-[#757575]">
+        暂无科室数据
+    </div>
+
+</main>
+
+</body>
+</html>

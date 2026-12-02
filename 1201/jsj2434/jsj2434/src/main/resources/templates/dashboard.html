@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html xmlns:sec="http://www.w3.org/1999/xhtml">
+<head>
+    <meta charset="UTF-8">
+    <title>医院系统 - 仪表板</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            background: #f5f6fa;
+        }
+
+        .header {
+            background: #0984e3;
+            color: white;
+            padding: 1rem 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .user-info {
+            font-size: 1.1rem;
+        }
+
+        .nav {
+            background: white;
+            padding: 1rem 2rem;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+
+        .nav ul {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+            display: flex;
+            gap: 1rem;
+        }
+
+        .nav a {
+            text-decoration: none;
+            color: #2d3436;
+            padding: 0.5rem 1rem;
+            border-radius: 5px;
+            transition: background 0.3s;
+        }
+
+        .nav a:hover {
+            background: #dfe6e9;
+        }
+
+        .container {
+            padding: 2rem;
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        .welcome-card {
+            background: white;
+            padding: 2rem;
+            border-radius: 10px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+            margin-bottom: 2rem;
+        }
+
+        .features {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 1.5rem;
+        }
+
+        .feature-card {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 8px;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.1);
+            border-left: 4px solid #0984e3;
+        }
+
+        .btn {
+            display: inline-block;
+            padding: 0.5rem 1rem;
+            background: #0984e3;
+            color: white;
+            text-decoration: none;
+            border-radius: 5px;
+            margin-top: 1rem;
+        }
+
+        .btn:hover {
+            background: #0770c4;
+        }
+
+        .logout {
+            color: white;
+            text-decoration: none;
+            margin-left: 1rem;
+        }
+
+        /* 智能问诊卡片 */
+        .consult-card {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 10px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+            margin-top: 2rem;
+        }
+        .consult-card h3 { margin-top: 0; color: #2b7c78; }
+        .consult-card .btn { margin-top: 0.5rem; }
+    </style>
+</head>
+<body>
+<div class="header">
+    <h1>🏥 医院信息管理系统</h1>
+    <div class="user-info">
+        欢迎, <strong th:text="${username}">用户</strong>
+        (<span th:text="${role}">角色</span>)
+        <a href="/logout" class="logout">退出登录</a>
+    </div>
+</div>
+
+<div class="nav">
+    <ul>
+        <li><a href="/index">首页</a></li>
+        <li><a href="/ai-consult">智能问诊</a></li>
+        <li><a href="/common/contact">联系我们</a></li>
+        <li sec:authorize="hasRole('DOCTOR')">
+            <a href="/doctor/patients">患者管理</a>
+        </li>
+        <li sec:authorize="hasRole('DOCTOR')">
+            <a href="/doctor/prescriptions">处方管理</a>
+        </li>
+        <li sec:authorize="hasRole('PATIENT')">
+            <a href="/patient/records">我的病历</a>
+        </li>
+        <li sec:authorize="hasRole('PATIENT')">
+            <a href="/patient/appointments">我的预约</a>
+        </li>
+    </ul>
+</div>
+
+<div class="container">
+    <div class="welcome-card">
+        <h2>欢迎使用医院信息管理系统</h2>
+        <p>当前登录用户: <strong th:text="${username}"></strong> | 角色: <strong th:text="${role}"></strong></p>
+        <p>请使用上方导航菜单访问系统功能。</p>
+    </div>
+
+    <div class="features">
+        <div class="feature-card" sec:authorize="hasRole('DOCTOR')">
+            <h3>👨‍⚕️ 医生功能</h3>
+            <p>作为医生，您可以：</p>
+            <ul>
+                <li>查看和管理患者信息</li>
+                <li>开具电子处方</li>
+                <li>查看医疗记录</li>
+                <li>管理患者预约</li>
+            </ul>
+            <a href="/doctor/patients" class="btn">进入患者管理</a>
+        </div>
+
+        <div class="feature-card" sec:authorize="hasRole('PATIENT')">
+            <h3>👤 患者功能</h3>
+            <p>作为患者，您可以：</p>
+            <ul>
+                <li>查看个人病历</li>
+                <li>管理就诊预约</li>
+                <li>查看处方信息</li>
+                <li>联系医生</li>
+            </ul>
+            <a href="/patient/records" class="btn">查看我的病历</a>
+        </div>
+
+        <div class="feature-card">
+            <h3>📞 通用功能</h3>
+            <p>所有用户都可以：</p>
+            <ul>
+                <li>查看系统公告</li>
+                <li>联系医院</li>
+                <li>修改个人信息</li>
+                <li>获取帮助</li>
+            </ul>
+            <a href="/common/contact" class="btn">联系我们</a>
+        </div>
+    </div>
+
+    <!-- 智能问诊：独立页面，点击在新标签页打开，避免 iframe 沙箱拦截 -->
+    <div class="consult-card" id="consult">
+        <h3>🤖 智能预问诊</h3>
+        <p>输入症状，获取初步分诊建议（仅供参考，不能替代医生诊断）。</p>
+        <a href="/ai-consult" target="_blank" rel="noopener" class="btn">打开智能问诊</a>
+    </div>
+</div>
+</body>
+</html>
