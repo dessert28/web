@@ -34,3 +34,13 @@ demo/uploads/
 # 系统文件
 .DS_Store
 Thumbs.db
+
+# 本地大件与导出包（体积大，不进仓库）
+zero-one-his2607-v1.0.0/
+zero-one-his2607-v1.0.0.7z
+jsj2434.zip
+
+# 根目录三份课程 PDF 与 1201/ 内副本 md5 相同，只保留 1201/ 中的一份
+/单轮对话问题解决.pdf
+/多轮对话改造.pdf
+/综合实验要求-智能预问诊与预约挂号.pdf
