@@ -26,6 +26,11 @@
         .ai-answer ul { margin: 8px 0; padding-left: 22px; }
         .ai-answer li { margin: 4px 0; }
         .ai-answer .dept { color: #0f6e56; font-weight: 500; }
+        .ai-answer a.dept-link {
+            color: #0f6e56; font-weight: 600; text-decoration: underline;
+            text-underline-offset: 2px; cursor: pointer;
+        }
+        .ai-answer a.dept-link:hover { color: #0f766e; }
         .ai-answer .urgent { color: #b91c1c; font-weight: 500; }
         .ai-answer .disclaimer {
             margin-top: 12px; padding-top: 8px; border-top: 1px dashed #cbd5e1;
@@ -82,6 +87,9 @@ if (typeof Vue === 'undefined') {
     const CSRF_TOKEN = (document.querySelector('meta[name="_csrf"]') || {}).content || '';
     const CSRF_HEADER = (document.querySelector('meta[name="_csrf_header"]') || {}).content || '';
     const MAX_HISTORY = 12;
+    // 服务端下发的科室白名单（名称 -> 科室ID），只包含数据库中真实存在的科室与常用别名
+    const DEPT_LINKS = /*[[${deptLinks}]]*/ {};
+    const DEPT_NAMES = Object.keys(DEPT_LINKS).sort((a, b) => b.length - a.length);
 
     const { createApp } = Vue;
 
@@ -119,8 +127,22 @@ if (typeof Vue === 'undefined') {
                     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
                 }[c]));
             },
+            // 只把服务端白名单里的科室名变成链接；文本已先转义，避免把模型输出当成 HTML 执行
+            linkDepartments(escaped) {
+                if (!DEPT_NAMES.length) return escaped;
+                const escapedMap = {};
+                DEPT_NAMES.forEach(n => { escapedMap[this.escapeHtml(n)] = DEPT_LINKS[n]; });
+                const pattern = new RegExp(Object.keys(escapedMap)
+                    .map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+                return escaped.replace(pattern, name => {
+                    const id = escapedMap[name];
+                    if (!id) return name;
+                    return '<a class="dept-link" href="/department/' + encodeURIComponent(id) +
+                        '" title="进入科室页面选择医生挂号">' + name + '</a>';
+                });
+            },
             formatAiText(text) {
-                const raw = String(text == null ? '' : text);
+                const raw = String(text == null ? '' : text).replace(/\*\*/g, '');
                 let disclaimer = '';
                 let body = raw;
                 const dMatch = body.match(/[^\n]*(仅供参考|不能替代医生诊断)[^\n]*/);
@@ -134,20 +156,13 @@ if (typeof Vue === 'undefined') {
                 let inList = false;
                 for (const line of lines) {
                     const listMatch = line.match(/^(?:[-•*]|\d+[.、])\s*(.+)$/);
-                    if (listMatch) {
-                        if (!inList) { html += '<ul>'; inList = true; }
-                        let item = this.escapeHtml(listMatch[1]);
-                        item = item.replace(/([\u4e00-\u9fa5]{2,8}(?:科|门诊|中心))/g, '<span class="dept">$1</span>');
-                        html += '<li>' + item + '</li>';
-                        continue;
-                    }
-                    if (inList) { html += '</ul>'; inList = false; }
-
-                    if (/急诊|立即就医|拨打120/.test(line)) {
-                        html += '<p class="urgent">' + this.escapeHtml(line) + '</p>';
-                    } else {
-                        html += '<p>' + this.escapeHtml(line) + '</p>';
-                    }
+                    if (!listMatch && inList) { html += '</ul>'; inList = false; }
+                    if (listMatch && !inList) { html += '<ul>'; inList = true; }
+                    const content = listMatch ? listMatch[1] : line;
+                    const safe = this.linkDepartments(this.escapeHtml(content));
+                    const urgent = /急诊|立即就医|拨打120/.test(content);
+                    const cls = urgent ? ' class="urgent"' : '';
+                    html += listMatch ? ('<li' + cls + '>' + safe + '</li>') : ('<p' + cls + '>' + safe + '</p>');
                 }
                 if (inList) html += '</ul>';
                 if (disclaimer) html += '<p class="disclaimer">' + this.escapeHtml(disclaimer) + '</p>';
