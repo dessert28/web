@@ -27,12 +27,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ensureLogin,
+  failureMessage,
   getProfile,
   getRecords,
   hospitalName,
+  issuePatientBriefToken,
   loadHospitalCatalog,
   type BackendFailure,
   type MedicalRecord,
+  type PatientBriefToken,
   type PatientProfile,
 } from '../lib/api';
 import { buildTrends } from '../lib/health/markers';
@@ -54,6 +57,11 @@ const EMPTY: State = { loading: true, failure: null, records: [], profile: null 
 export default function SummaryPage() {
   const [state, setState] = useState<State>(EMPTY);
   const [copied, setCopied] = useState(false);
+  const [shareLoading, setShareLoading] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [shareInfo, setShareInfo] = useState<PatientBriefToken | null>(null);
+  const [shareUrlCopied, setShareUrlCopied] = useState(false);
+  const [shareTokenCopied, setShareTokenCopied] = useState(false);
   const printRef = useRef<HTMLDivElement>(null);
 
   /*
@@ -162,6 +170,53 @@ export default function SummaryPage() {
     }
   };
 
+  /** 签发医生一次性查阅码（24 小时有效，查一次即作废） */
+  const generateShareToken = async () => {
+    setShareLoading(true);
+    setShareError(null);
+    setShareUrlCopied(false);
+    setShareTokenCopied(false);
+
+    let r = await issuePatientBriefToken();
+    if (!r.ok && r.failure.kind === 'unauthorized') {
+      const re = await ensureLogin();
+      if (re.ok) r = await issuePatientBriefToken();
+    }
+    setShareLoading(false);
+
+    if (!r.ok) {
+      setShareError(failureMessage(r.failure));
+      return;
+    }
+    setShareInfo(r.data);
+  };
+
+  const fullShareUrl = shareInfo
+    ? `${window.location.origin}${shareInfo.sharePath.startsWith('/') ? '' : '/'}${shareInfo.sharePath}`
+    : '';
+
+  const copyShareUrl = async () => {
+    if (!fullShareUrl) return;
+    try {
+      await navigator.clipboard.writeText(fullShareUrl);
+      setShareUrlCopied(true);
+      setTimeout(() => setShareUrlCopied(false), 2000);
+    } catch {
+      setShareUrlCopied(false);
+    }
+  };
+
+  const copyShareToken = async () => {
+    if (!shareInfo?.token) return;
+    try {
+      await navigator.clipboard.writeText(shareInfo.token);
+      setShareTokenCopied(true);
+      setTimeout(() => setShareTokenCopied(false), 2000);
+    } catch {
+      setShareTokenCopied(false);
+    }
+  };
+
   if (state.loading) {
     return (
       <div className="space-y-3">
@@ -199,7 +254,7 @@ export default function SummaryPage() {
   return (
     <div>
       {/* 屏幕上的操作条：打印与复制。打印时整条隐藏 */}
-      <div className="no-print">
+      <div className="no-print print:hidden">
         <SubPageHeader
           title="就诊摘要"
           subtitle={`把你在 ${hospitalCount} 家医院的记录压成一页。打印出来带去门诊，或复制成文字发给医生。`}
@@ -219,9 +274,72 @@ export default function SummaryPage() {
               >
                 {copied ? '已复制' : '复制文字'}
               </button>
+              <button
+                type="button"
+                onClick={() => void generateShareToken()}
+                disabled={shareLoading}
+                className="h-9 rounded-lg border border-brand-300 bg-brand-50 px-3.5 text-sm font-medium text-brand-700 hover:bg-brand-100 disabled:cursor-not-allowed disabled:opacity-60 print:hidden"
+              >
+                {shareLoading ? '生成中…' : '生成医生一次性分享码'}
+              </button>
             </>
           }
         />
+
+        {shareError ? (
+          <div className="mb-3 rounded-xl border border-critical-line bg-critical-soft px-3.5 py-2.5 text-xs text-critical print:hidden">
+            生成分享码失败：{shareError}
+          </div>
+        ) : null}
+
+        {shareInfo ? (
+          <div className="mb-3 rounded-2xl border border-brand-200 bg-brand-50/70 p-3.5 print:hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-semibold text-brand-800">医生一次性分享码已生成</div>
+              <span className="text-2xs text-brand-700">24 小时内有效，医生查看一次即作废</span>
+            </div>
+
+            <div className="mt-2.5 space-y-2">
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-brand-200 bg-surface px-3 py-2">
+                <span className="text-2xs text-gray-500">分享码</span>
+                <code className="min-w-0 flex-1 break-all font-mono text-xs font-semibold text-gray-900">
+                  {shareInfo.token}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void copyShareToken()}
+                  className="shrink-0 rounded-md border border-gray-200 bg-surface px-2.5 py-1 text-xs text-gray-700 hover:border-brand-300"
+                >
+                  {shareTokenCopied ? '已复制分享码' : '复制分享码'}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-brand-200 bg-surface px-3 py-2">
+                <span className="text-2xs text-gray-500">分享链接</span>
+                <input
+                  type="text"
+                  readOnly
+                  aria-label="医生分享链接"
+                  value={fullShareUrl}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="min-w-0 flex-1 bg-transparent font-mono text-xs text-gray-700 outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void copyShareUrl()}
+                  className="shrink-0 rounded-md bg-action px-2.5 py-1 text-xs font-medium text-white hover:bg-action-hover"
+                >
+                  {shareUrlCopied ? '已复制链接' : '复制链接'}
+                </button>
+              </div>
+            </div>
+
+            <p className="mt-2 text-2xs text-gray-500">
+              有效期至：{shareInfo.expiresAt.slice(0, 16).replace('T', ' ')} ·
+              仅含脱敏后的就诊与用药摘要，不包含您的姓名、手机号或病历原图。
+            </p>
+          </div>
+        ) : null}
       </div>
 
       {/* ============ 打印区 ============ */}

@@ -52,6 +52,20 @@ public record KnowledgeDocRequest(
         LocalDate effectiveFrom,
 
         /** 失效日期；为空表示长期有效。到点后应由定时任务标为过期而不是直接删除 */
-        LocalDate expireAt
+        LocalDate expireAt,
+
+        /** 状态：ACTIVE / DRAFT；可选，不传则按失效日期自动判定为 ACTIVE 或 EXPIRED */
+        String status
 ) {
+    /** 兼容旧版 7 参构造 */
+    public KnowledgeDocRequest(
+            String title,
+            String docType,
+            String hospitalCode,
+            String department,
+            String content,
+            LocalDate effectiveFrom,
+            LocalDate expireAt) {
+        this(title, docType, hospitalCode, department, content, effectiveFrom, expireAt, null);
+    }
 }

@@ -86,6 +86,11 @@ public class Bm25Search {
         this.kb = kb;
     }
 
+    /** 清空索引缓存，使下次检索基于最新知识库文档重建索引 */
+    public void invalidate() {
+        cachedIndex = null;
+    }
+
     /** 虚词 bigram 判据：两个字都是虚词才丢弃，只丢一个不算 */
     private static boolean isNoiseBigram(String gram) {
         return gram.length() == 2

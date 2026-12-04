@@ -1,0 +1,39 @@
+package com.zhidao.entity;
+
+import com.baomidou.mybatisplus.annotation.*;
+import lombok.Data;
+
+import java.time.LocalDateTime;
+
+/**
+ * 医生端一次性看诊摘要分享令牌。
+ *
+ * <p>库中只存 token 的 SHA-256 十六进制摘要（{@code tokenHash}），不存明文；
+ * 首次成功调阅即通过原子更新写入 {@code usedAt} 与 {@code viewerIp}，后续请求返回 410。
+ */
+@Data
+@TableName("doctor_brief_token")
+public class DoctorBriefToken {
+
+    @TableId(type = IdType.AUTO)
+    private Long id;
+
+    private Long userId;
+
+    private String tokenHash;
+
+    private LocalDateTime expiresAt;
+
+    private LocalDateTime usedAt;
+
+    /** 0 未撤销 / 1 已撤销 */
+    private Integer revoked;
+
+    private String viewerIp;
+
+    @TableField(fill = FieldFill.INSERT)
+    private LocalDateTime createdAt;
+
+    @TableLogic
+    private Integer deleted;
+}

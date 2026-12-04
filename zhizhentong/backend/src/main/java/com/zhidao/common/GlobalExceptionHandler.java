@@ -35,6 +35,7 @@ import java.util.stream.Collectors;
  *   40300-40399  无权限         -> 403
  *   40400-40499  资源不存在     -> 404
  *   40900-40999  状态冲突       -> 409
+ *   41000-41099  资源已失效     -> 410
  *   其他          -> 400（业务异常默认仍是客户端问题）
  * </pre>
  *
@@ -152,6 +153,7 @@ public class GlobalExceptionHandler {
         if (code >= 40300 && code < 40400) return HttpStatus.FORBIDDEN;
         if (code >= 40400 && code < 40500) return HttpStatus.NOT_FOUND;
         if (code >= 40900 && code < 41000) return HttpStatus.CONFLICT;
+        if (code >= 41000 && code < 41100) return HttpStatus.GONE;
         return HttpStatus.BAD_REQUEST;
     }
 

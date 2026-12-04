@@ -41,7 +41,7 @@ spring:
       # 那个 profile 会把 init 彻底关掉。
       mode: ${APP_SEED_MODE:always}
       schema-locations: classpath:schema-mysql.sql
-      data-locations: classpath:data.sql
+      data-locations: classpath:data-mysql.sql
 
   # MySQL 下不需要 H2 控制台
   h2:

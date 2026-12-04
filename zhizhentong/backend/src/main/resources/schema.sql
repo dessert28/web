@@ -213,3 +213,42 @@ CREATE TABLE IF NOT EXISTS sys_notice (
 );
 -- 患者端每次打开首页都要查「已发布且已到发布时间」的前几条，按这两列走索引
 CREATE INDEX IF NOT EXISTS idx_notice_published ON sys_notice (status, published_at);
+
+-- ============================================================
+-- 院方知识库文档
+-- ============================================================
+CREATE TABLE IF NOT EXISTS knowledge_doc (
+  id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+  title          VARCHAR(200) NOT NULL,
+  doc_type       VARCHAR(40)  NOT NULL DEFAULT 'NOTICE' COMMENT 'NOTICE / DEPARTMENT_INTRO / EXAM_GUIDE / MEDICATION_GUIDE',
+  hospital_code  VARCHAR(32)           COMMENT '院区编码，为空表示全院通用',
+  department     VARCHAR(64)           COMMENT '科室名称，为空表示不限定科室',
+  content        TEXT         NOT NULL,
+  status         VARCHAR(20)  NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE / DRAFT / EXPIRED',
+  effective_from DATE,
+  expire_at      DATE,
+  chunk_count    INT          NOT NULL DEFAULT 1,
+  indexed_at     TIMESTAMP    NULL,
+  created_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted        TINYINT      NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_kb_scope ON knowledge_doc (status, hospital_code, department);
+CREATE INDEX IF NOT EXISTS idx_kb_type ON knowledge_doc (doc_type, status);
+
+-- ============================================================
+-- 医生端一次性看诊摘要分享令牌
+-- ============================================================
+CREATE TABLE IF NOT EXISTS doctor_brief_token (
+  id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id    BIGINT      NOT NULL,
+  token_hash VARCHAR(64) NOT NULL,
+  expires_at TIMESTAMP   NOT NULL,
+  used_at    TIMESTAMP   NULL,
+  revoked    TINYINT     NOT NULL DEFAULT 0,
+  viewer_ip  VARCHAR(64),
+  created_at TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted    TINYINT     NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_brief_token_hash ON doctor_brief_token (token_hash);
+CREATE INDEX IF NOT EXISTS idx_brief_token_user ON doctor_brief_token (user_id, created_at);

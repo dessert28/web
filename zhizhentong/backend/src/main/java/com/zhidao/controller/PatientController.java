@@ -6,7 +6,9 @@ import com.zhidao.entity.PatientProfile;
 import com.zhidao.dto.NewRecordRequest;
 import com.zhidao.dto.ProfileUpdateRequest;
 import com.zhidao.security.CurrentUser;
+import com.zhidao.service.DoctorBriefService;
 import com.zhidao.service.PatientService;
+import com.zhidao.vo.BriefTokenView;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -29,6 +31,7 @@ import java.util.Map;
 public class PatientController {
 
     private final PatientService patientService;
+    private final DoctorBriefService doctorBriefService;
 
     /** 档案 + 推算年龄。年龄由服务端算，避免各客户端各算一遍标准不一 */
     @GetMapping("/profile")
@@ -85,5 +88,13 @@ public class PatientController {
     @PostMapping("/records")
     public ApiResult<MedicalRecord> addRecord(@Valid @RequestBody NewRecordRequest req) {
         return ApiResult.ok(patientService.addRecord(CurrentUser.id(), req));
+    }
+
+    /**
+     * 签发医生端一次性看诊摘要分享令牌（24 小时有效、首次查阅即作废）。
+     */
+    @PostMapping("/brief-token")
+    public ApiResult<BriefTokenView> issueBriefToken() {
+        return ApiResult.ok(doctorBriefService.issueToken(CurrentUser.id()));
     }
 }

@@ -1,149 +1,318 @@
 /* ------------------------------------------------------------------
- * 预问诊摘要（契约状态页）
+ * 预问诊摘要（一次性分享查阅页）
  *
- * ============ 为什么又是一张"承认不可用"的页面 ============
+ * 支持两种进入方式：
+ *   1. 医生直接打开患者分享的链接 `/doctor/brief?token=xxx`（匿名访问，无需登录）；
+ *   2. 院内医生在工作台侧栏进入后手动输入一次性分享码。
  *
- * 后端 DoctorBriefController 为这个接口写了很长的约束：token 一次性、
- * 短期有效、只读、只返回脱敏摘要、每次调阅留痕。当前实现恒定返回
- * 501（业务码 50101），因为令牌签发与授权是一整片新的安全面。
- *
- * 如果这里画一个输入框再塞几条假摘要，演示时就会让人以为"医生能
- * 读预问诊"已经做完 —— 而它保护的是真实健康数据。所以本页只做两件
- * 诚实的事：列出契约，以及真实请求一次把 501 原文显示出来。
- *
- * ============ 为什么不走 api.ts 的 request() ============
- *
- * 与 AdminKnowledgePage 同理：request() 把非 0 业务码压成 failure，
- * 我们需要的恰恰是 HTTP 状态码 + 原始 message。
+ * 隐私与安全约束：
+ *   - 分享码为一次性消费，首次成功读取即作废；
+ *   - 只返回脱敏临床摘要（不含姓名、手机号、身份证及原始附件）；
+ *   - 页面含明确的只读与非诊断声明。
  * ------------------------------------------------------------------ */
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { DoctorShell } from '../components/doctor/DoctorShell';
 import { Button } from '../components/ui/Button';
 import { Callout } from '../components/ui/Callout';
 import { Card } from '../components/ui/Card';
+import Logo from '../components/ui/Logo';
 import { SectionTitle } from '../components/ui/SectionTitle';
+import {
+  consumeDoctorBrief,
+  currentRole,
+  type DoctorBrief,
+  type DoctorBriefResult,
+} from '../lib/api';
+import { cn } from '../lib/utils';
 
-const CONTRACT = [
-  ['一次性', '首次成功读取即作废，链接被转发也不等于病历被转发'],
-  ['短期有效', '与就诊时段绑定，过期即失效'],
-  ['只读', '只能换摘要，不能改档案、下单或读原始病历附件'],
-  ['脱敏', '不含姓名、手机号、身份证与病历原图'],
-  ['可追溯', '每次调阅记录来源、时间与结果；重复消费是外泄信号'],
-] as const;
-
-type Probe =
+type BriefState =
   | { phase: 'idle' }
-  | { phase: 'testing' }
-  | { phase: 'done'; status: number; message: string }
-  | { phase: 'network-error'; message: string };
+  | { phase: 'loading' }
+  | { phase: 'loaded'; brief: DoctorBrief }
+  | { phase: 'error'; status: number; message: string };
 
-interface ErrorBody {
-  code?: number;
-  message?: string;
+function formatTime(iso: string | null | undefined): string {
+  if (!iso) return '未记录';
+  return iso.slice(0, 16).replace('T', ' ');
 }
 
-/** 从响应体里取 message；不是 JSON 就截一段，别把整页 HTML 打出来 */
-function readMessage(text: string): string {
-  if (!text) return '（响应体为空）';
-  try {
-    const body = JSON.parse(text) as ErrorBody;
-    if (typeof body.message === 'string' && body.message) return body.message;
-  } catch {
-    /* 不是 JSON，走下面的截断 */
-  }
-  return text.slice(0, 200);
+function joinOrUnrecorded(list: string[] | null | undefined): string {
+  return list && list.length > 0 ? list.join('、') : '未记录';
 }
 
 export default function DoctorBriefPage() {
-  const [token, setToken] = useState('');
-  const [probe, setProbe] = useState<Probe>({ phase: 'idle' });
+  const [searchParams] = useSearchParams();
+  const urlToken = searchParams.get('token')?.trim() ?? '';
 
-  async function check() {
-    const value = token.trim();
-    if (!value) return;
-    setProbe({ phase: 'testing' });
+  const [tokenInput, setTokenInput] = useState(urlToken);
+  const [state, setState] = useState<BriefState>({ phase: 'idle' });
 
-    try {
-      // token 拼在路径里，仅用于触发契约探测；后端当前不读取也不记录它。
-      // 路径不要带 /api/backend 前缀：那是旧 Node BFF 的转发层，已下线。
-      const res = await fetch(`/api/doctor/brief/${encodeURIComponent(value)}`);
-      const text = await res.text();
-      setProbe({ phase: 'done', status: res.status, message: readMessage(text) });
-    } catch {
-      setProbe({
-        phase: 'network-error',
-        message: '请求没能发出，检查前端 dev server 与后端是否在运行。',
-      });
+  // StrictMode 开发模式下 useEffect 会 mount -> cleanup -> remount 两次；
+  // 一次性分享码不能发两次请求，按 token 复用同一次 in-flight Promise。
+  const inFlightRef = useRef<{ token: string; promise: Promise<DoctorBriefResult> } | null>(null);
+  const manualSeqRef = useRef(0);
+
+  function applyResult(res: DoctorBriefResult) {
+    if (res.ok) {
+      setState({ phase: 'loaded', brief: res.data });
+    } else {
+      setState({ phase: 'error', status: res.status, message: res.message });
     }
   }
 
-  return (
-    <DoctorShell title="预问诊摘要" subtitle="患者分享一次性链接 → 医生读取脱敏摘要 → 诊室里少问一遍">
-      <Callout tone="neutral" dense title="当前状态：接口契约已定，功能待实现" className="mb-3">
-        后端明确返回 HTTP 501（业务码 50101）。令牌签发、过期与重放检测尚未实现，
-        这里不提供假摘要。
-      </Callout>
+  useEffect(() => {
+    setTokenInput(urlToken);
+    if (!urlToken) return;
 
+    let active = true;
+    const requestSeq = ++manualSeqRef.current;
+    setState({ phase: 'loading' });
+
+    let pending = inFlightRef.current;
+    if (!pending || pending.token !== urlToken) {
+      const promise = consumeDoctorBrief(urlToken);
+      pending = { token: urlToken, promise };
+      inFlightRef.current = pending;
+    }
+
+    void pending.promise.then((res) => {
+      if (!active || manualSeqRef.current !== requestSeq) return;
+      applyResult(res);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [urlToken]);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const value = tokenInput.trim();
+    if (!value) return;
+
+    const requestSeq = ++manualSeqRef.current;
+    setState({ phase: 'loading' });
+
+    const promise = consumeDoctorBrief(value);
+    inFlightRef.current = { token: value, promise };
+    const res = await promise;
+    if (manualSeqRef.current !== requestSeq) return;
+    applyResult(res);
+  }
+
+  const content = (
+    <>
       <Card className="mb-3">
-        <SectionTitle>接口约束</SectionTitle>
-        <ul className="space-y-1.5 text-xs leading-relaxed text-gray-600">
-          {CONTRACT.map(([name, detail]) => (
-            <li key={name}>
-              <span className="font-medium text-gray-900">{name}</span> · {detail}
-            </li>
-          ))}
-        </ul>
-      </Card>
-
-      <Card>
-        <SectionTitle>检测接口状态</SectionTitle>
+        <SectionTitle>输入或核对一次性分享码</SectionTitle>
         <p className="text-xs leading-relaxed text-gray-500">
-          填入任意字符串作为 token，真实请求一次
-          <code className="mx-1 text-gray-700">GET /api/doctor/brief/&#123;token&#125;</code>
-          ，把 HTTP 状态码和后端 message 原样显示。后端当前不读取 token 内容。
+          分享码由患者在「就诊摘要」页面生成，24 小时内有效且仅限查阅一次。读取成功后链接即作废。
         </p>
 
-        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-2.5 flex flex-wrap items-center gap-2">
           <input
             type="text"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder="测试用 token（不会被记录）"
-            aria-label="测试用 token"
+            value={tokenInput}
+            onChange={(e) => setTokenInput(e.target.value)}
+            placeholder="请输入患者分享的一次性分享码"
+            aria-label="分享码"
             className="h-9 min-w-0 flex-1 rounded-lg border border-gray-200 bg-surface px-2.5 text-sm text-gray-900 outline-none transition-colors placeholder:text-gray-400 focus:border-brand-400 focus:ring-2 focus:ring-brand-100"
           />
-          <Button onClick={() => void check()} disabled={!token.trim() || probe.phase === 'testing'}>
-            {probe.phase === 'testing' ? '请求中…' : '检测接口状态'}
+          <Button type="submit" disabled={!tokenInput.trim() || state.phase === 'loading'}>
+            {state.phase === 'loading' ? '读取中…' : '查看摘要'}
           </Button>
+        </form>
+      </Card>
+
+      {state.phase === 'loading' ? (
+        <div className="space-y-2.5">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-24 animate-pulse rounded-2xl bg-gray-100" />
+          ))}
+        </div>
+      ) : null}
+
+      {state.phase === 'error' ? (
+        state.status === 404 ? (
+          <Callout tone="critical" title="无效分享码" className="mb-3">
+            未找到该分享码对应的预问诊摘要。请核对链接或分享码是否填写完整（{state.message}）。
+          </Callout>
+        ) : state.status === 410 ? (
+          <Callout tone="alert" title="分享链接已失效或已被查阅" className="mb-3">
+            出于隐私保护，一次性分享码在 24 小时过期或首次查阅后即自动作废。如需继续查看，请患者重新生成分享码（{state.message}）。
+          </Callout>
+        ) : (
+          <Callout tone="critical" title="无法读取预问诊摘要" className="mb-3">
+            {state.message}
+          </Callout>
+        )
+      ) : null}
+
+      {state.phase === 'loaded' ? <BriefView brief={state.brief} /> : null}
+    </>
+  );
+
+  const role = currentRole();
+  const inDoctorWorkspace = role === 'DOCTOR' || role === 'ADMIN';
+
+  if (inDoctorWorkspace) {
+    return (
+      <DoctorShell
+        title="预问诊摘要"
+        subtitle="患者分享一次性链接 → 医生读取脱敏摘要 → 诊室里少问一遍"
+      >
+        {content}
+      </DoctorShell>
+    );
+  }
+
+  // 匿名医生通过分享链接直达时，不要求登录医生工作台账号
+  return (
+    <div className="min-h-dvh bg-gray-50/70 px-4 py-6">
+      <div className="mx-auto w-full max-w-3xl">
+        <header className="mb-4 flex items-center gap-2.5">
+          <Logo size={32} />
+          <div>
+            <h1 className="text-lg font-semibold tracking-tight text-gray-900 md:text-xl">
+              智诊通 · 预问诊摘要
+            </h1>
+            <p className="text-xs text-gray-500">
+              患者一次性授权查阅 · 脱敏临床信息 · 无需登录
+            </p>
+          </div>
+        </header>
+
+        <div className="mb-4 rounded-lg border border-clinical-line bg-clinical-soft px-3 py-2 text-xs leading-relaxed text-clinical">
+          只读视图 · 仅展示脱敏后的预问诊摘要 · 本系统不提供诊断或用药建议
         </div>
 
-        {probe.phase === 'done' ? (
-          <div className="mt-2.5">
-            <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs leading-relaxed text-gray-600">
-              <div className="text-2xs text-gray-400">HTTP 状态码</div>
-              <div className="mt-0.5 tabular-nums">{probe.status}</div>
-              <div className="mt-2 text-2xs text-gray-400">后端 message</div>
-              <div className="mt-0.5 break-words">{probe.message}</div>
-            </div>
-            {probe.status === 501 ? (
-              <Callout tone="alert" dense title="契约存在，功能未实现" className="mt-2">
-                501 是刻意的诚实表达：路由在、能力不在。做成半成品比不做更危险。
-              </Callout>
-            ) : (
-              <Callout tone="neutral" dense className="mt-2">
-                状态码不是预期的 501 —— 后端可能刚上线了这部分，请重新核对契约文档。
-              </Callout>
-            )}
-          </div>
-        ) : null}
+        {content}
+      </div>
+    </div>
+  );
+}
 
-        {probe.phase === 'network-error' ? (
-          <Callout tone="critical" dense className="mt-2.5">
-            {probe.message}
-          </Callout>
-        ) : null}
+function BriefView({ brief }: { brief: DoctorBrief }) {
+  const hasAllergy = brief.allergies && brief.allergies.length > 0;
+
+  return (
+    <div className="space-y-3">
+      <Callout tone="neutral" dense title="已消费一次性分享码 · 请勿刷新页面">
+        本摘要已脱敏（不含姓名、手机号与身份证号），当前链接已自动失效。生成时间：
+        <span className="ml-1 font-medium tabular-nums text-gray-900">
+          {formatTime(brief.generatedAt)}
+        </span>
+      </Callout>
+
+      <Card>
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2 border-b border-gray-100 pb-2.5">
+          <SectionTitle className="mb-0">预问诊脱敏摘要</SectionTitle>
+          <span className="text-2xs tabular-nums text-gray-400">
+            生成时间：{formatTime(brief.generatedAt)}
+          </span>
+        </div>
+
+        <div className="grid gap-2 sm:grid-cols-3">
+          <HighlightBox
+            label="过敏史"
+            value={joinOrUnrecorded(brief.allergies)}
+            tone={hasAllergy ? 'alert' : 'neutral'}
+          />
+          <HighlightBox label="在用药" value={joinOrUnrecorded(brief.medications)} />
+          <HighlightBox label="慢病" value={joinOrUnrecorded(brief.chronicDiseases)} />
+        </div>
+
+        <dl className="mt-3 space-y-2.5">
+          <BriefSection label="主诉" value={brief.chiefComplaint?.trim() || '未记录'} />
+          <BriefSection label="现病史" value={brief.presentIllness?.trim() || '未记录'} />
+        </dl>
+
+        <div className="mt-3 border-t border-gray-100 pt-3">
+          <SectionTitle emphasis={false} count={`${brief.completedExams?.length ?? 0} 项`}>
+            已完成检查
+          </SectionTitle>
+          {brief.completedExams && brief.completedExams.length > 0 ? (
+            <ul className="space-y-1">
+              {brief.completedExams.map((exam, idx) => (
+                <li
+                  key={`${exam}-${idx}`}
+                  className="rounded-lg border border-gray-200 bg-gray-50/70 px-3 py-1.5 text-xs text-gray-800"
+                >
+                  {exam}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-gray-400">未记录已完成检查。</p>
+          )}
+        </div>
+
+        <div className="mt-3 border-t border-gray-100 pt-3">
+          <SectionTitle emphasis={false} count={`${brief.suggestions?.length ?? 0} 条`}>
+            就医提示（非诊断声明）
+          </SectionTitle>
+          {brief.suggestions && brief.suggestions.length > 0 ? (
+            <ul className="space-y-1.5">
+              {brief.suggestions.map((item, idx) => (
+                <li
+                  key={`${item}-${idx}`}
+                  className="rounded-lg border border-appt-line bg-appt-soft/50 px-3 py-2 text-xs leading-relaxed text-gray-800"
+                >
+                  {item}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-gray-400">暂无额外就医提示。</p>
+          )}
+          <p className="mt-2 text-2xs leading-relaxed text-gray-400">
+            非诊断声明：以上就医提示仅基于患者自述与病历摘要自动整理，供接诊参考，不构成临床诊断、处方或停药建议。
+          </p>
+        </div>
       </Card>
-    </DoctorShell>
+    </div>
+  );
+}
+
+function HighlightBox({
+  label,
+  value,
+  tone = 'neutral',
+}: {
+  label: string;
+  value: string;
+  tone?: 'neutral' | 'alert';
+}) {
+  return (
+    <div
+      className={cn(
+        'rounded-xl border px-3 py-2',
+        tone === 'alert'
+          ? 'border-alert-line bg-alert-soft'
+          : 'border-gray-200 bg-gray-50/70',
+      )}
+    >
+      <div className={cn('text-2xs', tone === 'alert' ? 'font-medium text-alert' : 'text-gray-400')}>
+        {label}
+      </div>
+      <div
+        className={cn(
+          'mt-0.5 text-xs font-medium leading-relaxed',
+          tone === 'alert' ? 'text-alert' : 'text-gray-900',
+        )}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function BriefSection({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-gray-200/80 bg-surface px-3 py-2.5">
+      <dt className="text-2xs font-medium text-gray-500">{label}</dt>
+      <dd className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-gray-900">{value}</dd>
+    </div>
   );
 }

@@ -1148,3 +1148,167 @@ export function listDoctorPatients(params: { keyword?: string; page?: number; si
 export function getDoctorPatientDetail(userId: number) {
   return request<DoctorPatientDetail>(`/api/doctor/patients/${userId}`);
 }
+
+/* ---------------- 导诊知识库 ---------------- */
+
+export type KnowledgeDocType =
+  | 'NOTICE'
+  | 'DEPARTMENT_INTRO'
+  | 'EXAM_GUIDE'
+  | 'MEDICATION_GUIDE';
+
+export type KnowledgeDocStatus = 'ACTIVE' | 'DRAFT' | 'EXPIRED';
+
+export interface KnowledgeDoc {
+  id: number;
+  title: string;
+  docType: string;
+  hospitalCode: string | null;
+  department: string | null;
+  summary?: string | null;
+  content?: string | null;
+  status: string;
+  effectiveFrom: string | null;
+  expireAt: string | null;
+  chunkCount: number;
+  indexedAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface KnowledgeDocInput {
+  title: string;
+  docType: string;
+  hospitalCode?: string | null;
+  department?: string | null;
+  content: string;
+  effectiveFrom?: string | null;
+  expireAt?: string | null;
+  status?: string;
+}
+
+export interface KnowledgeReindexResult {
+  documents: number;
+  chunks: number;
+  skippedExpired: number;
+  startedAt: string;
+  finishedAt: string;
+}
+
+export function listKnowledgeDocs(
+  params: {
+    hospitalCode?: string;
+    department?: string;
+    docType?: string;
+    status?: string;
+    keyword?: string;
+    page?: number;
+    size?: number;
+  } = {},
+) {
+  const q = new URLSearchParams();
+  if (params.hospitalCode) q.set('hospitalCode', params.hospitalCode);
+  if (params.department) q.set('department', params.department);
+  if (params.docType) q.set('docType', params.docType);
+  if (params.status) q.set('status', params.status);
+  if (params.keyword) q.set('keyword', params.keyword);
+  q.set('page', String(params.page ?? 1));
+  q.set('size', String(params.size ?? 20));
+  return request<PageData<KnowledgeDoc>>(`/api/admin/knowledge/documents?${q.toString()}`);
+}
+
+export function getKnowledgeDoc(id: number) {
+  return request<KnowledgeDoc>(`/api/admin/knowledge/documents/${id}`);
+}
+
+export function createKnowledgeDoc(input: KnowledgeDocInput) {
+  return request<KnowledgeDoc>('/api/admin/knowledge/documents', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateKnowledgeDoc(id: number, input: KnowledgeDocInput) {
+  return request<KnowledgeDoc>(`/api/admin/knowledge/documents/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteKnowledgeDoc(id: number) {
+  return request<null>(`/api/admin/knowledge/documents/${id}`, {
+    method: 'DELETE',
+  });
+}
+
+export function reindexKnowledge(input?: {
+  scope?: 'ALL' | 'HOSPITAL';
+  hospitalCode?: string;
+}) {
+  return request<KnowledgeReindexResult>('/api/admin/knowledge/reindex', {
+    method: 'POST',
+    body: JSON.stringify(input ?? { scope: 'ALL' }),
+  });
+}
+
+/* ---------------- 预问诊一次性分享 ---------------- */
+
+export interface PatientBriefToken {
+  token: string;
+  expiresAt: string;
+  sharePath: string;
+}
+
+export function issuePatientBriefToken() {
+  return request<PatientBriefToken>('/api/patient/brief-token', {
+    method: 'POST',
+  });
+}
+
+export interface DoctorBrief {
+  chiefComplaint: string;
+  presentIllness: string;
+  allergies: string[];
+  medications: string[];
+  chronicDiseases: string[];
+  completedExams: string[];
+  suggestions: string[];
+  generatedAt: string;
+}
+
+export type DoctorBriefResult =
+  | { ok: true; data: DoctorBrief }
+  | { ok: false; status: number; message: string };
+
+/**
+ * 医生端匿名消费一次性预问诊分享码。
+ *
+ * <p>不走通用 request()：此接口不需要 JWT，且 UI 必须区分 404（无效分享码）
+ * 与 410（已过期或已被查阅）。
+ */
+export async function consumeDoctorBrief(token: string): Promise<DoctorBriefResult> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/api/doctor/brief/${encodeURIComponent(token)}`, {
+      headers: { Accept: 'application/json' },
+    });
+  } catch {
+    return { ok: false, status: 0, message: '网络异常，无法连接后端服务。' };
+  }
+
+  const body = await safeJson<ApiResult<DoctorBrief>>(res);
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      message: body?.message ?? `请求失败（${res.status}）`,
+    };
+  }
+  if (!body || body.code !== 0 || !body.data) {
+    return {
+      ok: false,
+      status: res.status,
+      message: body?.message || '返回内容不是合法的摘要结构。',
+    };
+  }
+  return { ok: true, data: body.data };
+}
