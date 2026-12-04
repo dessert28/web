@@ -1,6 +1,6 @@
 # HANDOFF.md — 当前交接状态（2026-12-02）
 
-> **读这里** — 最新状态在下面「0-新9」节（`main` 已新增综合实验子项目 `sy3/` 并推送 `origin/main`）。
+> **读这里** — 最新状态在下面「0-新10」节（`main` 已同步 `sy3/` 与 `zhizhentong/` 的新增功能）。
 > 历史章节从「0-新5」起保留供追溯，其中**状态类描述已不再准确**，不要据此操作。
 
 ## 总结
@@ -9,6 +9,23 @@
 - **功能分支**：`feat/ai-consult`（停留在 `82597a1`，与 `origin/feat/ai-consult` 一致）
 - **区别**：`main` 在 `82597a1`（含 `feat/ai-consult` 全部能力）基础上新增了独立子目录 [`zhizhentong/`](zhizhentong/)（Web 课程大作业）与 [`sy3/`](sy3/)（《智能预问诊与门诊预约挂号》综合实验）；`feat/ai-consult` 保持不含这两个目录
 - **推送状态**：`main`、`feat/ai-consult`、`backup/2026-11-10-before-reset` 三个分支均与远端一致
+
+## 0-新10. 本次改动（2026-12-04 同步）：sy3 科室链接 + 智诊通医生摘要/知识库
+
+- **`sy3/`**：`AiConsultController` 下发科室白名单 map（含别名，如「神经内科→神经科」；库里没有的「急诊科」不生成链接），`ai-consult.html` 用服务端白名单 + 转义文本把 AI 回答里的科室名渲染成 `/department/{id}` 链接，并去掉 `**` markdown 标记；`Sy3ApplicationTests` 新增白名单映射用例。新增 `sy3/实验三_综合实验报告.docx`（约 6000 字，20 张真实截图，报告只写已实现内容）。
+- **`zhizhentong/`**：
+  - 医生摘要分享从 501 占位改为真实实现：一次性 token（`doctor_brief_token` 表，存哈希、用后即废、留痕 IP/UA）、`DoctorBriefService`/`DoctorBriefTokenMapper`/`BriefTokenView`/`DoctorBriefView`，患者端签发、医生端凭 token 只读脱敏摘要；无效 token 返回 404/40401。
+  - 知识库管理落地：`KnowledgeDoc` 实体与 Mapper/Service、`KnowledgeAdminController` CRUD、`KnowledgeDocRequest`/`KnowledgeDocView`，`Bm25Search`/`KnowledgeBase` 支持文档索引与检索；前端新增管理页与医生摘要页/就诊摘要分享入口，`api.ts` 补接口封装。
+  - 数据库：新增 `zhizhentong/db/zhidao-mysql.sql`（整库 MySQL dump，44 KB）；`schema.sql` / `schema-mysql.sql` / `data.sql` / `data-mysql.sql` 补新表与种子，MySQL profile 的 `data-locations` 改为 `classpath:data-mysql.sql`。
+  - 文档：`docs/README.md` 补 `17`/`18`/`19` 三份文档索引，新增 `19-大作业项目说明书与答辩指南.md`。
+- **实跑验证（2026-12-04，本机）**：
+  ```
+  sy3                 .\mvnw.cmd -B clean test        → Tests run: 20, Failures: 0 / BUILD SUCCESS
+  zhizhentong/backend mvn -f pom.xml test（JDK 17）    → Tests run: 309, Failures: 0 / BUILD SUCCESS
+  zhizhentong/frontend pnpm test                      → 35 files, 442 tests passed
+                        pnpm typecheck / pnpm lint    → 均退出码 0（lint 5 个既有 warning，0 error）
+  ```
+- **未纳入提交**：根目录 `sy3.zip`（1.1 MB 本地打包副本），留在工作区不入库。
 
 ## 0-新9. 本次改动（2026-12-02）：新增综合实验子项目 `sy3/`
 
