@@ -1,14 +1,28 @@
-# HANDOFF.md — 当前交接状态（2026-12-02）
+# HANDOFF.md — 当前交接状态（2026-12-08）
 
-> **读这里** — 最新状态在下面「0-新10」节（`main` 已同步 `sy3/` 与 `zhizhentong/` 的新增功能）。
+> **读这里** — 最新状态在下面「0-新11」节（邮件发送实验 2.1~3.2 已完成并推送）。
 > 历史章节从「0-新5」起保留供追溯，其中**状态类描述已不再准确**，不要据此操作。
 
 ## 总结
 
-- **当前分支**：`main`（2026-12-02，已新增 `zhizhentong/` 与 `sy3/` 并推送 `origin/main`）
-- **功能分支**：`feat/ai-consult`（停留在 `82597a1`，与 `origin/feat/ai-consult` 一致）
-- **区别**：`main` 在 `82597a1`（含 `feat/ai-consult` 全部能力）基础上新增了独立子目录 [`zhizhentong/`](zhizhentong/)（Web 课程大作业）与 [`sy3/`](sy3/)（《智能预问诊与门诊预约挂号》综合实验）；`feat/ai-consult` 保持不含这两个目录
-- **推送状态**：`main`、`feat/ai-consult`、`backup/2026-11-10-before-reset` 三个分支均与远端一致
+- **当前分支**：`main`（2026-12-08，HEAD=`adebf75`，含邮件发送实验，已推送 `origin/main`）
+- **功能分支**：`feat/ai-consult`（停留在 `82597a1`，与 `origin/feat/ai-consult` 一致，仅留档）
+- **区别**：`main` 在 `82597a1`（含 `feat/ai-consult` 全部能力）基础上新增了 [`zhizhentong/`](zhizhentong/)、[`sy3/`](sy3/) 与 jsj2434 的邮件发送实验；`feat/ai-consult` 不含这些
+- **推送状态**：`main`（`adebf75`）、`feat/ai-consult`、`backup/2026-11-10-before-reset` 三个分支均与远端一致
+
+## 0-新11. 本次改动（2026-12-08）：jsj2434 邮件发送实验 2.1~3.2
+
+按仓库根 [`SpringBoot邮件发送实验指导书.pdf`](SpringBoot邮件发送实验指导书.pdf) 在 `jsj2434` 上做 **Boot 3 适配版**（指导书原版是 Boot 2.7 + `javax.mail`，另建了本地对照子项目 `chapter09/`，只做到 2.3、未入库）。
+
+- **2.1 依赖**：`pom.xml` 新增 `spring-boot-starter-mail`（web/thymeleaf/test 原有）。Boot 3.5.9 传递的是 `org.eclipse.angus:jakarta.mail:2.0.5`，后续环节三/四的 `MimeMessage` 必须用 `jakarta.mail.*`，不能照抄指导书的 `javax.mail.*`。
+- **2.3 配置**：`application.properties` 追加 `smtp.qq.com:587` + `default-encoding=UTF-8` + `smtp.auth/starttls.enable/required=true` + 三个超时 + `spring.thymeleaf.cache=false`。**凭证不入库**：`spring.mail.username=${MAIL_USERNAME:}`、`spring.mail.password=${MAIL_AUTH_CODE:}`，未设置时为空串不影响启动。debug 开关保持注释。
+- **2.4/2.5 素材**：用根目录 [`email/`](email/) 的 `newyear.png`（真实 PNG，503 KB）与 `元旦放假事宜.txt`（UTF-8）；按用户要求**不复制进模块**，后续环节三用绝对路径 `D:/project/githubclone/web/email/...` 读取，不用 `ClassPathResource`。文件名以用户目录为准（指导书写的是「元旦放假注意事项.txt」）。
+- **3.1 服务层**：新增 `service/SendEmailService.java`，`@Autowired JavaMailSenderImpl` + `@Value("${spring.mail.username}") from`，`sendSimpleEmail(to, subject, text)` 用 `SimpleMailMessage`。最终按用户要求**去掉 try/catch**（严格照指导书 3.1 之外，改为异常直接抛出，便于发现失败）。
+- **3.2 测试**：新增 `test/.../com/zjsru/mail/SendMailTest.java`，`@SpringBootTest` 注入服务，`@Test sendSimpleMailTest()` 无条件真实发信；主题已改为 `【jsj244褚佳滢202406316102】`；收件人目前是占位符 `String to = "你的收件邮箱@qq.com";`（用户选择先不填，推送后再改）。
+- **推送前的安全处理**：曾有一次提交 `82ce453` 含明文授权码，发现后**未推送**即 `git reset --mixed HEAD~1` 撤销（改动保留工作区），授权码按指导书第 9 节改为环境变量占位符；旧提交对象仍在本地 reflog，未做 `gc` 清理，建议用户重新生成授权码。最终推送的两个提交为 `b883770 docs: 添加 SpringBoot 邮件发送实验指导书与素材`（PDF + email/）与 `adebf75 feat(jsj2434): 实现 Spring Boot 邮件发送实验 3.1/3.2`（pom/properties/service/test/工作日志），`git push origin main` 成功，`main` 与 `origin/main` 均为 `adebf75`。`sy3.zip` 与任务无关未提交。
+- **实跑验证**：改代码后 `.\mvnw.cmd -B -o clean test` 曾为 **Tests run: 36, Failures: 0, Errors: 0, Skipped: 1**（安全阀时期）；改成严格发信版并清空凭证后，全量测试因 `SendMailTest` 认证失败会红，**推送前只跑了 `clean test-compile`（BUILD SUCCESS）**，未执行发信。真实发信需设置 `MAIL_USERNAME` / `MAIL_AUTH_CODE` 并把收件人占位符换成自己的邮箱；收件人与发件人可以是同一邮箱，535 认证失败与是否同一地址无关，只与授权码/邮箱是否匹配、SMTP 是否开启有关。
+- **未做**：指导书环节三（复杂邮件：HTML + 内嵌图 + 附件）、环节四（Thymeleaf 模板验证码邮件）、三个测试全部成功并收到三封邮件的完成标准、实验报告。
+- **README 同步**：首屏分支改为 `main`、主项目表加邮件模块、运行说明补邮件测试前置条件、其他项目加 `chapter09/`、仓库内容加 PDF 与 `email/`、测试数 35→36。
 
 ## 0-新10. 本次改动（2026-12-04 同步）：sy3 科室链接 + 智诊通医生摘要/知识库
 
