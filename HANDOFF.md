@@ -1,14 +1,51 @@
-# HANDOFF.md — 当前交接状态（2026-12-08）
+# HANDOFF.md — 当前交接状态（2026-12-17）
 
-> **读这里** — 最新状态在下面「0-新11」节（邮件发送实验 2.1~3.2 已完成并推送）。
+> **读这里** — 最新状态在下面「0-新13」节（zhizhentong 按大作业要求补齐功能模块）。
 > 历史章节从「0-新5」起保留供追溯，其中**状态类描述已不再准确**，不要据此操作。
 
 ## 总结
 
-- **当前分支**：`main`（2026-12-08，HEAD=`adebf75`，含邮件发送实验，已推送 `origin/main`）
+- **当前分支**：`main`（2026-12-17 已推送 `origin/main`，含 `c15b29a` zhizhentong 补齐与 `8069953` jsj2434 定时邮件）
 - **功能分支**：`feat/ai-consult`（停留在 `82597a1`，与 `origin/feat/ai-consult` 一致，仅留档）
 - **区别**：`main` 在 `82597a1`（含 `feat/ai-consult` 全部能力）基础上新增了 [`zhizhentong/`](zhizhentong/)、[`sy3/`](sy3/) 与 jsj2434 的邮件发送实验；`feat/ai-consult` 不含这些
-- **推送状态**：`main`（`adebf75`）、`feat/ai-consult`、`backup/2026-11-10-before-reset` 三个分支均与远端一致
+- **推送状态**：`main`、`feat/ai-consult`、`backup/2026-11-10-before-reset` 三个分支均与远端一致
+
+## 0-新13. 本次改动（2026-12-15）：zhizhentong 严格对照大作业要求补齐
+
+按 [`zhizhentong/附件3-4-考核形式及评分标准.docx`](zhizhentong/附件3-4-考核形式及评分标准.docx) 逐项审计原项目，补齐此前缺失的功能模块（已提交 `c15b29a` 并推送）：
+
+- **数据库**：新增 11 张表（`department`、`doctor`、`doctor_schedule`、`visit_evaluation`、`consultation`、`consultation_message`、`sys_role`、`medicine`、`weekly_report`、`shared_resource`、`chat_room_message`），共 28 张；`booking_order` 增加 `doctor_id/doctor_name`；同步 `schema.sql`、`schema-mysql.sql`、`data.sql`、`data-mysql.sql`、`db/zhidao-mysql.sql`。种子排班按 `CURRENT_DATE + 1..7` 生成。
+- **患者端**：`/directory` 医院/科室/医生浏览；`/booking` 可选医生并按排班号源预约；`/mine` 预约记录 + 1–5 星就医评价；`/consult` 在线咨询；`/notices` 公告 + 周报；`/services` 聊天室 + 院内资源共享。
+- **医生端**：`/doctor` 患者详情新增「AI 辅助诊断」（有 Key 调 LLM，无 Key 规则兜底）与新增病历记录；`/doctor/consultations` 在线咨询回复/关闭；`/doctor/policy` 文案同步。
+- **管理端**：`/admin/roles` 角色权限、`/admin/departments` 科室、`/admin/doctors` 医生+排班、`/admin/medicines` 药品 + 概览新增药品图表、`/admin/weekly-reports` 周报、`/admin/resources` 资源、`/admin/chatroom` 聊天室；`/admin/knowledge` 支持 `DISEASE` 疾病知识类型。
+- **验证（实跑）**：后端 `mvn.cmd -B -o test` → `Tests run: 331, Failures: 2`：新增 5 个测试类 22 例全过；2 个失败为既有 `AccessGrantServiceTest` 时间敏感用例（种子就诊日期 2026-11 超出当前 30 天调阅窗口，与本次改动无关）。前端 `tsc -b --noEmit` 0 error、`eslint` 0 error（5 个既有 warning）、`vitest run` 35 files / 442 passed、`vite build` 成功。浏览器实测患者/医生/管理员主要新页面与医生预约选择可渲染。
+- **文档**：`zhizhentong/docs/19-大作业项目说明书与答辩指南.md` 已更新为 28 表、功能要求逐项对照、四人分工与测试口径；`docs/README.md` 同步。
+
+## 0-新12. 本次改动（2026-12-15）：jsj2434 定时发送邮件
+
+在邮件实验基础上新增**定时发送**（指导书没有此环节，属扩展）：
+
+- **新增 `config/MailScheduleConfig.java`**：`@EnableScheduling` 开启 Spring 调度器；调度器本身无条件开启，但没有任务时不影响启动。
+- **新增 `service/ScheduledMailService.java`**：`@ConditionalOnProperty(app.mail.schedule.enabled=true)`，按 cron 调用 `SendEmailService.sendSimpleEmail`。发件人（`spring.mail.username`）或收件人（`app.mail.schedule.to`）缺失时只记 warning 并跳过；发送异常只记 error，不向调度线程抛出。
+- **配置**：`application.properties` 新增 `app.mail.schedule.enabled/cron/zone/to/subject/text`，默认 `enabled=false`（避免启动、测试、调试时误发）；cron 默认 `0 0 9 * * *`（每天 09:00，Spring 6 段格式），zone 默认 `Asia/Shanghai`；`subject` / `text` 留空时回退到 Java 中的中文默认值。
+- **测试**：新增 `ScheduledMailServiceTest` 4 例——默认主题/正文、缺收件人跳过、缺发件人跳过、发送异常不传播。
+- **实跑验证（2026-12-15，本机）**：
+
+  ```
+  .\mvnw.cmd -B -Dtest=ScheduledMailServiceTest test
+  → Tests run: 4, Failures: 0, Errors: 0, Skipped: 0 / BUILD SUCCESS
+
+  .\mvnw.cmd -B -Dtest=Jsj2434ApplicationTests test
+  → Tests run: 1, Failures: 0, Errors: 0, Skipped: 0 / BUILD SUCCESS
+
+  .\mvnw.cmd -B -Dtest=Jsj2434ApplicationTests -Dapp.mail.schedule.enabled=true test
+  → Tests run: 1, Failures: 0, Errors: 0, Skipped: 0 / BUILD SUCCESS
+  ```
+
+  第三条确认开关打开后 `ScheduledMailService` 能正常装配、cron 占位符能解析。
+- **启用方式**：设置 `MAIL_USERNAME` / `MAIL_AUTH_CODE` / `MAIL_SCHEDULE_TO` / `MAIL_SCHEDULE_ENABLED=true`；可选 `MAIL_SCHEDULE_CRON`、`MAIL_SCHEDULE_SUBJECT`、`MAIL_SCHEDULE_TEXT`。
+- **未做**：指导书环节三（HTML + 内嵌图 + 附件）、环节四（Thymeleaf 模板验证码邮件）；本次只加定时任务，不改动原有 `SendMailTest` 的真实发信行为。
+- **提交状态**：已提交 `8069953` 并推送 `origin/main`。
 
 ## 0-新11. 本次改动（2026-12-08）：jsj2434 邮件发送实验 2.1~3.2
 
