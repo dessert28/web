@@ -11,6 +11,7 @@ import com.zhidao.entity.SysUser;
 import com.zhidao.mapper.BookingOrderMapper;
 import com.zhidao.mapper.MedicalRecordMapper;
 import com.zhidao.mapper.SysUserMapper;
+import com.zhidao.vo.DoctorBookingView;
 import com.zhidao.vo.DoctorPatientView;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -19,6 +20,8 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * 医生工作台的患者列表。
@@ -47,6 +50,11 @@ public class DoctorPatientService {
     private static final String PATIENT = "PATIENT";
     private static final long MAX_PAGE_SIZE = 100;
     private static final int RECENT_LIMIT = 10;
+    private static final Set<String> BOOKING_STATUSES = Set.of(
+            BookingOrder.STATUS_CREATED, BookingOrder.STATUS_CONFIRMED,
+            BookingOrder.STATUS_COMPLETED, BookingOrder.STATUS_CANCELLED);
+    private static final Set<String> DOCTOR_CHANGEABLE_STATUSES = Set.of(
+            BookingOrder.STATUS_CONFIRMED, BookingOrder.STATUS_COMPLETED, BookingOrder.STATUS_CANCELLED);
 
     private final SysUserMapper userMapper;
     private final MedicalRecordMapper recordMapper;
@@ -54,6 +62,9 @@ public class DoctorPatientService {
 
     /** 复用患者侧服务做档案 JSON 解析与年龄推算，避免两套口径各算一遍 */
     private final PatientService patientService;
+
+    /** 预约状态流转复用患者侧状态机，医生端只增加患者身份校验 */
+    private final BookingService bookingService;
 
     public PageResult<DoctorPatientView> page(String keyword, long page, long size) {
         long safePage = Math.max(1, page);
@@ -113,7 +124,93 @@ public class DoctorPatientService {
         return build(u, records, bookings);
     }
 
+    /**
+     * 分页查询指定患者的全部预约记录（医生端「查看全部」与管理操作使用）。
+     *
+     * <p>与详情里的最近 10 条不同，该接口支持按预约状态筛选与分页，
+     * 便于医生查看患者完整预约历史。userId 必须对应 PATIENT，否则 40401。
+     *
+     * @param userId 目标患者 sys_user.id
+     * @param status 可选预约状态筛选：CREATED / CONFIRMED / COMPLETED / CANCELLED
+     * @param page   页码，从 1 开始
+     * @param size   每页条数，收敛到 1..100
+     * @return 按就诊时间倒序的预约分页结果
+     */
+    public PageResult<DoctorBookingView> bookings(long userId, String status, long page, long size) {
+        requirePatient(userId);
+        long safePage = Math.max(1, page);
+        long safeSize = Math.min(MAX_PAGE_SIZE, Math.max(1, size));
+
+        LambdaQueryWrapper<BookingOrder> qw = new LambdaQueryWrapper<BookingOrder>()
+                .eq(BookingOrder::getUserId, userId);
+        if (StringUtils.hasText(status)) {
+            qw.eq(BookingOrder::getStatus, normalizeBookingStatus(status));
+        }
+        qw.orderByDesc(BookingOrder::getVisitTime).orderByDesc(BookingOrder::getId);
+
+        Page<BookingOrder> result = bookingMapper.selectPage(new Page<>(safePage, safeSize), qw);
+        List<DoctorBookingView> records = result.getRecords().stream()
+                .map(this::toBookingView)
+                .toList();
+        return PageResult.of(records, result.getTotal(), safePage, safeSize);
+    }
+
+    /**
+     * 医生/管理员变更患者预约状态（确认 / 完成 / 取消）。
+     *
+     * <p>先校验路径中的 userId 是合法患者，再把患者 id 交给
+     * {@link BookingService#changeStatus(long, long, String)} 做归属与状态机校验：
+     * 预约不存在或不属于该患者返回 40400，非法迁移返回 40901，
+     * 取消时院方失败返回 40902。医生端不接受任意目标状态。
+     *
+     * @param userId     目标患者 sys_user.id
+     * @param bookingId  预约单 id
+     * @param targetStatus 目标状态，只能是 CONFIRMED / COMPLETED / CANCELLED
+     * @return 更新后的预约单
+     */
+    public BookingOrder changeBookingStatus(long userId, long bookingId, String targetStatus) {
+        requirePatient(userId);
+        String normalized = normalizeBookingStatus(targetStatus);
+        if (!DOCTOR_CHANGEABLE_STATUSES.contains(normalized)) {
+            throw new BizException(40000, "目标状态只能是 CONFIRMED / COMPLETED / CANCELLED");
+        }
+        return bookingService.changeStatus(userId, bookingId, normalized);
+    }
+
     /* ============================ 内部 ============================ */
+
+    /** 校验目标用户存在且角色为 PATIENT，否则 40401 */
+    private void requirePatient(long userId) {
+        SysUser u = userMapper.selectById(userId);
+        if (u == null || !PATIENT.equals(u.getRole())) {
+            throw new BizException(40401, "患者不存在");
+        }
+    }
+
+    /** 归一化并校验预约状态，非法值返回 40000 */
+    private String normalizeBookingStatus(String raw) {
+        String status = raw == null ? "" : raw.trim().toUpperCase(Locale.ROOT);
+        if (!BOOKING_STATUSES.contains(status)) {
+            throw new BizException(40000, "预约状态只能是 CREATED / CONFIRMED / COMPLETED / CANCELLED");
+        }
+        return status;
+    }
+
+    /** 预约实体转医生端完整预约视图 */
+    private DoctorBookingView toBookingView(BookingOrder b) {
+        return new DoctorBookingView(
+                b.getId(),
+                b.getHospitalCode(),
+                b.getDepartment(),
+                b.getVisitTime(),
+                b.getStatus(),
+                b.getDoctorId(),
+                b.getDoctorName(),
+                b.getRemark(),
+                b.getExternalOrderNo(),
+                b.getCheckinAt(),
+                b.getCreatedAt());
+    }
 
     /**
      * 组装视图。

@@ -97,18 +97,32 @@ describe('工作台不含患者端入口', () => {
 });
 
 describe('导航项齐全', () => {
-  it('医生端侧栏三项都在', () => {
+  it('医生端侧栏功能都在', () => {
     renderShell('DOCTOR', '/doctor', 'doctor');
 
-    for (const label of ['患者工作台', '预问诊摘要', '工作边界']) {
+    for (const label of ['患者工作台', '在线咨询', '预问诊摘要', '工作边界']) {
       expect(screen.getAllByRole('link', { name: label }).length).toBeGreaterThan(0);
     }
   });
 
-  it('管理端五个模块都在，且当前项标记 aria-current', () => {
+  it('管理端模块都在，且当前项标记 aria-current', () => {
     renderShell('ADMIN', '/admin/users', 'admin');
 
-    for (const label of ['概览', '用户', '院区与科室', '公告', '导诊知识库']) {
+    for (const label of [
+      '概览',
+      '用户',
+      '角色与权限',
+      '院区与地点',
+      '科室管理',
+      '医生与排班',
+      '公告',
+      '导诊服务管理',
+      '导诊规则配置',
+      '周报管理',
+      '院内资源',
+      '聊天室',
+      '药品与统计',
+    ]) {
       expect(screen.getAllByRole('link', { name: label }).length).toBeGreaterThan(0);
     }
     const current = screen.getAllByRole('link', { name: '用户', current: 'page' });

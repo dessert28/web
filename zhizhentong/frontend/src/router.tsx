@@ -169,6 +169,34 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: 'directory',
+        lazy: async () => {
+          const { default: DirectoryPage } = await import('./pages/DirectoryPage');
+          return { Component: DirectoryPage };
+        },
+      },
+      {
+        path: 'notices',
+        lazy: async () => {
+          const { default: NoticesPage } = await import('./pages/NoticesPage');
+          return { Component: NoticesPage };
+        },
+      },
+      {
+        path: 'services',
+        lazy: async () => {
+          const { default: ServicesPage } = await import('./pages/ServicesPage');
+          return { Component: ServicesPage };
+        },
+      },
+      {
+        path: 'consult',
+        lazy: async () => {
+          const { default: PatientConsultPage } = await import('./pages/PatientConsultPage');
+          return { Component: PatientConsultPage };
+        },
+      },
+      {
         /*
          * 管理后台。
          *
@@ -215,6 +243,62 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: 'admin/guidance-rules',
+        lazy: async () => {
+          const { default: AdminGuidanceRulesPage } = await import('./pages/admin/AdminGuidanceRulesPage');
+          return { Component: AdminGuidanceRulesPage };
+        },
+      },
+      {
+        path: 'admin/departments',
+        lazy: async () => {
+          const { default: AdminDepartmentsPage } = await import('./pages/admin/AdminDepartmentsPage');
+          return { Component: AdminDepartmentsPage };
+        },
+      },
+      {
+        path: 'admin/doctors',
+        lazy: async () => {
+          const { default: AdminDoctorsPage } = await import('./pages/admin/AdminDoctorsPage');
+          return { Component: AdminDoctorsPage };
+        },
+      },
+      {
+        path: 'admin/roles',
+        lazy: async () => {
+          const { default: AdminRolesPage } = await import('./pages/admin/AdminRolesPage');
+          return { Component: AdminRolesPage };
+        },
+      },
+      {
+        path: 'admin/medicines',
+        lazy: async () => {
+          const { default: AdminMedicinesPage } = await import('./pages/admin/AdminMedicinesPage');
+          return { Component: AdminMedicinesPage };
+        },
+      },
+      {
+        path: 'admin/weekly-reports',
+        lazy: async () => {
+          const { default: AdminWeeklyReportsPage } = await import('./pages/admin/AdminWeeklyReportsPage');
+          return { Component: AdminWeeklyReportsPage };
+        },
+      },
+      {
+        path: 'admin/resources',
+        lazy: async () => {
+          const { default: AdminResourcesPage } = await import('./pages/admin/AdminResourcesPage');
+          return { Component: AdminResourcesPage };
+        },
+      },
+      {
+        path: 'admin/chatroom',
+        lazy: async () => {
+          const { default: AdminChatroomPage } = await import('./pages/admin/AdminChatroomPage');
+          return { Component: AdminChatroomPage };
+        },
+      },
+      {
         /*
          * 医生工作台。和后台并列而不是子路由：医生不是管理员，
          * 他能看的只有「患者授权范围内的资料」，和后台的写操作
@@ -246,6 +330,13 @@ export const router = createBrowserRouter([
         lazy: async () => {
           const { default: DoctorPolicyPage } = await import('./pages/DoctorPolicyPage');
           return { Component: DoctorPolicyPage };
+        },
+      },
+      {
+        path: 'doctor/consultations',
+        lazy: async () => {
+          const { default: DoctorConsultationsPage } = await import('./pages/DoctorConsultationsPage');
+          return { Component: DoctorConsultationsPage };
         },
       },
       {

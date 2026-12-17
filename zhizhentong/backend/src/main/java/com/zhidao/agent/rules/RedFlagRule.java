@@ -1,7 +1,9 @@
 package com.zhidao.agent.rules;
 
 import com.zhidao.agent.contract.RedFlag;
+import com.zhidao.service.GuidanceRuleService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
@@ -67,11 +69,36 @@ public class RedFlagRule {
 
     public record RedFlagResult(RedFlag hit, List<String> matchedTypes) {}
 
-    /** 执行红线检查 —— 纯函数，对照 checkRedFlag */
+    /**
+     * 管理端配置的规则服务（可选）：Spring 运行时注入；纯单元测试直接 new 时为 null，
+     * 回退到代码内默认 {@link #RULES}，保证规则行为与迁移前一致。
+     */
+    private GuidanceRuleService guidanceRuleService;
+
+    @Autowired(required = false)
+    public void setGuidanceRuleService(GuidanceRuleService guidanceRuleService) {
+        this.guidanceRuleService = guidanceRuleService;
+    }
+
+    /** 当前生效规则：优先读取管理端配置的数据库快照，空则回退代码默认 */
+    private List<Rule> effectiveRules() {
+        if (guidanceRuleService != null) {
+            List<GuidanceRuleService.RedRule> configured =
+                    guidanceRuleService.snapshot().redFlags();
+            if (!configured.isEmpty()) {
+                return configured.stream()
+                        .map(r -> new Rule(r.code(), r.patterns(), r.guidance()))
+                        .toList();
+            }
+        }
+        return RULES;
+    }
+
+    /** 执行红线检查 —— 优先使用管理端配置的规则；未配置时走代码默认 */
     public RedFlagResult check(String text) {
         List<String> matched = new ArrayList<>();
         RedFlag hit = null;
-        for (Rule rule : RULES) {
+        for (Rule rule : effectiveRules()) {
             if (matched.contains(rule.type())) continue;
             boolean any = false;
             for (Pattern p : rule.patterns()) {
@@ -91,6 +118,6 @@ public class RedFlagRule {
     }
 
     public int ruleCount() {
-        return RULES.size();
+        return effectiveRules().size();
     }
 }

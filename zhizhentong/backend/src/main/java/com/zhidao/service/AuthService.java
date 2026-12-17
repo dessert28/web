@@ -5,7 +5,9 @@ import com.zhidao.common.BizException;
 import com.zhidao.dto.LoginRequest;
 import com.zhidao.dto.LoginResponse;
 import com.zhidao.dto.RegisterRequest;
+import com.zhidao.entity.SysRole;
 import com.zhidao.entity.SysUser;
+import com.zhidao.mapper.SysRoleMapper;
 import com.zhidao.mapper.SysUserMapper;
 import com.zhidao.security.JwtUtil;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +35,7 @@ public class AuthService {
     private static final String LOGIN_FAILED = "用户名或密码错误";
 
     private final SysUserMapper userMapper;
+    private final SysRoleMapper roleMapper;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
 
@@ -49,6 +52,8 @@ public class AuthService {
             log.info("登录失败（已禁用），用户名={}", req.username());
             throw new BizException(40101, LOGIN_FAILED);
         }
+        // 角色被管理端停用时也不能登录；返回同一句话，避免泄露账号是否存在
+        ensureRoleEnabled(user.getRole(), req.username());
 
         String token = jwtUtil.issue(user.getId(), user.getRole());
         log.info("登录成功 userId={}", user.getId());
@@ -79,8 +84,31 @@ public class AuthService {
         userMapper.insert(user);
 
         log.info("注册成功 userId={}", user.getId());
+        ensureRoleEnabled(user.getRole(), phone);
         String token = jwtUtil.issue(user.getId(), user.getRole());
         return new LoginResponse(token, user.getId(), user.getUsername(), user.getRole(),
                 jwtUtil.expireSeconds());
+    }
+
+    /**
+     * 校验角色未被停用。
+     *
+     * <p>sys_role 里没有对应编码时按“未配置”放行（兼容只维护三个内置角色、
+     * 未初始化角色表的旧环境）；明确 enabled=false 时拒绝登录，并与账号禁用
+     * 共用同一失败话术，避免成为账号/角色枚举接口。
+     *
+     * @param roleCode 用户角色编码
+     * @param account  仅用于日志的账号标识（不记录密码等敏感信息）
+     */
+    private void ensureRoleEnabled(String roleCode, String account) {
+        if (roleCode == null || roleCode.isBlank()) {
+            return;
+        }
+        SysRole role = roleMapper.selectOne(new LambdaQueryWrapper<SysRole>()
+                .eq(SysRole::getCode, roleCode.trim().toUpperCase(java.util.Locale.ROOT)));
+        if (role != null && Boolean.FALSE.equals(role.getEnabled())) {
+            log.info("登录失败（角色已停用） role={} 账号={}", roleCode, account);
+            throw new BizException(40101, LOGIN_FAILED);
+        }
     }
 }

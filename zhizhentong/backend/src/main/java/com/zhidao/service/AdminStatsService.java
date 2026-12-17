@@ -6,12 +6,14 @@ import com.zhidao.entity.BookingOrder;
 import com.zhidao.entity.Hospital;
 import com.zhidao.entity.HospitalPlace;
 import com.zhidao.entity.MedicalRecord;
+import com.zhidao.entity.Medicine;
 import com.zhidao.entity.SysNotice;
 import com.zhidao.entity.SysUser;
 import com.zhidao.mapper.BookingOrderMapper;
 import com.zhidao.mapper.HospitalMapper;
 import com.zhidao.mapper.HospitalPlaceMapper;
 import com.zhidao.mapper.MedicalRecordMapper;
+import com.zhidao.mapper.MedicineMapper;
 import com.zhidao.mapper.SysNoticeMapper;
 import com.zhidao.mapper.SysUserMapper;
 import lombok.RequiredArgsConstructor;
@@ -29,15 +31,19 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 管理端统计。
+ * 管理端统计服务（概览、预约趋势、科室分布、角色分布、药品统计）。
  *
- * <p>全部用 {@code QueryWrapper} + {@code selectMaps}/{@code selectCount}，
+ * <p>权限边界：上层接口位于 {@code /api/admin/stats/**}，由 SecurityConfig 统一要求 ADMIN。
+ * hospitalCode 参数只是展示口径（按院区过滤），不是权限参数。
+ *
+ * <p>大部分聚合用 {@code QueryWrapper} + {@code selectMaps}/{@code selectCount}，
  * 不写 XML：这些查询都是一次聚合，放 XML 里既不比 Java 清晰，
- * 又多一份需要跟着实体字段改的维护面。
+ * 又多一份需要跟着实体字段改的维护面。药品统计量级较小，
+ * 用 {@code selectList} 后在 Java 内聚合，兼顾 H2/MySQL 方言兼容。
  *
  * <p><b>逻辑删除由插件统一处理</b>：聚合查询同样会被追加 {@code deleted = 0}。
  * 这里不做也不该做手工过滤 —— 一旦有人漏写一处，
- * 统计数字就会把已删除的用户/病历算进去，而这种偏差没人会对账。
+ * 统计数字就会把已删除的用户/病历/药品算进去，而这种偏差没人会对账。
  */
 @Slf4j
 @Service
@@ -56,6 +62,8 @@ public class AdminStatsService {
     private final BookingOrderMapper bookingMapper;
     private final MedicalRecordMapper recordMapper;
     private final SysNoticeMapper noticeMapper;
+    /** 药品统计数据源：仅单表条件查询 + Java 聚合，无联表 */
+    private final MedicineMapper medicineMapper;
 
     /**
      * 全院口径的概览（兼容无参调用）。
@@ -237,6 +245,79 @@ public class AdminStatsService {
         return list;
     }
 
+    /**
+     * 药品统计（全院口径，兼容无参调用）。
+     *
+     * @return 药品总量、Top5 使用排行与分类分布
+     */
+    public MedicineStats medicineStats() {
+        return medicineStats(null);
+    }
+
+    /**
+     * 药品统计（可按院区收敛）。
+     *
+     * <p>用 selectList 后在 Java 内聚合，而不是写 SQL GROUP BY：
+     * 药品量级是"每院几十到几百条"，一次查询足够；
+     * 同时规避 H2 与 MySQL 在别名大小写、分组函数上的方言差异。
+     * 逻辑删除仍由插件统一追加 {@code deleted = 0}。
+     *
+     * <p>口径：totalKinds 为未删除药品条数；totalStock/totalUsage 分别为 stock 与 usageCount 之和
+     * （null 按 0 处理）；topUsed 按药品名合并 usageCount 后降序取前 5（同名药品合并，
+     * 次数相同按名称升序保证顺序稳定）；categories 按分类合并 usageCount 后降序返回，
+     * 空白分类归入「未分类」。本方法只读、不加事务。
+     *
+     * @param hospitalCode 院区编码，可选；空串/null 视为全部院区
+     * @return 药品总量、Top5 使用排行与分类分布
+     */
+    public MedicineStats medicineStats(String hospitalCode) {
+        String code = normalizeCode(hospitalCode);
+        // eq 的 condition 为 false 时不拼该条件，实现可选院区过滤；逻辑删除由插件追加
+        List<Medicine> medicines = medicineMapper.selectList(new LambdaQueryWrapper<Medicine>()
+                .eq(code != null, Medicine::getHospitalCode, code));
+
+        long totalStock = 0L;
+        long totalUsage = 0L;
+        // 用 LinkedHashMap 聚合同名/同分类，后续显式排序保证结果稳定
+        Map<String, Long> usageByName = new LinkedHashMap<>();
+        Map<String, Long> usageByCategory = new LinkedHashMap<>();
+
+        for (Medicine m : medicines) {
+            // 数值列在 schema 中非空默认 0，这里再兜底 null，避免历史数据或手工库导致 NPE
+            long stock = m.getStock() == null ? 0L : m.getStock();
+            long usage = m.getUsageCount() == null ? 0L : m.getUsageCount();
+            totalStock += stock;
+            totalUsage += usage;
+
+            // 名称/分类为空时给出可读兜底，避免图表出现空标签
+            String name = m.getName() == null || m.getName().isBlank() ? "未命名药品" : m.getName();
+            usageByName.merge(name, usage, Long::sum);
+
+            String category = m.getCategory() == null || m.getCategory().isBlank()
+                    ? "未分类" : m.getCategory();
+            usageByCategory.merge(category, usage, Long::sum);
+        }
+
+        // topUsed：按合并后的 usageCount 降序，次数相同按名称升序稳定排序，只取前 5
+        List<MedicineUsage> topUsed = usageByName.entrySet().stream()
+                .sorted(Comparator.comparingLong((Map.Entry<String, Long> e) -> e.getValue())
+                        .reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .limit(5)
+                .map(e -> new MedicineUsage(e.getKey(), e.getValue()))
+                .toList();
+
+        // categories：按合并后的 usageCount 降序返回全部分类，次数相同按名称升序
+        List<NameValue> categories = usageByCategory.entrySet().stream()
+                .sorted(Comparator.comparingLong((Map.Entry<String, Long> e) -> e.getValue())
+                        .reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .map(e -> new NameValue(e.getKey(), e.getValue()))
+                .toList();
+
+        return new MedicineStats(medicines.size(), totalStock, totalUsage, topUsed, categories);
+    }
+
     /* ============================ 内部 ============================ */
 
     /**
@@ -333,7 +414,34 @@ public class AdminStatsService {
     public record TrendPoint(String date, long count) {
     }
 
-    /** 通用"名称 + 数值"结构，科室与角色分布共用 */
+    /** 通用"名称 + 数值"结构，科室、角色与药品分类分布共用 */
     public record NameValue(String name, long value) {
+    }
+
+    /**
+     * 药品使用排行条目。
+     *
+     * @param name       药品名（同名药品已合并）
+     * @param usageCount 合并后的使用次数
+     */
+    public record MedicineUsage(String name, long usageCount) {
+    }
+
+    /**
+     * 药品统计结果。
+     *
+     * @param totalKinds 未删除药品条数
+     * @param totalStock 库存总数（stock 之和）
+     * @param totalUsage 使用次数总数（usageCount 之和）
+     * @param topUsed    使用次数 Top5 排行（按 usageCount 降序）
+     * @param categories 按 category 汇总 usageCount 的分类分布（按 value 降序）
+     */
+    public record MedicineStats(
+            long totalKinds,
+            long totalStock,
+            long totalUsage,
+            List<MedicineUsage> topUsed,
+            List<NameValue> categories
+    ) {
     }
 }

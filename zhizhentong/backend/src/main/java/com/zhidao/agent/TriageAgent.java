@@ -5,7 +5,9 @@ import com.zhidao.agent.contract.AgentOutput;
 import com.zhidao.agent.contract.RedFlag;
 import com.zhidao.agent.contract.TriagePayload;
 import com.zhidao.agent.rules.RedFlagRule;
+import com.zhidao.service.GuidanceRuleService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
@@ -149,8 +151,30 @@ public class TriageAgent {
 
     private final RedFlagRule redFlagRule;
 
+    /** 管理端配置的规则服务（可选）；单元测试直接 new 时为 null，回退静态 DEPT_RULES */
+    private GuidanceRuleService guidanceRuleService;
+
+    @Autowired(required = false)
+    public void setGuidanceRuleService(GuidanceRuleService guidanceRuleService) {
+        this.guidanceRuleService = guidanceRuleService;
+    }
+
     public TriageAgent(RedFlagRule redFlagRule) {
         this.redFlagRule = redFlagRule;
+    }
+
+    /** 当前生效的科室规则：优先读取管理端数据库快照，空则回退代码默认 */
+    private List<DeptRule> effectiveDeptRules() {
+        if (guidanceRuleService != null) {
+            List<GuidanceRuleService.DeptRule> configured =
+                    guidanceRuleService.snapshot().departmentRules();
+            if (!configured.isEmpty()) {
+                return configured.stream()
+                        .map(r -> new DeptRule(r.keywords(), r.departments(), r.reason()))
+                        .toList();
+            }
+        }
+        return DEPT_RULES;
     }
 
     /** 槽位提取 —— 对照 extractSlots */
@@ -231,7 +255,7 @@ public class TriageAgent {
         }
         String h = hay.toString();
         List<TriagePayload.Department> hits = new ArrayList<>();
-        for (DeptRule rule : DEPT_RULES) {
+        for (DeptRule rule : effectiveDeptRules()) {
             if (rule.keywords().matcher(h).find()) {
                 for (String name : rule.departments()) {
                     if (hits.stream().noneMatch(d -> d.getName().equals(name))) {

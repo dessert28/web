@@ -115,6 +115,18 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/nav/**")
                         .permitAll()
                         /*
+                         * 医院/科室/医生目录是公开信息：未登录用户也可以浏览医院、
+                         * 科室介绍与医生资料（大作业「首页浏览」要求）。
+                         * 只放行 GET；预约、咨询等写操作仍要求登录。
+                         * 院内公开资源与已发布周报同理。
+                         */
+                        .requestMatchers(HttpMethod.GET, "/api/directory/**")
+                        .permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/services/resources", "/api/services/resources/**")
+                        .permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/weekly-reports", "/api/weekly-reports/**")
+                        .permitAll()
+                        /*
                          * 健康探针**不需要登录**。
                          *
                          * 调用方不是人，是 K8s livenessProbe / 负载均衡 / 监控系统，
@@ -200,7 +212,8 @@ public class SecurityConfig {
                          * 后面的规则对已经命中的请求不再生效。
                          */
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
-                        .requestMatchers("/api/doctor/patients/**").hasAnyRole("DOCTOR", "ADMIN")
+                        .requestMatchers("/api/doctor/patients/**", "/api/doctor/consultations/**")
+                        .hasAnyRole("DOCTOR", "ADMIN")
                         /*
                          * 预留接口：院方知识库运营（上传 / 列表 / 重建索引）。
                          *

@@ -50,6 +50,7 @@ import {
   type StatPoint,
   type TrendPoint,
 } from '../../lib/api';
+import { getMedicineStats, type MedicineStats } from '../../lib/api-admin';
 
 /** 主色阶：brand-600 / brand-500 / brand-300，最后两档留给小类别 */
 const BRAND_DEEP = '#0d9488';
@@ -68,11 +69,13 @@ export default function AdminDashboardPage() {
   const [trend, setTrend] = useState<TrendPoint[]>([]);
   const [departments, setDepartments] = useState<StatPoint[]>([]);
   const [roles, setRoles] = useState<StatPoint[]>([]);
+  const [medicineStats, setMedicineStats] = useState<MedicineStats | null>(null);
 
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [trendError, setTrendError] = useState<string | null>(null);
   const [departmentError, setDepartmentError] = useState<string | null>(null);
   const [roleError, setRoleError] = useState<string | null>(null);
+  const [medicineError, setMedicineError] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   /** 切换院区时的"后台刷新"标记：与首次 loading 分开，免得图表先被"载入中"顶掉再画回来 */
@@ -109,11 +112,12 @@ export default function AdminDashboardPage() {
     setRefreshing(true);
 
     void (async () => {
-      const [ov, tr, dp, ro] = await Promise.all([
+      const [ov, tr, dp, ro, md] = await Promise.all([
         getAdminOverview(scope || undefined),
         getBookingTrend(14, scope || undefined),
         getDepartmentStats(scope || undefined),
         getRoleStats(),
+        getMedicineStats(scope || undefined),
       ]);
       if (!alive) return;
 
@@ -122,6 +126,7 @@ export default function AdminDashboardPage() {
       setTrendError(null);
       setDepartmentError(null);
       setRoleError(null);
+      setMedicineError(null);
 
       if (ov.ok) setOverview(ov.data);
       else setOverviewError(failureMessage(ov.failure));
@@ -134,6 +139,10 @@ export default function AdminDashboardPage() {
 
       if (ro.ok) setRoles(ro.data);
       else setRoleError(failureMessage(ro.failure));
+
+      // 药品请求独立容错：失败只影响下方药品数据卡片
+      if (md.ok) setMedicineStats(md.data);
+      else setMedicineError(failureMessage(md.failure));
 
       setLoading(false);
       setRefreshing(false);
@@ -242,6 +251,67 @@ export default function AdminDashboardPage() {
     [roles],
   );
 
+  const medicineTopOption = useMemo<EChartsOption>(() => {
+    const top = medicineStats?.topUsed ?? [];
+    return {
+      grid: { left: 8, right: 36, top: 8, bottom: 4, containLabel: true },
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      xAxis: {
+        type: 'value',
+        minInterval: 1,
+        splitLine: { lineStyle: { color: '#f3f4f6' } },
+        axisLabel: { color: '#9ca3af', fontSize: 10 },
+      },
+      yAxis: {
+        type: 'category',
+        data: top.map((p) => p.name),
+        inverse: true,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: '#4b5563', fontSize: 11 },
+      },
+      series: [
+        {
+          name: '使用次数',
+          type: 'bar',
+          data: top.map((p) => p.usageCount),
+          barMaxWidth: 16,
+          itemStyle: { color: BRAND, borderRadius: [0, 4, 4, 0] },
+          label: { show: true, position: 'right', color: '#6b7280', fontSize: 10 },
+        },
+      ],
+    };
+  }, [medicineStats]);
+
+  const medicineCategoryOption = useMemo<EChartsOption>(() => {
+    const categories = medicineStats?.categories ?? [];
+    const palette = [BRAND_DEEP, BRAND, BRAND_LIGHT, GRAY, GRAY_LIGHT];
+    return {
+      tooltip: { trigger: 'item' },
+      legend: {
+        bottom: 0,
+        itemWidth: 8,
+        itemHeight: 8,
+        textStyle: { color: '#6b7280', fontSize: 11 },
+      },
+      series: [
+        {
+          name: '药品分类',
+          type: 'pie',
+          radius: ['46%', '68%'],
+          center: ['50%', '44%'],
+          itemStyle: { borderColor: '#ffffff', borderWidth: 2 },
+          label: { show: false },
+          data: categories.map((c, i) => ({
+            name: c.name,
+            value: c.value,
+            itemStyle: { color: palette[i % palette.length] ?? GRAY },
+          })),
+        },
+      ],
+    };
+  }, [medicineStats]);
+
   const scopeName = scope
     ? hospitals.find((h) => h.hospitalCode === scope)?.name ?? scope
     : null;
@@ -289,7 +359,7 @@ export default function AdminDashboardPage() {
         </div>
         <p className="mt-2 text-2xs leading-relaxed text-gray-400">
           {scope
-            ? '预约、病历、院内地点按该院区统计；用户与公告没有院区归属，仍为全院口径。'
+            ? '预约、病历、院内地点、药品按该院区统计；用户与公告没有院区归属，仍为全院口径。'
             : '当前是全院汇总，下面每个数字都是各院区相加的结果。'}
         </p>
       </Card>
@@ -362,6 +432,58 @@ export default function AdminDashboardPage() {
           )}
         </Card>
       </div>
+
+      <Card className="mt-3">
+        <SectionTitle
+          count={
+            medicineStats
+              ? `共 ${medicineStats.totalKinds} 种 · 库存 ${medicineStats.totalStock} · 使用 ${medicineStats.totalUsage}`
+              : undefined
+          }
+        >
+          药品数据
+        </SectionTitle>
+        {scope ? (
+          <p className="mb-1 text-2xs text-gray-400">
+            药品统计按上方所选院区筛选，切换院区会同步更新
+          </p>
+        ) : null}
+        {medicineError ? (
+          <Callout tone="neutral" dense title="药品统计没取到">
+            {medicineError}
+          </Callout>
+        ) : loading ? (
+          <div className="py-12 text-center text-xs text-gray-400">载入中…</div>
+        ) : !medicineStats ||
+          (medicineStats.topUsed.length === 0 && medicineStats.categories.length === 0) ? (
+          <div className="py-12 text-center text-xs text-gray-400">
+            还没有药品数据，可在「药品与统计」页维护
+          </div>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            <div>
+              <SectionTitle as="h3" emphasis={false}>
+                药品使用 Top5
+              </SectionTitle>
+              {medicineStats.topUsed.length === 0 ? (
+                <div className="py-10 text-center text-xs text-gray-400">还没有药品使用记录</div>
+              ) : (
+                <Chart option={medicineTopOption} height={220} />
+              )}
+            </div>
+            <div>
+              <SectionTitle as="h3" emphasis={false}>
+                药品分类分布
+              </SectionTitle>
+              {medicineStats.categories.length === 0 ? (
+                <div className="py-10 text-center text-xs text-gray-400">还没有药品分类数据</div>
+              ) : (
+                <Chart option={medicineCategoryOption} height={220} />
+              )}
+            </div>
+          </div>
+        )}
+      </Card>
 
       <Card className="mt-3">
         <SectionTitle>用户角色分布</SectionTitle>

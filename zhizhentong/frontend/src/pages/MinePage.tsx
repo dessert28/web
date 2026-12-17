@@ -21,7 +21,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Logo from '../components/ui/Logo';
+import { Button } from '../components/ui/Button';
 import { Callout } from '../components/ui/Callout';
+import { Card } from '../components/ui/Card';
 import {
   ChevronRightIcon,
   GearIcon,
@@ -43,16 +45,25 @@ import { useUiPrefs } from '../hooks/ui-prefs';
 import {
   currentRole,
   ensureLogin,
+  failureMessage,
+  getBookings,
   getProfile,
   getRecords,
   hospitalName,
   loadHospitalCatalog,
   logout,
   shortDate,
+  updateProfile,
   type BackendFailure,
+  type BookingOrder,
   type MedicalRecord,
   type PatientProfile,
 } from '../lib/api';
+import {
+  createEvaluation,
+  listMyEvaluations,
+  type Evaluation,
+} from '../lib/api-patient';
 import { buildTrends } from '../lib/health/markers';
 import { buildCheckupSuggestions } from '../lib/health/checkups';
 import { dedupeByLatest, extractMedications } from '../lib/health/medications';
@@ -67,9 +78,46 @@ interface State {
 
 const EMPTY: State = { loading: true, failure: null, profile: null, records: [] };
 
+interface VisitState {
+  loading: boolean;
+  error: string | null;
+  bookings: BookingOrder[];
+  evaluations: Evaluation[];
+}
+
+const EMPTY_VISIT: VisitState = {
+  loading: true,
+  error: null,
+  bookings: [],
+  evaluations: [],
+};
+
+const BOOKING_STATUS_LABEL: Record<string, string> = {
+  CREATED: '待确认',
+  CONFIRMED: '已确认',
+  COMPLETED: '已完成',
+  CANCELLED: '已取消',
+};
+
 export default function MinePage() {
   const [state, setState] = useState<State>(EMPTY);
+  const [visit, setVisit] = useState<VisitState>(EMPTY_VISIT);
+  const [drafts, setDrafts] = useState<Record<number, { rating: number; content: string }>>({});
+  const [submittingBookingId, setSubmittingBookingId] = useState<number | null>(null);
+  const [evaluationErrors, setEvaluationErrors] = useState<Record<number, string>>({});
+  const [evaluationNotice, setEvaluationNotice] = useState<string | null>(null);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [profileEditing, setProfileEditing] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileNotice, setProfileNotice] = useState<string | null>(null);
+  const [profileForm, setProfileForm] = useState({
+    birthYear: '',
+    gender: '',
+    allergies: '',
+    chronics: '',
+    medications: '',
+  });
   const navigate = useNavigate();
   const { scale, setScale, themeMode, setThemeMode } = useUiPrefs();
   /*
@@ -79,6 +127,64 @@ export default function MinePage() {
    * 别让患者点进后台撞一脸 403。
    */
   const role = currentRole();
+
+  const loadVisitData = useCallback(async () => {
+    setVisit((v) => ({ ...v, loading: true, error: null }));
+    const [bookingsRes, evaluationsRes] = await Promise.all([
+      getBookings(),
+      listMyEvaluations(),
+    ]);
+    const errors: string[] = [];
+    if (!bookingsRes.ok) errors.push(`预约列表：${failureMessage(bookingsRes.failure)}`);
+    if (!evaluationsRes.ok) errors.push(`评价列表：${failureMessage(evaluationsRes.failure)}`);
+    setVisit({
+      loading: false,
+      error: errors.length > 0 ? errors.join('；') : null,
+      bookings: bookingsRes.ok ? bookingsRes.data : [],
+      evaluations: evaluationsRes.ok ? evaluationsRes.data : [],
+    });
+  }, []);
+
+  const submitEvaluation = async (bookingId: number) => {
+    const draft = drafts[bookingId] ?? { rating: 0, content: '' };
+    setEvaluationNotice(null);
+    if (draft.rating < 1 || draft.rating > 5) {
+      setEvaluationErrors((prev) => ({ ...prev, [bookingId]: '请先选择 1-5 星' }));
+      return;
+    }
+    setEvaluationErrors((prev) => {
+      const next = { ...prev };
+      delete next[bookingId];
+      return next;
+    });
+    setSubmittingBookingId(bookingId);
+    const r = await createEvaluation({
+      bookingId,
+      rating: draft.rating,
+      content: draft.content.trim() || undefined,
+    });
+    setSubmittingBookingId(null);
+    if (!r.ok) {
+      setEvaluationErrors((prev) => ({
+        ...prev,
+        [bookingId]: failureMessage(r.failure),
+      }));
+      return;
+    }
+    setDrafts((prev) => {
+      const next = { ...prev };
+      delete next[bookingId];
+      return next;
+    });
+    setEvaluationNotice('评价已提交，感谢你的反馈。');
+    const list = await listMyEvaluations();
+    if (list.ok) {
+      setVisit((v) => ({ ...v, evaluations: list.data, error: null }));
+    } else {
+      // 提交已经成功，刷新失败只提示错误，不回滚成功状态
+      setVisit((v) => ({ ...v, error: failureMessage(list.failure) }));
+    }
+  };
 
   const load = useCallback(async () => {
     setState((s) => ({ ...s, loading: true, failure: null }));
@@ -114,7 +220,8 @@ export default function MinePage() {
       profile: prof.ok ? prof.data : null,
       records: rec.ok ? rec.data.records : [],
     });
-  }, []);
+    await loadVisitData();
+  }, [loadVisitData]);
 
   useEffect(() => {
     void load();
@@ -122,6 +229,51 @@ export default function MinePage() {
 
   const profile = state.profile;
   const records = state.records;
+
+  function openProfileEditor() {
+    const p = profile;
+    setProfileForm({
+      birthYear: p?.birthYear != null ? String(p.birthYear) : '',
+      gender: p?.gender ?? '',
+      allergies: (p?.allergies ?? []).join('，'),
+      chronics: (p?.chronics ?? []).join('，'),
+      medications: (p?.medications ?? []).join('，'),
+    });
+    setProfileError(null);
+    setProfileNotice(null);
+    setProfileEditing(true);
+  }
+
+  async function saveProfile() {
+    setProfileError(null);
+    setProfileNotice(null);
+    let birthYear: number | null = null;
+    if (profileForm.birthYear.trim()) {
+      const n = Number(profileForm.birthYear.trim());
+      const maxYear = new Date().getFullYear();
+      if (!Number.isInteger(n) || n < 1900 || n > maxYear) {
+        setProfileError(`出生年份需为 1900 到 ${maxYear} 之间的整数`);
+        return;
+      }
+      birthYear = n;
+    }
+    setProfileSaving(true);
+    const r = await updateProfile({
+      birthYear,
+      gender: profileForm.gender || null,
+      allergies: profileForm.allergies,
+      chronics: profileForm.chronics,
+      medications: profileForm.medications,
+    });
+    setProfileSaving(false);
+    if (!r.ok) {
+      setProfileError(failureMessage(r.failure));
+      return;
+    }
+    setState((s) => ({ ...s, profile: r.data }));
+    setProfileEditing(false);
+    setProfileNotice('健康档案已更新');
+  }
 
   /* 一句话说清"这是谁的档案"，全部来自真实字段 */
   const identity = profile
@@ -164,13 +316,95 @@ export default function MinePage() {
   return (
     <div className="pb-4">
       {/* 身份行：说的是这份档案，不是编出来的某个人 */}
-      <header className="flex items-center gap-3 px-1 pb-5 pt-1">
+      <header className="flex items-center gap-3 px-1 pb-3 pt-1">
         <Logo size={52} />
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="text-[17px] font-semibold text-gray-900">我的健康档案</div>
           <div className="mt-0.5 text-xs leading-relaxed text-gray-500">{identity}</div>
         </div>
+        <button
+          type="button"
+          onClick={() => (profileEditing ? setProfileEditing(false) : openProfileEditor())}
+          className="shrink-0 rounded-lg border border-gray-200 bg-surface px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:border-gray-400"
+        >
+          {profileEditing ? '取消编辑' : '编辑资料'}
+        </button>
       </header>
+
+      {profileEditing ? (
+        <Card className="mb-4">
+          <h2 className="text-sm font-semibold text-gray-900">编辑个人资料</h2>
+          <p className="mt-0.5 text-2xs leading-relaxed text-gray-500">
+            只保存出生年份、性别、过敏史、慢病与在用药；不收集身份证、住址等身份信息。
+          </p>
+          {profileError ? (
+            <p className="mt-2 rounded-lg bg-critical-soft px-2.5 py-1.5 text-xs text-critical">
+              {profileError}
+            </p>
+          ) : null}
+          <div className="mt-3 space-y-2.5">
+            <label className="block text-xs text-gray-600">
+              出生年份
+              <input
+                type="number"
+                min={1900}
+                max={new Date().getFullYear()}
+                value={profileForm.birthYear}
+                onChange={(e) => setProfileForm((f) => ({ ...f, birthYear: e.target.value }))}
+                placeholder="例如 1965"
+                className="mt-1 w-full rounded-lg border border-gray-200 bg-surface px-3 py-2 text-sm text-gray-900"
+              />
+            </label>
+            <label className="block text-xs text-gray-600">
+              性别
+              <select
+                value={profileForm.gender}
+                onChange={(e) => setProfileForm((f) => ({ ...f, gender: e.target.value }))}
+                className="mt-1 w-full rounded-lg border border-gray-200 bg-surface px-3 py-2 text-sm text-gray-900"
+              >
+                <option value="">未填写</option>
+                <option value="MALE">男</option>
+                <option value="FEMALE">女</option>
+                <option value="OTHER">其他</option>
+              </select>
+            </label>
+            {(
+              [
+                ['allergies', '过敏史（逗号分隔）', '例如：青霉素，磺胺'],
+                ['chronics', '慢病（逗号分隔）', '例如：高血压，2型糖尿病'],
+                ['medications', '在用药（逗号分隔）', '例如：阿司匹林肠溶片，二甲双胍'],
+              ] as const
+            ).map(([key, label, placeholder]) => (
+              <label key={key} className="block text-xs text-gray-600">
+                {label}
+                <input
+                  type="text"
+                  value={profileForm[key]}
+                  onChange={(e) =>
+                    setProfileForm((f) => ({ ...f, [key]: e.target.value }))
+                  }
+                  placeholder={placeholder}
+                  className="mt-1 w-full rounded-lg border border-gray-200 bg-surface px-3 py-2 text-sm text-gray-900"
+                />
+              </label>
+            ))}
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                disabled={profileSaving}
+                onClick={() => void saveProfile()}
+                className="rounded-lg bg-brand-600 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+              >
+                {profileSaving ? '保存中…' : '保存资料'}
+              </button>
+              <span className="text-2xs text-gray-400">保存后问诊与摘要会使用新资料</span>
+            </div>
+          </div>
+        </Card>
+      ) : null}
+      {profileNotice ? (
+        <p className="mb-3 rounded-lg bg-appt-soft px-3 py-1.5 text-xs text-appt">{profileNotice}</p>
+      ) : null}
 
       {state.loading ? (
         <div className="space-y-2">
@@ -285,6 +519,171 @@ export default function MinePage() {
               }
             />
           </div>
+
+          <Group title="我的预约与就医评价">
+            {visit.loading ? (
+              <div className="space-y-2 p-3.5">
+                {[0, 1].map((i) => (
+                  <div key={i} className="h-16 animate-pulse rounded-xl bg-gray-100" />
+                ))}
+              </div>
+            ) : visit.error && visit.bookings.length === 0 ? (
+              <div className="p-3.5">
+                <Callout
+                  tone="neutral"
+                  dense
+                  title="预约或评价没取到"
+                  action={
+                    <button
+                      type="button"
+                      onClick={() => void loadVisitData()}
+                      className="rounded-lg border border-gray-300 bg-surface px-3 py-1 text-xs text-gray-700 hover:border-gray-400"
+                    >
+                      重试
+                    </button>
+                  }
+                >
+                  <span className="text-xs">{visit.error}</span>
+                </Callout>
+              </div>
+            ) : visit.bookings.length === 0 ? (
+              <div className="p-3.5 text-xs leading-relaxed text-gray-500">
+                还没有预约记录。挂号后可以在这里查看预约并进行就医评价。
+              </div>
+            ) : (
+              <div>
+                {evaluationNotice ? (
+                  <div className="border-b border-gray-100 p-3">
+                    <Callout tone="neutral" dense>
+                      {evaluationNotice}
+                    </Callout>
+                  </div>
+                ) : null}
+                {visit.error ? (
+                  <div className="border-b border-gray-100 p-3">
+                    <Callout tone="neutral" dense title="部分数据没取到">
+                      {visit.error}
+                    </Callout>
+                  </div>
+                ) : null}
+                {visit.bookings.map((b) => {
+                  const evaluation = visit.evaluations.find((e) => e.bookingId === b.id);
+                  const canEvaluate = b.status !== 'CANCELLED' && !evaluation;
+                  const draft = drafts[b.id] ?? { rating: 0, content: '' };
+                  const statusTone =
+                    b.status === 'CANCELLED'
+                      ? 'bg-gray-100 text-gray-500'
+                      : b.status === 'COMPLETED'
+                        ? 'bg-brand-50 text-brand-700'
+                        : b.status === 'CONFIRMED'
+                          ? 'bg-appt-soft text-appt'
+                          : 'bg-alert-soft text-alert';
+                  return (
+                    <div
+                      key={b.id}
+                      className="border-b border-gray-100 p-3.5 last:border-b-0"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-medium text-gray-900">
+                          {hospitalName(b.hospitalCode)}
+                        </span>
+                        <span className="rounded bg-gray-100 px-1.5 py-0.5 text-2xs text-gray-600">
+                          {b.department}
+                        </span>
+                        <span className={`rounded px-1.5 py-0.5 text-2xs ${statusTone}`}>
+                          {BOOKING_STATUS_LABEL[b.status] ?? b.status}
+                        </span>
+                        <span className="ml-auto text-2xs tabular-nums text-gray-400">
+                          {(b.visitTime ?? '').slice(0, 16).replace('T', ' ')}
+                        </span>
+                      </div>
+
+                      {evaluation ? (
+                        <div className="mt-2 rounded-xl border border-brand-200 bg-brand-50/60 px-3 py-2">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="font-medium text-brand-800">我的评价</span>
+                            <span
+                              className="tracking-wide text-alert"
+                              aria-label={`${evaluation.rating} 星`}
+                            >
+                              {'★'.repeat(evaluation.rating)}
+                              {'☆'.repeat(Math.max(0, 5 - evaluation.rating))}
+                            </span>
+                          </div>
+                          {evaluation.content ? (
+                            <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-gray-700">
+                              {evaluation.content}
+                            </p>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      {canEvaluate ? (
+                        <div className="mt-2.5 rounded-xl bg-gray-50/80 p-2.5">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-xs text-gray-600">为这次就诊评分：</span>
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <button
+                                key={star}
+                                type="button"
+                                aria-label={`${star} 星`}
+                                aria-pressed={draft.rating === star}
+                                onClick={() =>
+                                  setDrafts((prev) => ({
+                                    ...prev,
+                                    [b.id]: { ...draft, rating: star },
+                                  }))
+                                }
+                                className={
+                                  'px-0.5 text-xl leading-none transition-colors ' +
+                                  (star <= draft.rating
+                                    ? 'text-alert'
+                                    : 'text-gray-300 hover:text-alert')
+                                }
+                              >
+                                ★
+                              </button>
+                            ))}
+                          </div>
+                          <label htmlFor={`evaluation-${b.id}`} className="sr-only">
+                            评价内容
+                          </label>
+                          <textarea
+                            id={`evaluation-${b.id}`}
+                            rows={2}
+                            maxLength={1000}
+                            value={draft.content}
+                            onChange={(e) =>
+                              setDrafts((prev) => ({
+                                ...prev,
+                                [b.id]: { ...draft, content: e.target.value },
+                              }))
+                            }
+                            placeholder="说说就诊体验（选填）"
+                            className="mt-2 w-full rounded-lg border border-gray-200 bg-surface px-2.5 py-1.5 text-xs leading-relaxed text-gray-800 outline-none transition-colors placeholder:text-gray-400 focus:border-brand-300"
+                          />
+                          {evaluationErrors[b.id] ? (
+                            <div className="mt-1.5 text-2xs text-critical">
+                              {evaluationErrors[b.id]}
+                            </div>
+                          ) : null}
+                          <div className="mt-2 flex justify-end">
+                            <Button
+                              size="sm"
+                              disabled={submittingBookingId === b.id}
+                              onClick={() => void submitEvaluation(b.id)}
+                            >
+                              {submittingBookingId === b.id ? '提交中…' : '提交评价'}
+                            </Button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Group>
 
           {/*
             角色入口。插在资料卡之后、显示设置之前：

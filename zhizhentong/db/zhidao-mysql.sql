@@ -101,6 +101,8 @@ CREATE TABLE `booking_order` (
   `status` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'CREATED' COMMENT 'CREATED -> CONFIRMED -> COMPLETED，任一状态可 -> CANCELLED',
   `external_order_no` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '对方系统单号，Mock 阶段为空',
   `remark` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `doctor_id` bigint DEFAULT NULL COMMENT '排班医生 id；为空表示按科室挂号',
+  `doctor_name` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '医生姓名快照',
   `checkin_at` datetime DEFAULT NULL COMMENT '本地签到时间；不代表院方侧已报到',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -117,7 +119,7 @@ CREATE TABLE `booking_order` (
 
 LOCK TABLES `booking_order` WRITE;
 /*!40000 ALTER TABLE `booking_order` DISABLE KEYS */;
-INSERT INTO `booking_order` VALUES (1,1,'Z2-JFL','内分泌科','2026-11-15 08:30:00','CONFIRMED','Z2-JFL-1001','空腹抽血，需禁食',NULL,'2026-12-03 05:45:37','2026-12-03 05:45:37',0),(2,1,'Z2-JFL','心血管内科','2026-11-22 14:00:00','CREATED',NULL,NULL,NULL,'2026-12-03 05:45:37','2026-12-03 05:45:37',0);
+INSERT INTO `booking_order` VALUES (1,1,'Z2-JFL','内分泌科','2026-11-15 08:30:00','CONFIRMED','Z2-JFL-1001','空腹抽血，需禁食',NULL,NULL,NULL,'2026-12-03 05:45:37','2026-12-03 05:45:37',0),(2,1,'Z2-JFL','心血管内科','2026-11-22 14:00:00','CREATED',NULL,NULL,NULL,NULL,NULL,'2026-12-03 05:45:37','2026-12-03 05:45:37',0);
 /*!40000 ALTER TABLE `booking_order` ENABLE KEYS */;
 UNLOCK TABLES;
 
@@ -605,6 +607,275 @@ UNLOCK TABLES;
 --
 -- Dumping routines for database 'zhidao'
 --
+-- ============================================================
+-- 2026-12-15 大作业补齐模块（与 schema-mysql.sql / data-mysql.sql 同步）
+-- ============================================================
+
+DROP TABLE IF EXISTS `department`;
+CREATE TABLE `department` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `hospital_code` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `name` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `description` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `location` varchar(128) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `sort_order` int NOT NULL DEFAULT '0',
+  `enabled` tinyint(1) NOT NULL DEFAULT '1',
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_department_hospital` (`hospital_code`,`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='科室信息';
+INSERT INTO `department` (`id`,`hospital_code`,`name`,`description`,`location`,`sort_order`,`enabled`) VALUES
+  (1,'Z2-JFL','心血管内科','高血压、冠心病、心律失常等心血管疾病诊治','7号楼 2F',10,1),
+  (2,'Z2-JFL','神经内科','头痛、头晕、脑血管病、癫痫等神经系统疾病诊治','7号楼 3F',20,1),
+  (3,'Z2-JFL','内分泌科','糖尿病、甲状腺疾病、代谢性疾病诊治','7号楼 2F（糖尿病中心）',30,1),
+  (4,'Z2-JFL','消化内科','胃肠、肝胆胰疾病诊治与内镜检查','9号楼 3F',40,1),
+  (5,'Z2-JFL','骨科','骨折、关节、脊柱与运动损伤诊治','8号楼 2F',50,1),
+  (6,'Z2-JFL','皮肤科','常见皮肤病、过敏性疾病诊治','8号楼 4F',60,1),
+  (7,'Z2-JFL','全科医学科','常见病初诊、慢病管理与健康咨询','10号楼 3F',70,1),
+  (8,'Z2-BJ','骨科','骨折、关节、脊柱与运动损伤诊治','1号楼 2F',10,1),
+  (9,'Z2-BJ','心血管内科','高血压、冠心病、心律失常等心血管疾病诊治','2号楼 3F',20,1),
+  (10,'Z2-BJ','消化内科','胃肠、肝胆胰疾病诊治与内镜检查','2号楼 4F',30,1),
+  (11,'Z2-BJ','神经内科','头痛、头晕、脑血管病、癫痫等神经系统疾病诊治','3号楼 2F',40,1),
+  (12,'Z2-BJ','内分泌科','糖尿病、甲状腺疾病、代谢性疾病诊治','3号楼 3F',50,1),
+  (13,'Z2-BJ','全科医学科','常见病初诊、慢病管理与健康咨询','1号楼 3F',60,1);
+
+DROP TABLE IF EXISTS `doctor`;
+CREATE TABLE `doctor` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `user_id` bigint DEFAULT NULL,
+  `hospital_code` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `department_id` bigint NOT NULL,
+  `name` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `title` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `specialty` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `intro` varchar(1000) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `enabled` tinyint(1) NOT NULL DEFAULT '1',
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_doctor_dept` (`hospital_code`,`department_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='医生资料';
+INSERT INTO `doctor` (`id`,`user_id`,`hospital_code`,`department_id`,`name`,`title`,`specialty`,`intro`,`enabled`) VALUES
+  (1,NULL,'Z2-JFL',1,'王医生（演示）','主任医师','高血压、冠心病、心力衰竭','从事心血管内科临床工作多年，擅长慢病长期管理。',1),
+  (2,NULL,'Z2-JFL',2,'赵医生（演示）','副主任医师','头痛、头晕、脑血管病','擅长神经系统常见病与急症识别。',1),
+  (3,NULL,'Z2-JFL',3,'陈医生（演示）','主任医师','糖尿病、甲状腺疾病','擅长糖尿病个体化治疗与并发症筛查。',1),
+  (4,NULL,'Z2-JFL',4,'周医生（演示）','副主任医师','胃肠疾病、内镜诊疗','擅长慢性胃炎、消化道溃疡诊治。',1),
+  (5,NULL,'Z2-JFL',5,'吴医生（演示）','主治医师','创伤、关节与脊柱疾病','擅长骨科常见病诊疗与康复指导。',1),
+  (6,NULL,'Z2-JFL',6,'郑医生（演示）','主治医师','过敏性皮肤病、湿疹','擅长常见皮肤病规范治疗。',1),
+  (7,NULL,'Z2-JFL',7,'孙医生（演示）','主治医师','全科常见病、慢病管理','提供初诊评估与转诊建议。',1),
+  (8,NULL,'Z2-BJ',8,'钱医生（演示）','主任医师','关节疾病、运动损伤','擅长骨关节疾病阶梯治疗。',1),
+  (9,NULL,'Z2-BJ',9,'冯医生（演示）','副主任医师','高血压、心律失常','擅长心血管慢病管理。',1),
+  (10,NULL,'Z2-BJ',10,'褚医生（演示）','主治医师','胃肠疾病','擅长消化系统常见病诊治。',1),
+  (11,NULL,'Z2-BJ',11,'卫医生（演示）','副主任医师','头晕、头痛、睡眠障碍','擅长神经内科常见病诊治。',1),
+  (12,NULL,'Z2-BJ',12,'蒋医生（演示）','主治医师','糖尿病、甲状腺疾病','擅长内分泌代谢疾病诊疗。',1),
+  (13,NULL,'Z2-BJ',13,'沈医生（演示）','主治医师','全科常见病','提供初诊与健康管理建议。',1);
+UPDATE `doctor` SET `user_id` = (SELECT id FROM `sys_user` WHERE username='doctor') WHERE `id` = 1;
+
+DROP TABLE IF EXISTS `doctor_schedule`;
+CREATE TABLE `doctor_schedule` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `doctor_id` bigint NOT NULL,
+  `work_date` date NOT NULL,
+  `period` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'AM',
+  `total_slots` int NOT NULL DEFAULT '3',
+  `remaining_slots` int NOT NULL DEFAULT '3',
+  `enabled` tinyint(1) NOT NULL DEFAULT '1',
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_schedule_doctor_date` (`doctor_id`,`work_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='医生排班号源';
+INSERT INTO `doctor_schedule` (`doctor_id`,`work_date`,`period`,`total_slots`,`remaining_slots`)
+SELECT d.id, DATE_ADD(CURDATE(), INTERVAL x.n DAY), CASE WHEN y.p = 0 THEN 'AM' ELSE 'PM' END, 3, 3
+FROM doctor d
+CROSS JOIN (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7) x
+CROSS JOIN (SELECT 0 AS p UNION ALL SELECT 1) y;
+
+DROP TABLE IF EXISTS `visit_evaluation`;
+CREATE TABLE `visit_evaluation` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `booking_id` bigint NOT NULL,
+  `user_id` bigint NOT NULL,
+  `doctor_id` bigint DEFAULT NULL,
+  `hospital_code` varchar(32) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `department` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `rating` int NOT NULL,
+  `content` varchar(1000) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_eval_booking` (`booking_id`),
+  KEY `idx_eval_doctor` (`doctor_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='患者就医评价';
+INSERT INTO `visit_evaluation` (`booking_id`,`user_id`,`doctor_id`,`hospital_code`,`department`,`rating`,`content`)
+SELECT 1, user_id, doctor_id, hospital_code, department, 5, '医生讲解清楚，候诊时间可接受。'
+FROM booking_order WHERE id = 1;
+
+DROP TABLE IF EXISTS `consultation_message`;
+DROP TABLE IF EXISTS `consultation`;
+CREATE TABLE `consultation` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `user_id` bigint NOT NULL,
+  `doctor_id` bigint NOT NULL,
+  `title` varchar(200) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `symptom` varchar(1000) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `status` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'OPEN',
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_consult_patient` (`user_id`,`created_at`),
+  KEY `idx_consult_doctor` (`doctor_id`,`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='在线咨询会话';
+CREATE TABLE `consultation_message` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `consultation_id` bigint NOT NULL,
+  `sender_id` bigint NOT NULL,
+  `sender_role` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `content` varchar(2000) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_consult_msg` (`consultation_id`,`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='在线咨询消息';
+INSERT INTO `consultation` (`id`,`user_id`,`doctor_id`,`title`,`symptom`,`status`) VALUES
+  (1,1,3,'血糖控制咨询','近期空腹血糖偏高，想了解复查和饮食注意事项。','OPEN');
+INSERT INTO `consultation_message` (`consultation_id`,`sender_id`,`sender_role`,`content`) VALUES
+  (1,1,'PATIENT','医生您好，我最近空腹血糖 7.9，需要马上调整用药吗？');
+
+DROP TABLE IF EXISTS `sys_role`;
+CREATE TABLE `sys_role` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `code` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `name` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `description` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `permissions` varchar(1000) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `enabled` tinyint(1) NOT NULL DEFAULT '1',
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_role_code` (`code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='角色与权限配置';
+INSERT INTO `sys_role` (`id`,`code`,`name`,`description`,`permissions`,`enabled`) VALUES
+  (1,'PATIENT','患者','患者端用户：预约、问诊、病历、评价、在线咨询','patient:profile,patient:booking,patient:chat,patient:record,patient:evaluation,patient:consult,service:read',1),
+  (2,'DOCTOR','医生','医生工作台：患者信息、在线咨询、智能辅助诊断、预问诊摘要','doctor:patients,doctor:record,doctor:consult,doctor:ai,doctor:brief',1),
+  (3,'ADMIN','管理员','管理后台：用户角色权限、院区科室医生、内容与统计、公共服务','*',1);
+
+DROP TABLE IF EXISTS `medicine`;
+CREATE TABLE `medicine` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `hospital_code` varchar(32) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `name` varchar(128) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `category` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `spec` varchar(128) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `stock` int NOT NULL DEFAULT '0',
+  `price` decimal(10,2) NOT NULL DEFAULT '0.00',
+  `usage_count` int NOT NULL DEFAULT '0',
+  `enabled` tinyint(1) NOT NULL DEFAULT '1',
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_medicine_hospital` (`hospital_code`,`category`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='药品库存与使用统计';
+INSERT INTO `medicine` (`hospital_code`,`name`,`category`,`spec`,`stock`,`price`,`usage_count`) VALUES
+  ('Z2-JFL','二甲双胍缓释片','降糖药','0.5g*30片',180,28.50,126),
+  ('Z2-JFL','氨氯地平片','降压药','5mg*14片',240,19.80,98),
+  ('Z2-JFL','阿司匹林肠溶片','抗血小板药','100mg*30片',320,15.20,143),
+  ('Z2-JFL','奥美拉唑肠溶胶囊','消化系统用药','20mg*14粒',150,22.00,67),
+  ('Z2-BJ','二甲双胍缓释片','降糖药','0.5g*30片',120,28.50,74),
+  ('Z2-BJ','氨氯地平片','降压药','5mg*14片',140,19.80,61),
+  ('Z2-BJ','布洛芬缓释胶囊','解热镇痛药','0.3g*20粒',200,17.50,58),
+  ('Z2-BJ','阿莫西林胶囊','抗菌药','0.25g*24粒',90,14.80,45);
+
+DROP TABLE IF EXISTS `weekly_report`;
+CREATE TABLE `weekly_report` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `hospital_code` varchar(32) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `title` varchar(200) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `week_start` date NOT NULL,
+  `week_end` date NOT NULL,
+  `content` text COLLATE utf8mb4_unicode_ci NOT NULL,
+  `submitter` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `status` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'DRAFT',
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_weekly_hospital` (`hospital_code`,`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='医院周报';
+INSERT INTO `weekly_report` (`hospital_code`,`title`,`week_start`,`week_end`,`content`,`submitter`,`status`) VALUES
+  ('Z2-JFL','解放路院区第 50 周运营周报','2026-12-07','2026-12-13','本周门诊量稳步增长，心血管内科与内分泌科预约量居前；完成门诊导诊设备巡检。','院方管理员','PUBLISHED'),
+  ('Z2-BJ','滨江院区第 50 周运营周报','2026-12-07','2026-12-13','本周骨科预约量上升，完成院内导航指示牌更新；下周计划开展慢病随访活动。','院方管理员','SUBMITTED');
+
+DROP TABLE IF EXISTS `shared_resource`;
+CREATE TABLE `shared_resource` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `hospital_code` varchar(32) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `title` varchar(200) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `resource_type` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'GUIDE',
+  `description` varchar(1000) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `url` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `enabled` tinyint(1) NOT NULL DEFAULT '1',
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_resource_hospital` (`hospital_code`,`enabled`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='院内资源共享';
+INSERT INTO `shared_resource` (`hospital_code`,`title`,`resource_type`,`description`,`url`,`enabled`) VALUES
+  ('Z2-JFL','门诊就医流程指南','GUIDE','从挂号、签到、就诊到取药的全流程说明。','/notices',1),
+  ('Z2-JFL','空腹抽血注意事项','GUIDE','抽血前禁食时间与饮水要求。','/services',1),
+  ('Z2-JFL','糖尿病饮食宣教手册','EDUCATION','常见主食升糖指数与三餐搭配建议。','/services',1),
+  ('Z2-BJ','院内楼层导览图','GUIDE','门诊楼各楼层科室与检查地点分布。','/visit',1),
+  ('Z2-BJ','慢病随访登记说明','GUIDE','高血压、糖尿病患者随访登记流程。','/services',1);
+
+DROP TABLE IF EXISTS `chat_room_message`;
+CREATE TABLE `chat_room_message` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `hospital_code` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `sender_id` bigint NOT NULL,
+  `sender_name` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `sender_role` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `content` varchar(1000) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_chatroom_hospital` (`hospital_code`,`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='院内聊天室消息';
+INSERT INTO `chat_room_message` (`hospital_code`,`sender_id`,`sender_name`,`sender_role`,`content`) VALUES
+  ('Z2-JFL',1,'demo','PATIENT','请问解放路院区周六上午可以空腹抽血吗？'),
+  ('Z2-JFL',2,'院方管理员','ADMIN','周六上午检验窗口正常开放，建议 7:00-10:00 前往。');
+
+-- ---------------- 29. 导诊规则配置 ----------------
+-- 说明：急症红线/分诊科室/安全审查的默认规则由应用首次启动时自动写入
+-- （见 GuidanceRuleService.seedDefaultsIfEmpty），管理端 /admin/guidance-rules 可维护。
+DROP TABLE IF EXISTS `guidance_rule`;
+CREATE TABLE `guidance_rule` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `rule_type` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'RED_FLAG / DEPARTMENT / SAFETY',
+  `code` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '规则编码',
+  `name` varchar(128) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '规则名称',
+  `pattern` text COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '换行分隔的 Java 正则表达式',
+  `departments` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '科室规则：推荐科室，逗号分隔',
+  `action` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '安全规则：rewritten/blocked/removed/flagged',
+  `replacement` varchar(1000) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '安全规则：改写文案',
+  `content` varchar(2000) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '红线指引 / 科室理由 / 安全规则说明',
+  `enabled` tinyint(1) NOT NULL DEFAULT '1',
+  `sort_order` int NOT NULL DEFAULT '0',
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_guidance_rule_type` (`rule_type`,`enabled`,`sort_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='导诊规则配置';
+
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
 
 /*!40101 SET SQL_MODE=@OLD_SQL_MODE */;

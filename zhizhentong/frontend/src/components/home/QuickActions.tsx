@@ -47,6 +47,10 @@ const ITEMS: QuickItem[] = [
   { to: '/visit', label: '到院导航', Icon: PinIcon },
   { to: '/health', label: '健康管家', Icon: HeartIcon },
   { to: '/summary', label: '就诊摘要', Icon: SheetIcon },
+  { to: '/directory', label: '医院与医生', Icon: PinIcon },
+  { to: '/consult', label: '在线咨询', Icon: ChatIcon },
+  { to: '/notices', label: '公告与周报', Icon: ReportIcon },
+  { to: '/services', label: '院内服务', Icon: HeartIcon },
 ];
 
 export function QuickActions() {

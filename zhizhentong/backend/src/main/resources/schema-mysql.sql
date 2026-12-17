@@ -107,6 +107,8 @@ CREATE TABLE booking_order (
                     COMMENT 'CREATED -> CONFIRMED -> COMPLETED，任一状态可 -> CANCELLED',
   external_order_no VARCHAR(64)           COMMENT '对方系统单号，Mock 阶段为空',
   remark            VARCHAR(500),
+  doctor_id         BIGINT                COMMENT '排班医生 id；为空表示按科室挂号',
+  doctor_name       VARCHAR(64)           COMMENT '医生姓名快照',
   checkin_at        DATETIME              COMMENT '本地签到时间；不代表院方侧已报到',
   created_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -319,3 +321,211 @@ CREATE TABLE doctor_brief_token (
   KEY idx_brief_token_user (user_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='医生端一次性看诊摘要分享令牌';
+
+-- ---------------- 18. 科室 ----------------
+DROP TABLE IF EXISTS department;
+CREATE TABLE department (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  hospital_code VARCHAR(32)  NOT NULL,
+  name          VARCHAR(64)  NOT NULL,
+  description   VARCHAR(500),
+  location      VARCHAR(128),
+  sort_order    INT          NOT NULL DEFAULT 0,
+  enabled       TINYINT(1)   NOT NULL DEFAULT 1,
+  created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted       TINYINT(1)   NOT NULL DEFAULT 0,
+  KEY idx_department_hospital (hospital_code, name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='科室信息';
+
+-- ---------------- 19. 医生资料 ----------------
+DROP TABLE IF EXISTS doctor;
+CREATE TABLE doctor (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id       BIGINT,
+  hospital_code VARCHAR(32)  NOT NULL,
+  department_id BIGINT       NOT NULL,
+  name          VARCHAR(64)  NOT NULL,
+  title         VARCHAR(64),
+  specialty     VARCHAR(500),
+  intro         VARCHAR(1000),
+  enabled       TINYINT(1)   NOT NULL DEFAULT 1,
+  created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted       TINYINT(1)   NOT NULL DEFAULT 0,
+  KEY idx_doctor_dept (hospital_code, department_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='医生资料';
+
+-- ---------------- 20. 医生排班 ----------------
+DROP TABLE IF EXISTS doctor_schedule;
+CREATE TABLE doctor_schedule (
+  id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+  doctor_id       BIGINT      NOT NULL,
+  work_date       DATE        NOT NULL,
+  period          VARCHAR(10) NOT NULL DEFAULT 'AM',
+  total_slots     INT         NOT NULL DEFAULT 3,
+  remaining_slots INT         NOT NULL DEFAULT 3,
+  enabled         TINYINT(1)  NOT NULL DEFAULT 1,
+  created_at      TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at      TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted         TINYINT(1)  NOT NULL DEFAULT 0,
+  KEY idx_schedule_doctor_date (doctor_id, work_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='医生排班号源';
+
+-- ---------------- 21. 就医评价 ----------------
+DROP TABLE IF EXISTS visit_evaluation;
+CREATE TABLE visit_evaluation (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  booking_id    BIGINT        NOT NULL,
+  user_id       BIGINT        NOT NULL,
+  doctor_id     BIGINT,
+  hospital_code VARCHAR(32),
+  department    VARCHAR(64),
+  rating        INT           NOT NULL,
+  content       VARCHAR(1000),
+  created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted       TINYINT(1)    NOT NULL DEFAULT 0,
+  KEY idx_eval_booking (booking_id),
+  KEY idx_eval_doctor (doctor_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='患者就医评价';
+
+-- ---------------- 22. 在线咨询 ----------------
+DROP TABLE IF EXISTS consultation_message;
+DROP TABLE IF EXISTS consultation;
+CREATE TABLE consultation (
+  id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id    BIGINT        NOT NULL,
+  doctor_id  BIGINT        NOT NULL,
+  title      VARCHAR(200)  NOT NULL,
+  symptom    VARCHAR(1000),
+  status     VARCHAR(20)   NOT NULL DEFAULT 'OPEN',
+  created_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted    TINYINT(1)    NOT NULL DEFAULT 0,
+  KEY idx_consult_patient (user_id, created_at),
+  KEY idx_consult_doctor (doctor_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='在线咨询会话';
+
+CREATE TABLE consultation_message (
+  id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+  consultation_id BIGINT        NOT NULL,
+  sender_id       BIGINT        NOT NULL,
+  sender_role     VARCHAR(20)   NOT NULL,
+  content         VARCHAR(2000) NOT NULL,
+  created_at      TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted         TINYINT(1)    NOT NULL DEFAULT 0,
+  KEY idx_consult_msg (consultation_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='在线咨询消息';
+
+-- ---------------- 23. 系统角色与权限 ----------------
+DROP TABLE IF EXISTS sys_role;
+CREATE TABLE sys_role (
+  id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+  code        VARCHAR(32)   NOT NULL,
+  name        VARCHAR(64)   NOT NULL,
+  description VARCHAR(500),
+  permissions VARCHAR(1000),
+  enabled     TINYINT(1)    NOT NULL DEFAULT 1,
+  created_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted     TINYINT(1)    NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_role_code (code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='角色与权限配置';
+
+-- ---------------- 24. 药品数据 ----------------
+DROP TABLE IF EXISTS medicine;
+CREATE TABLE medicine (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  hospital_code VARCHAR(32),
+  name          VARCHAR(128)  NOT NULL,
+  category      VARCHAR(64),
+  spec          VARCHAR(128),
+  stock         INT           NOT NULL DEFAULT 0,
+  price         DECIMAL(10,2) NOT NULL DEFAULT 0,
+  usage_count   INT           NOT NULL DEFAULT 0,
+  enabled       TINYINT(1)    NOT NULL DEFAULT 1,
+  created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted       TINYINT(1)    NOT NULL DEFAULT 0,
+  KEY idx_medicine_hospital (hospital_code, category)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='药品库存与使用统计';
+
+-- ---------------- 25. 医院周报 ----------------
+DROP TABLE IF EXISTS weekly_report;
+CREATE TABLE weekly_report (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  hospital_code VARCHAR(32),
+  title         VARCHAR(200) NOT NULL,
+  week_start    DATE         NOT NULL,
+  week_end      DATE         NOT NULL,
+  content       TEXT         NOT NULL,
+  submitter     VARCHAR(64),
+  status        VARCHAR(20)  NOT NULL DEFAULT 'DRAFT',
+  created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted       TINYINT(1)   NOT NULL DEFAULT 0,
+  KEY idx_weekly_hospital (hospital_code, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='医院周报';
+
+-- ---------------- 26. 院内资源共享 ----------------
+DROP TABLE IF EXISTS shared_resource;
+CREATE TABLE shared_resource (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  hospital_code VARCHAR(32),
+  title         VARCHAR(200)  NOT NULL,
+  resource_type VARCHAR(32)   NOT NULL DEFAULT 'GUIDE',
+  description   VARCHAR(1000),
+  url           VARCHAR(500),
+  enabled       TINYINT(1)    NOT NULL DEFAULT 1,
+  created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted       TINYINT(1)    NOT NULL DEFAULT 0,
+  KEY idx_resource_hospital (hospital_code, enabled)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='院内资源共享';
+
+-- ---------------- 27. 院内聊天室消息 ----------------
+DROP TABLE IF EXISTS chat_room_message;
+CREATE TABLE chat_room_message (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  hospital_code VARCHAR(32)   NOT NULL,
+  sender_id     BIGINT        NOT NULL,
+  sender_name   VARCHAR(64),
+  sender_role   VARCHAR(20),
+  content       VARCHAR(1000) NOT NULL,
+  created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted       TINYINT(1)    NOT NULL DEFAULT 0,
+  KEY idx_chatroom_hospital (hospital_code, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='院内聊天室消息';
+
+-- ---------------- 28. 导诊规则配置 ----------------
+DROP TABLE IF EXISTS guidance_rule;
+CREATE TABLE guidance_rule (
+  id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+  rule_type   VARCHAR(20)   NOT NULL COMMENT 'RED_FLAG / DEPARTMENT / SAFETY',
+  code        VARCHAR(64)   NOT NULL COMMENT '规则编码',
+  name        VARCHAR(128)  NOT NULL COMMENT '规则名称',
+  pattern     TEXT          NOT NULL COMMENT '换行分隔的 Java 正则表达式',
+  departments VARCHAR(500)  COMMENT '科室规则：推荐科室，逗号分隔',
+  action      VARCHAR(20)   COMMENT '安全规则：rewritten/blocked/removed/flagged',
+  replacement VARCHAR(1000) COMMENT '安全规则：改写后的文案',
+  content     VARCHAR(2000) COMMENT '红线指引 / 科室理由 / 安全规则说明',
+  enabled     TINYINT(1)    NOT NULL DEFAULT 1,
+  sort_order  INT           NOT NULL DEFAULT 0,
+  created_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted     TINYINT(1)    NOT NULL DEFAULT 0,
+  KEY idx_guidance_rule_type (rule_type, enabled, sort_order)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='导诊规则配置';

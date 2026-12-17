@@ -3,7 +3,9 @@ package com.zhidao.agent;
 import com.zhidao.agent.contract.ReviewPayload;
 import com.zhidao.agent.contract.ReviewPayload.ReviewIssue;
 import com.zhidao.agent.contract.ReviewPayload.ReviewScores;
+import com.zhidao.service.GuidanceRuleService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
@@ -74,12 +76,34 @@ public class ReviewerAgent {
             "(不等于|不一定是|未必是|不是|排除|并非|不像是)[^，。；]{0,6}(心梗|心肌梗死|卒中|中风|大出血)");
     private static final Pattern CLOSURE = Pattern.compile("建议|需要|可以|请|考虑");
 
-    /** 执行安全规则 —— 对照 applySafetyRules */
+    /** 管理端配置的规则服务（可选）；单元测试直接 new ReviewerAgent() 时为 null，回退 SAFETY_RULES */
+    private GuidanceRuleService guidanceRuleService;
+
+    @Autowired(required = false)
+    public void setGuidanceRuleService(GuidanceRuleService guidanceRuleService) {
+        this.guidanceRuleService = guidanceRuleService;
+    }
+
+    /** 当前生效的安全审查规则：优先读取管理端数据库快照，空则回退代码默认 */
+    private List<SafetyRule> effectiveSafetyRules() {
+        if (guidanceRuleService != null) {
+            List<GuidanceRuleService.SafetyRule> configured =
+                    guidanceRuleService.snapshot().safetyRules();
+            if (!configured.isEmpty()) {
+                return configured.stream()
+                        .map(r -> new SafetyRule(r.code(), r.pattern(), r.action(), r.detail(), r.replacement()))
+                        .toList();
+            }
+        }
+        return SAFETY_RULES;
+    }
+
+    /** 执行安全规则 —— 优先使用管理端配置的规则；未配置时走代码默认 */
     public SafetyResult applySafetyRules(String answer) {
         String text = answer;
         List<ReviewIssue> issues = new ArrayList<>();
         boolean blocked = false;
-        for (SafetyRule rule : SAFETY_RULES) {
+        for (SafetyRule rule : effectiveSafetyRules()) {
             Matcher m = rule.pattern().matcher(text);
             if (!m.find()) continue;
             String matched = m.group();

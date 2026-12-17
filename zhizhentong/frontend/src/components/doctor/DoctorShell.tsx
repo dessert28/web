@@ -27,10 +27,11 @@ import { buttonClass } from '../ui/Button';
 import { currentRole, roleLabel } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import Logo from '../ui/Logo';
-import { HeartIcon, RecordsIcon, LockIcon } from '../ui/icons';
+import { HeartIcon, RecordsIcon, LockIcon, ChatIcon } from '../ui/icons';
 
 const NAV = [
   { to: '/doctor', label: '患者工作台', icon: <HeartIcon size={16} />, exact: true },
+  { to: '/doctor/consultations', label: '在线咨询', icon: <ChatIcon size={16} />, exact: false },
   { to: '/doctor/brief', label: '预问诊摘要', icon: <RecordsIcon size={16} />, exact: false },
   { to: '/doctor/policy', label: '工作边界', icon: <LockIcon size={16} />, exact: false },
 ];
@@ -116,8 +117,8 @@ export function DoctorShell({ title, subtitle, action, children }: DoctorShellPr
 
         <div className="mt-3 border-t border-gray-100 pt-3">
           <div className="rounded-xl bg-gray-50/80 px-3 py-2.5 text-2xs leading-relaxed text-gray-500">
-            <div className="font-medium text-gray-600">只读视图</div>
-            <div className="mt-0.5">患者授权范围内，不提供诊断建议</div>
+            <div className="font-medium text-gray-600">辅助工作视图</div>
+            <div className="mt-0.5">患者授权范围内查看与补录；AI 结果仅作参考</div>
           </div>
         </div>
       </aside>
@@ -174,7 +175,7 @@ export function DoctorShell({ title, subtitle, action, children }: DoctorShellPr
 
             {/* 临床边界放在视线上方，不埋在侧栏底部或页尾 */}
             <div className="mb-4 rounded-lg border border-clinical-line bg-clinical-soft px-3 py-2 text-xs leading-relaxed text-clinical">
-              只读视图 · 所查资料限于患者授权范围 · 本系统不提供诊断或用药建议
+              辅助工作视图 · 资料限于患者授权范围 · AI 辅助诊断仅作参考，不构成诊断或处方
             </div>
 
             <header className="mb-4 md:mb-5">

@@ -42,6 +42,12 @@ import {
   type HospitalCatalogEntry,
   type SlotItem,
 } from '../lib/api';
+import {
+  listDirectoryDoctors,
+  listDoctorSlots,
+  type DirectoryDoctor,
+  type DoctorSlot,
+} from '../lib/api-org';
 
 /** 往后可选的日期天数。14 天是多数医院的放号周期 */
 const DAYS = 14;
@@ -112,6 +118,18 @@ export default function BookingPage() {
   const [selected, setSelected] = useState<SlotItem | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  /*
+   * 指定医生（可选）。
+   *
+   * 目录接口失败或该科室暂无医生时 doctors 为空，整个医生选择区不渲染 ——
+   * 页面行为与原来完全一致，不让附属能力影响挂号主链路。
+   */
+  const [doctors, setDoctors] = useState<DirectoryDoctor[]>([]);
+  const [selectedDoctor, setSelectedDoctor] = useState<DirectoryDoctor | null>(null);
+  const [doctorSlots, setDoctorSlots] = useState<DoctorSlot[]>([]);
+  const [loadingDoctorSlots, setLoadingDoctorSlots] = useState(false);
+  const [doctorSlotsReloadKey, setDoctorSlotsReloadKey] = useState(0);
 
   const [bootError, setBootError] = useState<BackendFailure | null>(null);
   /** 目录加载完（成功或失败）都置 true，用来区分"还在加载"和"确实没有可约院区" */
@@ -238,6 +256,65 @@ export default function BookingPage() {
     void loadSlots();
   }, [loadSlots]);
 
+  /* ---------- 加载当前院区/科室的医生（失败静默降级） ---------- */
+  useEffect(() => {
+    let cancelled = false;
+    if (!hospitalCode || !department) {
+      setDoctors([]);
+      setSelectedDoctor(null);
+      return;
+    }
+    void (async () => {
+      try {
+        const r = await listDirectoryDoctors({ hospitalCode });
+        if (cancelled) return;
+        if (!r.ok) {
+          setDoctors([]);
+          return;
+        }
+        // 用科室名匹配：BookingPage 的科室是目录字符串，没有 departmentId
+        const matched = r.data.filter(
+          (d) => d.enabled !== false && d.departmentName === department,
+        );
+        setDoctors(matched);
+        setSelectedDoctor((prev) => {
+          const prevId = prev?.id;
+          if (prevId == null) return null;
+          return matched.some((d) => d.id === prevId) ? prev : null;
+        });
+      } catch {
+        if (!cancelled) setDoctors([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hospitalCode, department]);
+
+  /* ---------- 指定医生后按其排班查当前日期号源 ---------- */
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedDoctor || !date) {
+      setDoctorSlots([]);
+      return;
+    }
+    setLoadingDoctorSlots(true);
+    void (async () => {
+      try {
+        const r = await listDoctorSlots(selectedDoctor.id, date);
+        if (cancelled) return;
+        setDoctorSlots(r.ok ? r.data : []);
+      } catch {
+        if (!cancelled) setDoctorSlots([]);
+      } finally {
+        if (!cancelled) setLoadingDoctorSlots(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDoctor, date, doctorSlotsReloadKey]);
+
   /*
    * 预选对话里给的那个时段。
    *
@@ -274,6 +351,7 @@ export default function BookingPage() {
       hospitalCode,
       department,
       visitTime: selected.visitTime,
+      ...(selectedDoctor ? { doctorId: selectedDoctor.id } : {}),
     });
     setSubmitting(false);
 
@@ -285,6 +363,7 @@ export default function BookingPage() {
       // 重新拉一次号源：这个时段余量可能刚好变成 0。
       // keepSelection 保住成功提示 —— 否则点完确认卡片就消失了。
       void loadSlots({ keepSelection: true });
+      if (selectedDoctor) setDoctorSlotsReloadKey((k) => k + 1);
     } else {
       setResult({
         ok: false,
@@ -368,7 +447,12 @@ export default function BookingPage() {
               <button
                 key={h.code}
                 type="button"
-                onClick={() => setHospitalCode(h.code)}
+                onClick={() => {
+                  setHospitalCode(h.code);
+                  setSelectedDoctor(null);
+                  setSelected(null);
+                  setResult(null);
+                }}
                 className={
                   'rounded-xl border p-3 text-left transition-colors ' +
                   (active
@@ -409,7 +493,12 @@ export default function BookingPage() {
                     key={d}
                     type="button"
                     disabled={!available}
-                    onClick={() => setDepartment(d)}
+                    onClick={() => {
+                      setDepartment(d);
+                      setSelectedDoctor(null);
+                      setSelected(null);
+                      setResult(null);
+                    }}
                     className={
                       'rounded-lg border px-3 py-1.5 text-sm transition-colors ' +
                       (!available
@@ -437,7 +526,12 @@ export default function BookingPage() {
                 <button
                   key={d}
                   type="button"
-                  onClick={() => setDepartment(d)}
+                  onClick={() => {
+                    setDepartment(d);
+                    setSelectedDoctor(null);
+                    setSelected(null);
+                    setResult(null);
+                  }}
                   className={
                     'rounded-lg border px-3 py-1.5 text-sm transition-colors ' +
                     (active
@@ -486,55 +580,179 @@ export default function BookingPage() {
         </div>
       </Section>
 
-      {/* ---------- 号源 ---------- */}
-      <Section title="选时段">
-        {loadingSlots ? (
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-            {[0, 1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="h-11 animate-pulse rounded-lg bg-gray-100" />
-            ))}
-          </div>
-        ) : slotsError ? (
-          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            {slotsError}
-          </p>
-        ) : slots.length === 0 ? (
-          <NoSlots date={date} today={toDateStr(new Date())} />
-        ) : (
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-            {slots.map((s) => {
-              const full = s.remaining <= 0;
-              const active = selected?.visitTime === s.visitTime;
-              return (
-                <button
-                  key={s.visitTime}
-                  type="button"
-                  disabled={full}
-                  onClick={() => setSelected(active ? null : s)}
-                  className={
-                    'rounded-lg border px-2 py-2 text-center transition-colors ' +
-                    (full
-                      ? 'cursor-not-allowed border-gray-100 bg-gray-50 text-gray-300'
-                      : active
-                        ? 'border-brand-500 bg-action text-white'
-                        : 'border-gray-200 bg-surface text-gray-700 hover:border-brand-300')
-                  }
-                >
-                  <div className="text-sm font-medium tabular-nums">{s.visitTime.slice(11, 16)}</div>
-                  <div
+      {/* ---------- 医生（可选） ---------- */}
+      {doctors.length > 0 ? (
+        <Section title="选择医生（可选）">
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDoctor(null);
+                  setSelected(null);
+                  setResult(null);
+                }}
+                className={
+                  'rounded-xl border px-3 py-2 text-left text-sm transition-colors ' +
+                  (!selectedDoctor
+                    ? 'border-brand-400 bg-brand-50/50 text-gray-900'
+                    : 'border-gray-200 bg-surface text-gray-700 hover:border-gray-300')
+                }
+              >
+                不指定医生（按科室挂号）
+              </button>
+              {doctors.map((d) => {
+                const active = selectedDoctor?.id === d.id;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedDoctor(d);
+                      setSelected(null);
+                      setResult(null);
+                    }}
                     className={
-                      'mt-0.5 truncate text-2xs ' +
-                      (full ? 'text-gray-300' : active ? 'text-white/80' : 'text-gray-400')
+                      'rounded-xl border px-3 py-2 text-left transition-colors ' +
+                      (active
+                        ? 'border-brand-400 bg-brand-50/50'
+                        : 'border-gray-200 bg-surface hover:border-gray-300')
                     }
                   >
-                    {full ? '已满' : `${s.doctorName.split(' · ').pop() ?? s.doctorName} · 余 ${s.remaining}`}
-                  </div>
-                </button>
-              );
-            })}
+                    <div className="text-sm font-medium text-gray-900">
+                      {d.name}
+                      {d.title ? (
+                        <span className="ml-1 text-xs font-normal text-gray-500">{d.title}</span>
+                      ) : null}
+                    </div>
+                    {d.specialty ? (
+                      <div className="mt-0.5 max-w-[220px] truncate text-2xs text-gray-500">
+                        擅长：{d.specialty}
+                      </div>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-xs leading-relaxed text-gray-400">
+              指定医生后按该医生排班显示号源；不指定则仍按科室号源挂号。
+            </p>
           </div>
-        )}
-      </Section>
+        </Section>
+      ) : null}
+
+      {/* ---------- 号源 ---------- */}
+      {selectedDoctor ? (
+        <Section title={`${selectedDoctor.name} 的号源`}>
+          {loadingDoctorSlots ? (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {[0, 1].map((i) => (
+                <div key={i} className="h-12 animate-pulse rounded-lg bg-gray-100" />
+              ))}
+            </div>
+          ) : doctorSlots.length === 0 ? (
+            <div className="rounded-lg border border-gray-200 bg-surface px-3 py-3">
+              <p className="text-sm text-gray-700">
+                这位医生在这一天没有可预约号源，可以换一天，或改回按科室挂号。
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {doctorSlots.map((s) => {
+                const full = s.remainingSlots <= 0;
+                const active = selected?.visitTime === s.visitTime;
+                return (
+                  <button
+                    key={s.scheduleId}
+                    type="button"
+                    disabled={full}
+                    onClick={() =>
+                      setSelected(
+                        active
+                          ? null
+                          : {
+                              visitTime: s.visitTime,
+                              doctorName: selectedDoctor.name,
+                              remaining: s.remainingSlots,
+                            },
+                      )
+                    }
+                    className={
+                      'rounded-lg border px-2 py-2 text-center transition-colors ' +
+                      (full
+                        ? 'cursor-not-allowed border-gray-100 bg-gray-50 text-gray-300'
+                        : active
+                          ? 'border-brand-500 bg-action text-white'
+                          : 'border-gray-200 bg-surface text-gray-700 hover:border-brand-300')
+                    }
+                  >
+                    <div className="text-sm font-medium tabular-nums">
+                      {s.period === 'AM' ? '上午' : '下午'} {s.visitTime.slice(11, 16)}
+                    </div>
+                    <div
+                      className={
+                        'mt-0.5 truncate text-2xs ' +
+                        (full ? 'text-gray-300' : active ? 'text-white/80' : 'text-gray-400')
+                      }
+                    >
+                      {full ? '已满' : `余 ${s.remainingSlots} / 共 ${s.totalSlots}`}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </Section>
+      ) : (
+        <Section title="选时段">
+          {loadingSlots ? (
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+              {[0, 1, 2, 3, 4, 5].map((i) => (
+                <div key={i} className="h-11 animate-pulse rounded-lg bg-gray-100" />
+              ))}
+            </div>
+          ) : slotsError ? (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              {slotsError}
+            </p>
+          ) : slots.length === 0 ? (
+            <NoSlots date={date} today={toDateStr(new Date())} />
+          ) : (
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+              {slots.map((s) => {
+                const full = s.remaining <= 0;
+                const active = selected?.visitTime === s.visitTime;
+                return (
+                  <button
+                    key={s.visitTime}
+                    type="button"
+                    disabled={full}
+                    onClick={() => setSelected(active ? null : s)}
+                    className={
+                      'rounded-lg border px-2 py-2 text-center transition-colors ' +
+                      (full
+                        ? 'cursor-not-allowed border-gray-100 bg-gray-50 text-gray-300'
+                        : active
+                          ? 'border-brand-500 bg-action text-white'
+                          : 'border-gray-200 bg-surface text-gray-700 hover:border-brand-300')
+                    }
+                  >
+                    <div className="text-sm font-medium tabular-nums">{s.visitTime.slice(11, 16)}</div>
+                    <div
+                      className={
+                        'mt-0.5 truncate text-2xs ' +
+                        (full ? 'text-gray-300' : active ? 'text-white/80' : 'text-gray-400')
+                      }
+                    >
+                      {full ? '已满' : `${s.doctorName.split(' · ').pop() ?? s.doctorName} · 余 ${s.remaining}`}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </Section>
+      )}
 
       {/* ---------- 确认 ---------- */}
       {selected ? (

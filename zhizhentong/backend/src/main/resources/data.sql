@@ -517,3 +517,111 @@ INSERT INTO knowledge_doc (title, doc_type, hospital_code, department, content, 
    NULL,
    2,
    '2026-11-14 08:00:00');
+
+-- ============================================================
+-- 大作业补齐模块种子数据（幂等：先删后插）
+-- ============================================================
+
+-- 系统角色与权限
+DELETE FROM sys_role;
+INSERT INTO sys_role (id, code, name, description, permissions, enabled) VALUES
+  (1, 'PATIENT', '患者', '患者端用户：预约、问诊、病历、评价、在线咨询', 'patient:profile,patient:booking,patient:chat,patient:record,patient:evaluation,patient:consult,service:read', TRUE),
+  (2, 'DOCTOR', '医生', '医生工作台：患者信息、在线咨询、智能辅助诊断、预问诊摘要', 'doctor:patients,doctor:record,doctor:consult,doctor:ai,doctor:brief', TRUE),
+  (3, 'ADMIN', '管理员', '管理后台：用户角色权限、院区科室医生、内容与统计、公共服务', '*', TRUE);
+
+-- 科室目录（与 Mock 院区已开设科室对齐）
+DELETE FROM department;
+INSERT INTO department (id, hospital_code, name, description, location, sort_order, enabled) VALUES
+  (1, 'Z2-JFL', '心血管内科', '高血压、冠心病、心律失常等心血管疾病诊治', '7号楼 2F', 10, TRUE),
+  (2, 'Z2-JFL', '神经内科', '头痛、头晕、脑血管病、癫痫等神经系统疾病诊治', '7号楼 3F', 20, TRUE),
+  (3, 'Z2-JFL', '内分泌科', '糖尿病、甲状腺疾病、代谢性疾病诊治', '7号楼 2F（糖尿病中心）', 30, TRUE),
+  (4, 'Z2-JFL', '消化内科', '胃肠、肝胆胰疾病诊治与内镜检查', '9号楼 3F', 40, TRUE),
+  (5, 'Z2-JFL', '骨科', '骨折、关节、脊柱与运动损伤诊治', '8号楼 2F', 50, TRUE),
+  (6, 'Z2-JFL', '皮肤科', '常见皮肤病、过敏性疾病诊治', '8号楼 4F', 60, TRUE),
+  (7, 'Z2-JFL', '全科医学科', '常见病初诊、慢病管理与健康咨询', '10号楼 3F', 70, TRUE),
+  (8, 'Z2-BJ', '骨科', '骨折、关节、脊柱与运动损伤诊治', '1号楼 2F', 10, TRUE),
+  (9, 'Z2-BJ', '心血管内科', '高血压、冠心病、心律失常等心血管疾病诊治', '2号楼 3F', 20, TRUE),
+  (10, 'Z2-BJ', '消化内科', '胃肠、肝胆胰疾病诊治与内镜检查', '2号楼 4F', 30, TRUE),
+  (11, 'Z2-BJ', '神经内科', '头痛、头晕、脑血管病、癫痫等神经系统疾病诊治', '3号楼 2F', 40, TRUE),
+  (12, 'Z2-BJ', '内分泌科', '糖尿病、甲状腺疾病、代谢性疾病诊治', '3号楼 3F', 50, TRUE),
+  (13, 'Z2-BJ', '全科医学科', '常见病初诊、慢病管理与健康咨询', '1号楼 3F', 60, TRUE);
+
+-- 医生资料（演示姓名，不含真实医生信息）
+DELETE FROM doctor;
+INSERT INTO doctor (id, user_id, hospital_code, department_id, name, title, specialty, intro, enabled) VALUES
+  (1, NULL, 'Z2-JFL', 1, '王医生（演示）', '主任医师', '高血压、冠心病、心力衰竭', '从事心血管内科临床工作多年，擅长慢病长期管理。', TRUE),
+  (2, NULL, 'Z2-JFL', 2, '赵医生（演示）', '副主任医师', '头痛、头晕、脑血管病', '擅长神经系统常见病与急症识别。', TRUE),
+  (3, NULL, 'Z2-JFL', 3, '陈医生（演示）', '主任医师', '糖尿病、甲状腺疾病', '擅长糖尿病个体化治疗与并发症筛查。', TRUE),
+  (4, NULL, 'Z2-JFL', 4, '周医生（演示）', '副主任医师', '胃肠疾病、内镜诊疗', '擅长慢性胃炎、消化道溃疡诊治。', TRUE),
+  (5, NULL, 'Z2-JFL', 5, '吴医生（演示）', '主治医师', '创伤、关节与脊柱疾病', '擅长骨科常见病诊疗与康复指导。', TRUE),
+  (6, NULL, 'Z2-JFL', 6, '郑医生（演示）', '主治医师', '过敏性皮肤病、湿疹', '擅长常见皮肤病规范治疗。', TRUE),
+  (7, NULL, 'Z2-JFL', 7, '孙医生（演示）', '主治医师', '全科常见病、慢病管理', '提供初诊评估与转诊建议。', TRUE),
+  (8, NULL, 'Z2-BJ', 8, '钱医生（演示）', '主任医师', '关节疾病、运动损伤', '擅长骨关节疾病阶梯治疗。', TRUE),
+  (9, NULL, 'Z2-BJ', 9, '冯医生（演示）', '副主任医师', '高血压、心律失常', '擅长心血管慢病管理。', TRUE),
+  (10, NULL, 'Z2-BJ', 10, '褚医生（演示）', '主治医师', '胃肠疾病', '擅长消化系统常见病诊治。', TRUE),
+  (11, NULL, 'Z2-BJ', 11, '卫医生（演示）', '副主任医师', '头晕、头痛、睡眠障碍', '擅长神经内科常见病诊治。', TRUE),
+  (12, NULL, 'Z2-BJ', 12, '蒋医生（演示）', '主治医师', '糖尿病、甲状腺疾病', '擅长内分泌代谢疾病诊疗。', TRUE),
+  (13, NULL, 'Z2-BJ', 13, '沈医生（演示）', '主治医师', '全科常见病', '提供初诊与健康管理建议。', TRUE);
+
+-- 医生账号绑定到心血管内科首位医生，便于医生端在线咨询演示
+UPDATE doctor SET user_id = (SELECT id FROM sys_user WHERE username = 'doctor') WHERE id = 1;
+
+-- 医生排班：未来 7 天，上午/下午两班，每班 3 个号源
+DELETE FROM doctor_schedule;
+INSERT INTO doctor_schedule (doctor_id, work_date, period, total_slots, remaining_slots)
+SELECT d.id, DATEADD('DAY', x.n, CURRENT_DATE),
+       CASE WHEN y.p = 0 THEN 'AM' ELSE 'PM' END, 3, 3
+FROM doctor d
+CROSS JOIN (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7) x
+CROSS JOIN (SELECT 0 AS p UNION ALL SELECT 1) y;
+
+-- 就医评价（示例：对已确认预约的评价）
+DELETE FROM visit_evaluation;
+INSERT INTO visit_evaluation (booking_id, user_id, doctor_id, hospital_code, department, rating, content)
+SELECT 1, user_id, doctor_id, hospital_code, department, 5, '医生讲解清楚，候诊时间可接受。'
+FROM booking_order WHERE id = 1;
+
+-- 在线咨询示例
+DELETE FROM consultation_message;
+DELETE FROM consultation;
+INSERT INTO consultation (id, user_id, doctor_id, title, symptom, status) VALUES
+  (1, 1, 3, '血糖控制咨询', '近期空腹血糖偏高，想了解复查和饮食注意事项。', 'OPEN');
+INSERT INTO consultation_message (consultation_id, sender_id, sender_role, content) VALUES
+  (1, 1, 'PATIENT', '医生您好，我最近空腹血糖 7.9，需要马上调整用药吗？');
+
+-- 药品数据（管理端图表统计）
+DELETE FROM medicine;
+INSERT INTO medicine (hospital_code, name, category, spec, stock, price, usage_count) VALUES
+  ('Z2-JFL', '二甲双胍缓释片', '降糖药', '0.5g*30片', 180, 28.50, 126),
+  ('Z2-JFL', '氨氯地平片', '降压药', '5mg*14片', 240, 19.80, 98),
+  ('Z2-JFL', '阿司匹林肠溶片', '抗血小板药', '100mg*30片', 320, 15.20, 143),
+  ('Z2-JFL', '奥美拉唑肠溶胶囊', '消化系统用药', '20mg*14粒', 150, 22.00, 67),
+  ('Z2-BJ', '二甲双胍缓释片', '降糖药', '0.5g*30片', 120, 28.50, 74),
+  ('Z2-BJ', '氨氯地平片', '降压药', '5mg*14片', 140, 19.80, 61),
+  ('Z2-BJ', '布洛芬缓释胶囊', '解热镇痛药', '0.3g*20粒', 200, 17.50, 58),
+  ('Z2-BJ', '阿莫西林胶囊', '抗菌药', '0.25g*24粒', 90, 14.80, 45);
+
+-- 医院周报
+DELETE FROM weekly_report;
+INSERT INTO weekly_report (hospital_code, title, week_start, week_end, content, submitter, status) VALUES
+  ('Z2-JFL', '解放路院区第 50 周运营周报', '2026-12-07', '2026-12-13',
+   '本周门诊量稳步增长，心血管内科与内分泌科预约量居前；完成门诊导诊设备巡检。',
+   '院方管理员', 'PUBLISHED'),
+  ('Z2-BJ', '滨江院区第 50 周运营周报', '2026-12-07', '2026-12-13',
+   '本周骨科预约量上升，完成院内导航指示牌更新；下周计划开展慢病随访活动。',
+   '院方管理员', 'SUBMITTED');
+
+-- 院内资源共享
+DELETE FROM shared_resource;
+INSERT INTO shared_resource (hospital_code, title, resource_type, description, url, enabled) VALUES
+  ('Z2-JFL', '门诊就医流程指南', 'GUIDE', '从挂号、签到、就诊到取药的全流程说明。', '/notices', TRUE),
+  ('Z2-JFL', '空腹抽血注意事项', 'GUIDE', '抽血前禁食时间与饮水要求。', '/services', TRUE),
+  ('Z2-JFL', '糖尿病饮食宣教手册', 'EDUCATION', '常见主食升糖指数与三餐搭配建议。', '/services', TRUE),
+  ('Z2-BJ', '院内楼层导览图', 'GUIDE', '门诊楼各楼层科室与检查地点分布。', '/visit', TRUE),
+  ('Z2-BJ', '慢病随访登记说明', 'GUIDE', '高血压、糖尿病患者随访登记流程。', '/services', TRUE);
+
+-- 院内聊天室消息
+DELETE FROM chat_room_message;
+INSERT INTO chat_room_message (hospital_code, sender_id, sender_name, sender_role, content) VALUES
+  ('Z2-JFL', 1, 'demo', 'PATIENT', '请问解放路院区周六上午可以空腹抽血吗？'),
+  ('Z2-JFL', 2, '院方管理员', 'ADMIN', '周六上午检验窗口正常开放，建议 7:00-10:00 前往。');

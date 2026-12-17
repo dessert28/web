@@ -234,7 +234,7 @@ export function logout(): void {
 
 /* ============================ 底层请求 ============================ */
 
-async function request<T>(
+export async function request<T>(
   path: string,
   init: RequestInit = {},
 ): Promise<BackendResult<T>> {
@@ -430,6 +430,20 @@ export function createRecord(input: {
 
 export function getProfile() {
   return request<PatientProfile>('/api/patient/profile');
+}
+
+/** 患者个人中心：更新档案（仅出生年份/性别/过敏/慢病/在用药，不含身份信息） */
+export function updateProfile(input: {
+  birthYear?: number | null;
+  gender?: string | null;
+  allergies?: string;
+  chronics?: string;
+  medications?: string;
+}) {
+  return request<PatientProfile>('/api/patient/profile', {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
 }
 
 export function getReminders() {
@@ -789,6 +803,8 @@ export function createBooking(input: {
   department: string;
   visitTime: string;
   remark?: string;
+  /** 指定医生（可选）。不传仍按科室挂号 */
+  doctorId?: number;
 }) {
   return request<BookingOrder>('/api/bookings', {
     method: 'POST',

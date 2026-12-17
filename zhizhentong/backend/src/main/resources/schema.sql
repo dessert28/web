@@ -108,6 +108,9 @@ CREATE TABLE booking_order (
   status          VARCHAR(20)  NOT NULL DEFAULT 'CREATED',
   external_order_no VARCHAR(64)         COMMENT '对方系统的单号，Mock 阶段为空',
   remark          VARCHAR(500),
+  -- 实习/排班医生：可选，不传表示按科室挂号（兼容原有链路）
+  doctor_id       BIGINT,
+  doctor_name     VARCHAR(64),
   -- 患者自助签到的时间。NULL 表示还没签到。
   -- 刻意不放进状态机：签到不改变"能不能取消"，只多一个时间点。
   checkin_at      TIMESTAMP             COMMENT '本地签到时间；不代表院方侧已报到',
@@ -252,3 +255,195 @@ CREATE TABLE IF NOT EXISTS doctor_brief_token (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_brief_token_hash ON doctor_brief_token (token_hash);
 CREATE INDEX IF NOT EXISTS idx_brief_token_user ON doctor_brief_token (user_id, created_at);
+
+-- ============================================================
+-- 大作业补齐模块：组织目录 / 排班 / 评价 / 咨询 / 治理 / 公共服务
+-- 说明：全部使用 IF NOT EXISTS，避免多个 Spring 上下文共用同一 H2 内存库时重复建表报错。
+-- ============================================================
+
+-- ---------------- 科室 ----------------
+CREATE TABLE IF NOT EXISTS department (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  hospital_code VARCHAR(32)  NOT NULL,
+  name          VARCHAR(64)  NOT NULL,
+  description   VARCHAR(500),
+  location      VARCHAR(128),
+  sort_order    INT          NOT NULL DEFAULT 0,
+  enabled       TINYINT      NOT NULL DEFAULT 1,
+  created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted       TINYINT      NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_department_hospital ON department (hospital_code, name);
+
+-- ---------------- 医生资料 ----------------
+CREATE TABLE IF NOT EXISTS doctor (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id       BIGINT,
+  hospital_code VARCHAR(32)  NOT NULL,
+  department_id BIGINT       NOT NULL,
+  name          VARCHAR(64)  NOT NULL,
+  title         VARCHAR(64),
+  specialty     VARCHAR(500),
+  intro         VARCHAR(1000),
+  enabled       TINYINT      NOT NULL DEFAULT 1,
+  created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted       TINYINT      NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_doctor_dept ON doctor (hospital_code, department_id);
+
+-- ---------------- 医生排班 ----------------
+CREATE TABLE IF NOT EXISTS doctor_schedule (
+  id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+  doctor_id       BIGINT      NOT NULL,
+  work_date       DATE        NOT NULL,
+  period          VARCHAR(10) NOT NULL DEFAULT 'AM',
+  total_slots     INT         NOT NULL DEFAULT 3,
+  remaining_slots INT         NOT NULL DEFAULT 3,
+  enabled         TINYINT     NOT NULL DEFAULT 1,
+  created_at      TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at      TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted         TINYINT     NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_schedule_doctor_date ON doctor_schedule (doctor_id, work_date);
+
+-- ---------------- 就医评价 ----------------
+CREATE TABLE IF NOT EXISTS visit_evaluation (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  booking_id    BIGINT        NOT NULL,
+  user_id       BIGINT        NOT NULL,
+  doctor_id     BIGINT,
+  hospital_code VARCHAR(32),
+  department    VARCHAR(64),
+  rating        INT           NOT NULL,
+  content       VARCHAR(1000),
+  created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted       TINYINT       NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_eval_booking ON visit_evaluation (booking_id);
+CREATE INDEX IF NOT EXISTS idx_eval_doctor ON visit_evaluation (doctor_id);
+
+-- ---------------- 在线咨询 ----------------
+CREATE TABLE IF NOT EXISTS consultation (
+  id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id    BIGINT        NOT NULL,
+  doctor_id  BIGINT        NOT NULL,
+  title      VARCHAR(200)  NOT NULL,
+  symptom    VARCHAR(1000),
+  status     VARCHAR(20)   NOT NULL DEFAULT 'OPEN',
+  created_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted    TINYINT       NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_consult_patient ON consultation (user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_consult_doctor ON consultation (doctor_id, status);
+
+CREATE TABLE IF NOT EXISTS consultation_message (
+  id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+  consultation_id BIGINT        NOT NULL,
+  sender_id       BIGINT        NOT NULL,
+  sender_role     VARCHAR(20)   NOT NULL,
+  content         VARCHAR(2000) NOT NULL,
+  created_at      TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted         TINYINT       NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_consult_msg ON consultation_message (consultation_id, id);
+
+-- ---------------- 系统角色与权限 ----------------
+CREATE TABLE IF NOT EXISTS sys_role (
+  id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+  code        VARCHAR(32)   NOT NULL,
+  name        VARCHAR(64)   NOT NULL,
+  description VARCHAR(500),
+  permissions VARCHAR(1000),
+  enabled     TINYINT       NOT NULL DEFAULT 1,
+  created_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted     TINYINT       NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_role_code ON sys_role (code);
+
+-- ---------------- 药品数据（统计用） ----------------
+CREATE TABLE IF NOT EXISTS medicine (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  hospital_code VARCHAR(32),
+  name          VARCHAR(128)  NOT NULL,
+  category      VARCHAR(64),
+  spec          VARCHAR(128),
+  stock         INT           NOT NULL DEFAULT 0,
+  price         DECIMAL(10,2) NOT NULL DEFAULT 0,
+  usage_count   INT           NOT NULL DEFAULT 0,
+  enabled       TINYINT       NOT NULL DEFAULT 1,
+  created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted       TINYINT       NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_medicine_hospital ON medicine (hospital_code, category);
+
+-- ---------------- 医院周报 ----------------
+CREATE TABLE IF NOT EXISTS weekly_report (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  hospital_code VARCHAR(32),
+  title         VARCHAR(200) NOT NULL,
+  week_start    DATE         NOT NULL,
+  week_end      DATE         NOT NULL,
+  content       TEXT         NOT NULL,
+  submitter     VARCHAR(64),
+  status        VARCHAR(20)  NOT NULL DEFAULT 'DRAFT',
+  created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted       TINYINT      NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_weekly_hospital ON weekly_report (hospital_code, status);
+
+-- ---------------- 院内资源共享 ----------------
+CREATE TABLE IF NOT EXISTS shared_resource (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  hospital_code VARCHAR(32),
+  title         VARCHAR(200)  NOT NULL,
+  resource_type VARCHAR(32)   NOT NULL DEFAULT 'GUIDE',
+  description   VARCHAR(1000),
+  url           VARCHAR(500),
+  enabled       TINYINT       NOT NULL DEFAULT 1,
+  created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted       TINYINT       NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_resource_hospital ON shared_resource (hospital_code, enabled);
+
+-- ---------------- 院内聊天室消息 ----------------
+CREATE TABLE IF NOT EXISTS chat_room_message (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  hospital_code VARCHAR(32)   NOT NULL,
+  sender_id     BIGINT        NOT NULL,
+  sender_name   VARCHAR(64),
+  sender_role   VARCHAR(20),
+  content       VARCHAR(1000) NOT NULL,
+  created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted       TINYINT       NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_chatroom_hospital ON chat_room_message (hospital_code, id);
+
+-- ============================================================
+-- 导诊规则配置（管理端可维护：急症红线 / 分诊科室 / 安全审查）
+-- pattern 为换行分隔的 Java 正则；运行时由 GuidanceRuleService 编译并热更新
+-- ============================================================
+CREATE TABLE IF NOT EXISTS guidance_rule (
+  id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+  rule_type   VARCHAR(20)   NOT NULL,
+  code        VARCHAR(64)   NOT NULL,
+  name        VARCHAR(128)  NOT NULL,
+  pattern     TEXT          NOT NULL,
+  departments VARCHAR(500),
+  action      VARCHAR(20),
+  replacement VARCHAR(1000),
+  content     VARCHAR(2000),
+  enabled     TINYINT       NOT NULL DEFAULT 1,
+  sort_order  INT           NOT NULL DEFAULT 0,
+  created_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted     TINYINT       NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_guidance_rule_type ON guidance_rule (rule_type, enabled, sort_order);

@@ -6,7 +6,13 @@ import com.zhidao.adapter.HospitalAdapterRegistry;
 import com.zhidao.common.BizException;
 import com.zhidao.dto.BookingRequest;
 import com.zhidao.entity.BookingOrder;
+import com.zhidao.entity.Department;
+import com.zhidao.entity.Doctor;
+import com.zhidao.entity.DoctorSchedule;
 import com.zhidao.mapper.BookingOrderMapper;
+import com.zhidao.mapper.DepartmentMapper;
+import com.zhidao.mapper.DoctorMapper;
+import com.zhidao.mapper.DoctorScheduleMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -34,6 +40,12 @@ import java.util.Set;
  * 院方返回"该时段已满"和"接口超时"是完全不同的两件事 ——
  * 前者让用户换个时间，后者应该重试。所以 {@link HospitalAdapter.BookingResult}
  * 带回了 message，而不是一个 boolean。
+ *
+ * <p>挂号支持两条兼容链路：不传 {@code doctorId} 时按科室号源挂号（原有行为）；
+ * 传 {@code doctorId} 时额外校验医生启用、院区/科室归属与医生排班号源，
+ * 并在同一时段锁内原子扣减 {@code doctor_schedule.remaining_slots}。
+ * 患者身份（userId）由 Controller 从 JWT 读取后传入，Service 不信任外部 id。
+ * 所有订单查询都按 userId 做归属校验，越权访问按 40400“预约单不存在”处理。
  */
 @Slf4j
 @Service
@@ -50,6 +62,9 @@ public class BookingService {
 
     private final BookingOrderMapper bookingMapper;
     private final HospitalAdapterRegistry adapters;
+    private final DoctorMapper doctorMapper;
+    private final DepartmentMapper departmentMapper;
+    private final DoctorScheduleMapper scheduleMapper;
 
     /*
      * ============================ 号源并发串行化 ============================
@@ -109,7 +124,6 @@ public class BookingService {
         return hospitalCode + '\u0000' + department + '\u0000' + visitTime;
     }
 
-    /** 查号源：直接问院方适配器，不落库 —— 号源是别人的实时数据 */
     /**
      * 查询号源，并扣减**已被本地预约占用**的数量。
      *
@@ -127,8 +141,17 @@ public class BookingService {
      * 一旦把订单查询塞进适配器，换真实院方对接时就要重写一遍。
      *
      * <p>只统计**未取消**的单：CANCELLED 之后号应该回到池子里。
+     *
+     * <p>公开接口（Controller 的 GET /api/bookings/slots 允许匿名调用），
+     * 只读不改库；未接入院区由 {@code adapters.of} 抛 40000。
+     *
+     * @param hospitalCode 院区编码
+     * @param department   科室名称
+     * @param date         就诊日期
+     * @return 过滤掉已过去时段并扣除本地占用后的号源列表
      */
     public List<HospitalAdapter.Slot> querySlots(String hospitalCode, String department, LocalDate date) {
+        // 号源是院方实时数据；本地订单占用在下面从 remaining 中扣减
         List<HospitalAdapter.Slot> raw = adapters.of(hospitalCode).querySlots(department, date);
         if (raw.isEmpty()) return raw;
 
@@ -184,12 +207,32 @@ public class BookingService {
                 .toList();
     }
 
+    /**
+     * 查询当前用户的预约单列表。
+     *
+     * <p>按 visitTime 倒序（最近就诊在前）；只返回属于 userId 的未删除订单。
+     * userId 必须来自登录令牌，不能由请求参数指定。
+     *
+     * @param userId 当前登录用户 id
+     * @return 该用户的预约单列表
+     */
     public List<BookingOrder> list(long userId) {
         return bookingMapper.selectList(new LambdaQueryWrapper<BookingOrder>()
                 .eq(BookingOrder::getUserId, userId)
                 .orderByDesc(BookingOrder::getVisitTime));
     }
 
+    /**
+     * 按 id 查询当前用户的预约单。
+     *
+     * <p>归属校验：订单不存在、已逻辑删除或不属于 userId 时统一抛
+     * 40400“预约单不存在”，不区分“不存在”和“无权访问”，避免泄露他人订单 id 是否存在。
+     *
+     * @param userId 当前登录用户 id
+     * @param id     预约单 id
+     * @return 预约单
+     * @throws BizException 40400 预约单不存在或无权访问
+     */
     public BookingOrder get(long userId, long id) {
         BookingOrder o = bookingMapper.selectById(id);
         // 不是自己的一律当不存在：报"无权访问"等于确认这个 id 存在
@@ -235,10 +278,47 @@ public class BookingService {
      * 能看到上一位已提交的订单。若把锁放在事务内部（例如抽成
      * {@code lockAndCreate} 再自带 {@code @Transactional}），会出现
      * "上一个事务还没提交、下一个已经查到旧数字"的窗口 —— 那正是超卖的成因。
+     *
+     * <p>指定医生分支（{@code req.doctorId() != null}）：
+     * <ul>
+     *   <li>锁前校验医生存在且启用、院区一致、医生所属科室名与请求科室一致，
+     *       失败抛 40000；按 visitTime 小时推导 period（&lt;12 为 AM，否则 PM）</li>
+     *   <li>锁内重查医生当天该时段启用排班；无排班抛 40000，余量 &lt;=0 抛 40900</li>
+     *   <li>院方 book 成功后用原子 UPDATE 扣减 remaining_slots；影响行数为 0
+     *       说明并发被抢完，调用 adapter.cancel(externalNo) 回滚院方单号并抛 40900</li>
+     *   <li>落库时写入 doctorId 与 doctorName 姓名快照</li>
+     * </ul>
+     *
+     * @param userId 当前登录用户 id（来自 JWT）
+     * @param req    建单请求
+     * @return 已落库的预约单
+     * @throws BizException 40000 院区/医生/科室不匹配；40900 号源已满或不存在；40903 等锁超时/被中断
      */
     @Transactional
     public BookingOrder create(long userId, BookingRequest req) {
         HospitalAdapter adapter = adapters.of(req.hospitalCode());
+
+        /*
+         * 指定医生（可选）：先校验医生归属，再推导上午/下午时段。
+         * 具体的排班余量在锁内重查 —— 锁外读到的数字可能在等待期间已被别人改掉。
+         */
+        Doctor doctor = null;
+        String doctorPeriod = null;
+        if (req.doctorId() != null) {
+            doctor = doctorMapper.selectById(req.doctorId());
+            if (doctor == null || !Boolean.TRUE.equals(doctor.getEnabled())) {
+                throw new BizException(40000, "医生不存在或已停诊");
+            }
+            if (!req.hospitalCode().equals(doctor.getHospitalCode())) {
+                throw new BizException(40000, "所选医生不属于该院区");
+            }
+            Department doctorDept = departmentMapper.selectById(doctor.getDepartmentId());
+            if (doctorDept == null || !req.department().equals(doctorDept.getName())) {
+                throw new BizException(40000, "所选医生不属于该科室");
+            }
+            // 与排班推导的 08:30 / 14:00 对应：12 点前算上午，否则算下午
+            doctorPeriod = req.visitTime().getHour() < 12 ? "AM" : "PM";
+        }
 
         String key = lockKey(req.hospitalCode(), req.department(), req.visitTime());
 
@@ -308,10 +388,47 @@ public class BookingService {
                 throw new BizException(40900, "该时段号源已满，请换一个时间");
             }
 
+            /*
+             * 指定医生：锁内重查该医生当天该时段的排班。
+             * 锁外读到的 remaining 只用于展示，真正下单必须以锁内这份为准。
+             */
+            DoctorSchedule schedule = null;
+            if (doctor != null) {
+                List<DoctorSchedule> rows = scheduleMapper.selectList(
+                        new LambdaQueryWrapper<DoctorSchedule>()
+                                .eq(DoctorSchedule::getDoctorId, doctor.getId())
+                                .eq(DoctorSchedule::getWorkDate, req.visitTime().toLocalDate())
+                                .eq(DoctorSchedule::getPeriod, doctorPeriod)
+                                .eq(DoctorSchedule::getEnabled, true)
+                                .orderByAsc(DoctorSchedule::getId));
+                if (rows.isEmpty()) {
+                    // 医生排班不存在与号源已满分开：前者可能是排班被撤，后者是约满
+                    throw new BizException(40000, "该医生当天该时段没有排班");
+                }
+                schedule = rows.get(0);
+                if (schedule.getRemainingSlots() == null || schedule.getRemainingSlots() <= 0) {
+                    throw new BizException(40900, "该医生该时段号源已满");
+                }
+            }
+
             HospitalAdapter.BookingResult result = adapter.book(req.department(), req.visitTime());
             if (!result.ok()) {
                 // 原样带出院方给的原因：用户需要知道"是满了"还是"系统坏了"
                 throw new BizException(40900, result.message());
+            }
+
+            /*
+             * 医生号源扣减用原子 UPDATE（remaining_slots > 0 才减）。
+             * 影响行数为 0 说明并发下已被其他人抢完：把刚刚拿到的院方单号
+             * 退掉，不能让本地少一个号却让院方多占一个。
+             */
+            if (schedule != null) {
+                int affected = scheduleMapper.decrementRemaining(schedule.getId());
+                if (affected == 0) {
+                    // 本地号源已空而院方已出单：先退院方单号，再抛 409 让本事务回滚
+                    adapter.cancel(result.externalNo());
+                    throw new BizException(40900, "该医生该时段号源已满");
+                }
             }
 
             BookingOrder order = new BookingOrder();
@@ -322,6 +439,11 @@ public class BookingService {
             order.setStatus(BookingOrder.STATUS_CREATED);
             order.setExternalOrderNo(result.externalNo());
             order.setRemark(req.remark());
+            if (doctor != null) {
+                // 落库医生 id 与姓名快照：医生以后改名/删除，历史预约仍能显示当时的姓名
+                order.setDoctorId(doctor.getId());
+                order.setDoctorName(doctor.getName());
+            }
             bookingMapper.insert(order);
 
             log.info("建预约单 id={} hospital={} external={}",
@@ -398,6 +520,20 @@ public class BookingService {
         return order;
     }
 
+    /**
+     * 状态迁移（确认 / 完成 / 取消）。
+     *
+     * <p>事务方法。先通过 {@link #get(long, long)} 做归属校验（非本人或不存在抛 40400），
+     * 再按 {@link #TRANSITIONS} 校验迁移合法性，非法迁移抛 40901。
+     * 取消是唯一需要回问院方的迁移：先调用院方 cancel，失败抛 40902 且不改本地状态，
+     * 避免出现“本地已取消、院方仍占号”的不一致。只有院方成功后才更新本地状态。
+     *
+     * @param userId 当前登录用户 id（用于归属校验）
+     * @param id     预约单 id
+     * @param target 目标状态（CREATED/CONFIRMED/COMPLETED/CANCELLED 中的合法目标）
+     * @return 更新后的预约单
+     * @throws BizException 40400 订单不存在/无权；40901 非法状态迁移；40902 院方取消失败
+     */
     @Transactional
     public BookingOrder changeStatus(long userId, long id, String target) {
         BookingOrder order = get(userId, id);

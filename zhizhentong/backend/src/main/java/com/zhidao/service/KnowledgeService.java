@@ -40,11 +40,13 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class KnowledgeService {
 
+    /** 允许的文档类型白名单；包含 DISEASE 以支持导诊疾病库的创建与筛选 */
     private static final Set<String> DOC_TYPES = Set.of(
             KnowledgeDoc.TYPE_NOTICE,
             KnowledgeDoc.TYPE_DEPARTMENT_INTRO,
             KnowledgeDoc.TYPE_EXAM_GUIDE,
-            KnowledgeDoc.TYPE_MEDICATION_GUIDE
+            KnowledgeDoc.TYPE_MEDICATION_GUIDE,
+            KnowledgeDoc.TYPE_DISEASE
     );
 
     private static final Set<String> STATUSES = Set.of(
@@ -63,6 +65,12 @@ public class KnowledgeService {
     private final KnowledgeBase knowledgeBase;
     private final Bm25Search bm25Search;
 
+    /**
+     * 应用启动完成后同步一次动态知识库到内存检索索引。
+     *
+     * <p>同步失败只记警告，不让知识库初始化拖垮应用启动；后续管理端写入或
+     * 重建索引时会再次尝试同步。
+     */
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
         try {
@@ -72,6 +80,22 @@ public class KnowledgeService {
         }
     }
 
+    /**
+     * 分页查询知识库文档（管理端使用，需 ADMIN 鉴权）。
+     *
+     * <p>支持院区、科室、文档类型（含 DISEASE 疾病知识）、状态与关键词过滤；
+     * keyword 匹配标题/正文/科室。返回列表只带摘要不带正文，page 至少 1，
+     * size 限制在 1..100。
+     *
+     * @param hospitalCode 院区编码，可为空
+     * @param department   科室名称，可为空
+     * @param docType      文档类型，可为空；非空时忽略大小写匹配
+     * @param status       状态，可为空
+     * @param keyword      关键词，可为空
+     * @param page         页码
+     * @param size         每页条数
+     * @return 分页文档视图（摘要）
+     */
     public PageResult<KnowledgeDocView> page(
             String hospitalCode,
             String department,
@@ -112,10 +136,27 @@ public class KnowledgeService {
         return PageResult.of(records, result.getTotal(), safePage, safeSize);
     }
 
+    /**
+     * 查询单篇知识库文档详情（含完整正文）。
+     *
+     * @param id 文档 id
+     * @return 文档详情视图
+     * @throws BizException 40400 文档不存在
+     */
     public KnowledgeDocView getById(long id) {
         return toDetailView(requireDoc(id));
     }
 
+    /**
+     * 新建知识库文档。
+     *
+     * <p>校验并归一化文档类型（白名单含 DISEASE 疾病知识）、状态与日期后落库；
+     * 同一事务内立即同步内存检索库并失效 BM25 缓存。
+     *
+     * @param req 文档请求
+     * @return 新建文档详情视图
+     * @throws BizException 40001 文档类型/状态非法
+     */
     @Transactional
     public KnowledgeDocView create(KnowledgeDocRequest req) {
         KnowledgeDoc doc = new KnowledgeDoc();
@@ -126,6 +167,16 @@ public class KnowledgeService {
         return toDetailView(doc);
     }
 
+    /**
+     * 更新知识库文档。
+     *
+     * <p>文档不存在抛 40400；字段归一与校验同创建；更新后同步检索库。
+     *
+     * @param id  文档 id
+     * @param req 文档请求
+     * @return 更新后的文档详情视图
+     * @throws BizException 40001 文档类型/状态非法、40400 文档不存在
+     */
     @Transactional
     public KnowledgeDocView update(long id, KnowledgeDocRequest req) {
         KnowledgeDoc doc = requireDoc(id);
@@ -136,6 +187,14 @@ public class KnowledgeService {
         return toDetailView(doc);
     }
 
+    /**
+     * 逻辑删除知识库文档。
+     *
+     * <p>文档不存在抛 40400；删除后同步检索库，使其不再被导诊检索召回。
+     *
+     * @param id 文档 id
+     * @throws BizException 40400 文档不存在
+     */
     @Transactional
     public void delete(long id) {
         requireDoc(id);
@@ -144,6 +203,19 @@ public class KnowledgeService {
         log.info("管理端删除知识库文档 id={}", id);
     }
 
+    /**
+     * 重建知识库索引并返回统计结果。
+     *
+     * <p>scope 仅支持 ALL / HOSPITAL（HOSPITAL 必须提供 hospitalCode），否则
+     * 抛 40001。DRAFT 跳过；EXPIRED 或 expireAt 已过期的文档标为 EXPIRED 并清除
+     * indexedAt；其余有效文档重新计算 chunkCount 与 indexedAt，最后同步内存
+     * 检索库。所有更新在同一事务内完成。
+     *
+     * @param scope        重建范围：ALL / HOSPITAL
+     * @param hospitalCode 院区编码，HOSPITAL 范围必填
+     * @return 包含 documents/chunks/skippedExpired/startedAt/finishedAt 的统计
+     * @throws BizException 40001 范围或院区参数非法
+     */
     @Transactional
     public Map<String, Object> reindex(String scope, String hospitalCode) {
         LocalDateTime startedAt = LocalDateTime.now();
@@ -207,7 +279,12 @@ public class KnowledgeService {
         return result;
     }
 
-    /** 同步有效 ACTIVE 动态文档到内存检索库并清空 BM25 索引缓存 */
+    /**
+     * 同步有效 ACTIVE 动态文档到内存检索库并清空 BM25 索引缓存。
+     *
+     * <p>只取 status=ACTIVE 且处于生效期（effectiveFrom 不晚于今天、expireAt
+     * 不早于今天）的文档；DISEASE 等所有文档类型一视同仁参与检索。
+     */
     public void syncKnowledgeBase() {
         LocalDate today = LocalDate.now();
         List<KnowledgeDoc> activeDocs = docMapper.selectList(
@@ -286,7 +363,7 @@ public class KnowledgeService {
         String normalized = docType == null ? "" : docType.trim().toUpperCase();
         if (!DOC_TYPES.contains(normalized)) {
             throw new BizException(40001,
-                    "文档类型只能是 NOTICE / DEPARTMENT_INTRO / EXAM_GUIDE / MEDICATION_GUIDE");
+                    "文档类型只能是 NOTICE / DEPARTMENT_INTRO / EXAM_GUIDE / MEDICATION_GUIDE / DISEASE");
         }
         return normalized;
     }

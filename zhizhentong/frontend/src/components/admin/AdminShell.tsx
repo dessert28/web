@@ -26,10 +26,14 @@ import { currentRole } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import Logo from '../ui/Logo';
 import {
+  ChatIcon,
+  HeartIcon,
+  LockIcon,
   RecordsIcon,
   PinIcon,
   ReportIcon,
   SheetIcon,
+  SlidersIcon,
   UserIcon,
 } from '../ui/icons';
 import {
@@ -55,14 +59,22 @@ const NAV_GROUPS: Array<{
     label: '用户与组织',
     items: [
       { to: '/admin/users', label: '用户', icon: <UserIcon size={16} /> },
-      { to: '/admin/hospitals', label: '院区与科室', icon: <PinIcon size={16} /> },
+      { to: '/admin/roles', label: '角色与权限', icon: <LockIcon size={16} /> },
+      { to: '/admin/hospitals', label: '院区与地点', icon: <PinIcon size={16} /> },
+      { to: '/admin/departments', label: '科室管理', icon: <SheetIcon size={16} /> },
+      { to: '/admin/doctors', label: '医生与排班', icon: <HeartIcon size={16} /> },
     ],
   },
   {
-    label: '内容与系统',
+    label: '内容与服务',
     items: [
       { to: '/admin/notices', label: '公告', icon: <ReportIcon size={16} /> },
-      { to: '/admin/knowledge', label: '导诊知识库', icon: <RecordsIcon size={16} /> },
+      { to: '/admin/knowledge', label: '导诊服务管理', icon: <RecordsIcon size={16} /> },
+      { to: '/admin/guidance-rules', label: '导诊规则配置', icon: <SlidersIcon size={16} /> },
+      { to: '/admin/weekly-reports', label: '周报管理', icon: <SheetIcon size={16} /> },
+      { to: '/admin/resources', label: '院内资源', icon: <ReportIcon size={16} /> },
+      { to: '/admin/chatroom', label: '聊天室', icon: <ChatIcon size={16} /> },
+      { to: '/admin/medicines', label: '药品与统计', icon: <SlidersIcon size={16} /> },
     ],
   },
 ];

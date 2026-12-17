@@ -50,6 +50,11 @@ const DOC_TYPES = [
     label: '用药指导',
     badgeClass: 'border-alert-line bg-alert-soft text-alert',
   },
+  {
+    value: 'DISEASE',
+    label: '疾病知识',
+    badgeClass: 'border-done-line bg-done-soft text-done',
+  },
 ] as const;
 
 const DOC_STATUSES = [

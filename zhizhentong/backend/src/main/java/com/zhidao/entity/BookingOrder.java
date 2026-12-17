@@ -6,7 +6,7 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 预约单。
+ * 预约单实体。
  *
  * <p>状态机（故意做得窄，状态越多越难保证一致性）：
  * <pre>
@@ -15,34 +15,56 @@ import java.time.LocalDateTime;
  *      └────取消──────────┴──> CANCELLED
  * </pre>
  * 合法迁移由 Service 层校验，不放在实体里 —— 实体只描述数据，
- * 状态迁移规则属于业务。
+ * 状态迁移规则属于业务。挂号时可选指定医生（doctorId/doctorName），
+ * 不指定则保持按科室挂号的原链路；订单归属与院区号源校验在
+ * {@code BookingService} 完成。
  */
 @Data
 @TableName("booking_order")
 public class BookingOrder {
 
+    /** 待确认状态：患者已下单，等待确认 */
     public static final String STATUS_CREATED = "CREATED";
+
+    /** 已确认状态：可签到、可完成、可取消 */
     public static final String STATUS_CONFIRMED = "CONFIRMED";
+
+    /** 已完成状态：终态，不可再迁移 */
     public static final String STATUS_COMPLETED = "COMPLETED";
+
+    /** 已取消状态：终态，号源已释放 */
     public static final String STATUS_CANCELLED = "CANCELLED";
 
+    /** 预约单主键，数据库自增 */
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    /** 下单患者用户 id，只能由当前登录用户令牌确定，不接受请求体传入 */
     private Long userId;
 
+    /** 院区编码，跨表引用医院与号源 */
     private String hospitalCode;
 
+    /** 科室名称快照（按科室挂号时用于院方号源匹配） */
     private String department;
 
+    /** 就诊时间（含日期与具体时段） */
     private LocalDateTime visitTime;
 
+    /** 当前状态：CREATED / CONFIRMED / COMPLETED / CANCELLED */
     private String status;
 
     /** 对方系统的单号。Mock 阶段为空，接真实院区后回填 */
     private String externalOrderNo;
 
+    /** 患者下单备注，可为空 */
     private String remark;
+
+    /** 指定医生（可选）。为空表示按科室挂号，兼容原有链路 */
+    private Long doctorId;
+
+    /** 医生姓名快照。医生资料后续改名，历史预约仍显示当时的名字 */
+    private String doctorName;
 
     /**
      * 患者自助签到的时间。
@@ -58,12 +80,15 @@ public class BookingOrder {
      */
     private LocalDateTime checkinAt;
 
+    /** 创建时间，由 MyBatis-Plus 插入时自动填充 */
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
 
+    /** 更新时间，由 MyBatis-Plus 插入/更新时自动填充 */
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private LocalDateTime updatedAt;
 
+    /** 逻辑删除标记：0 未删除、1 已删除，查询由 MyBatis-Plus 自动过滤 */
     @TableLogic
     private Integer deleted;
 }
