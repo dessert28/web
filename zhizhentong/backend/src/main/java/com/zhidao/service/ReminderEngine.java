@@ -1,8 +1,10 @@
 package com.zhidao.service;
 
 import com.zhidao.entity.BookingOrder;
+import com.zhidao.entity.MedicationPlan;
 import com.zhidao.entity.PatientProfile;
 import com.zhidao.entity.ReminderTask;
+import com.zhidao.mapper.MedicationPlanMapper;
 import com.zhidao.mapper.ReminderTaskMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,6 +15,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -61,6 +64,7 @@ public class ReminderEngine {
     private final HospitalService hospitalService;
     private final PatientService patientService;
     private final FamilyMemberService familyMemberService;
+    private final MedicationPlanMapper medicationPlanMapper;
 
     /* ============================ 定时入口 ============================ */
 
@@ -108,6 +112,7 @@ public class ReminderEngine {
                 candidates.addAll(ruleFastingBeforeVisit(userId, now, existing, memberId));
                 candidates.addAll(ruleLabFollowUp(userId, now, existing, memberId));
                 candidates.addAll(ruleBookingNotConfirmed(userId, now, existing, memberId));
+                candidates.addAll(ruleMedication(userId, now, existing, memberId));
             }
         }
 
@@ -322,6 +327,73 @@ public class ReminderEngine {
             t.setDedupeKey(key);
             t.setStatus(ReminderTask.STATUS_PENDING);
             out.add(t);
+        }
+        return out;
+    }
+
+    /* ============================ 规则四：用药计划 ============================ */
+
+    /**
+     * 患者自己填写的用药计划到点提醒。
+     *
+     * <p>只按患者填写的时间表提醒，不推断剂量、不建议增减药：
+     * 标题只是「该服药了」，内容照抄药名/剂量/时间。
+     * 每条提醒的幂等键带日期+时刻，同一顿药不会因 5 分钟扫描重复生成。
+     */
+    List<ReminderTask> ruleMedication(long userId, LocalDateTime now, java.util.Set<String> existing) {
+        return ruleMedication(userId, now, existing, null);
+    }
+
+    List<ReminderTask> ruleMedication(long userId, LocalDateTime now,
+                                      java.util.Set<String> existing, Long memberId) {
+        List<ReminderTask> out = new ArrayList<>();
+        List<MedicationPlan> plans = medicationPlanMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<MedicationPlan>()
+                        .eq(MedicationPlan::getUserId, userId)
+                        .isNull(memberId == null, MedicationPlan::getMemberId)
+                        .eq(memberId != null, MedicationPlan::getMemberId, memberId)
+                        .eq(MedicationPlan::getEnabled, true));
+        LocalDate today = now.toLocalDate();
+        LocalDateTime earliest = now.minusHours(lookbackHours);
+        LocalDateTime latest = now.plusHours(advanceHours);
+
+        for (MedicationPlan plan : plans) {
+            if (plan.getStartDate() != null && today.isBefore(plan.getStartDate())) continue;
+            if (plan.getEndDate() != null && today.isAfter(plan.getEndDate())) continue;
+            if (plan.getTimes() == null || plan.getTimes().isBlank()) continue;
+            for (String raw : plan.getTimes().split("[,，;；\\s]+")) {
+                String s = raw.trim();
+                if (s.isEmpty()) continue;
+                LocalTime time;
+                try {
+                    time = LocalTime.parse(s);
+                } catch (RuntimeException e) {
+                    continue;
+                }
+                LocalDateTime dueAt = today.atTime(time);
+                if (dueAt.isBefore(earliest) || dueAt.isAfter(latest)) continue;
+                if (dueAt.isBefore(now)) dueAt = now;
+
+                String key = scopedKey(dedupeKey("MEDICATION", "PLAN", plan.getId(),
+                        today + "@" + time), memberId);
+                if (existing.contains(key)) continue;
+
+                ReminderTask t = new ReminderTask();
+                t.setUserId(userId);
+                t.setMemberId(memberId);
+                t.setRefType(ReminderTask.REF_PLAN);
+                t.setRefId(plan.getId());
+                t.setTitle("该服药了：" + plan.getDrugName());
+                t.setDetail("按你的用药计划："
+                        + (plan.getDose() == null || plan.getDose().isBlank() ? plan.getDrugName()
+                        : plan.getDrugName() + " " + plan.getDose())
+                        + "，时间 " + time + "。请按处方或药盒说明服用。");
+                t.setReason("你填写的用药计划包含每日 " + plan.getTimes() + " 的服药时间");
+                t.setDueAt(dueAt);
+                t.setDedupeKey(key);
+                t.setStatus(ReminderTask.STATUS_PENDING);
+                out.add(t);
+            }
         }
         return out;
     }

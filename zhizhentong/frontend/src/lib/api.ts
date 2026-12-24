@@ -417,6 +417,81 @@ export function deleteSelfMetric(id: number) {
   return request<null>(`/api/patient/metrics/${id}`, { method: 'DELETE' });
 }
 
+/* ============================ 用药计划与用药/过敏核对 ============================ */
+
+export interface MedicationCheckWarning {
+  code: string;
+  title: string;
+  detail: string;
+}
+
+export interface MedicationCheckResult {
+  warnings: MedicationCheckWarning[];
+  normalizedCandidate?: string | null;
+  disclaimer: string;
+  sources: Array<{ docId: string; title: string; snippet: string }>;
+}
+
+export function checkMedication(input: {
+  allergies?: string[];
+  currentMedications?: string[];
+  candidate?: string;
+}) {
+  return request<MedicationCheckResult>('/api/patient/medication-check', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export interface MedicationPlan {
+  id: number;
+  drugName: string;
+  dose?: string | null;
+  times: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  enabled: boolean;
+}
+
+export function listMedicationPlans() {
+  return request<MedicationPlan[]>('/api/patient/medications');
+}
+
+export function createMedicationPlan(input: {
+  drugName: string;
+  dose?: string;
+  times: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  enabled?: boolean;
+}) {
+  return request<MedicationPlan>('/api/patient/medications', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateMedicationPlan(
+  id: number,
+  input: {
+    drugName: string;
+    dose?: string;
+    times: string;
+    startDate?: string | null;
+    endDate?: string | null;
+    enabled?: boolean;
+  },
+) {
+  return request<MedicationPlan>(`/api/patient/medications/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteMedicationPlan(id: number) {
+  return request<null>(`/api/patient/medications/${id}`, { method: 'DELETE' });
+}
+
 export interface AuthPayload {
   token: string;
   userId: number;

@@ -17,12 +17,53 @@ beforeEach(() => {
       birthYear: 1990,
       age: 36,
       gender: 'MALE',
-      allergies: [],
+      allergies: ['青霉素'],
       chronics: [],
-      medications: [],
+      medications: ['氨氯地平'],
     },
   });
   vi.spyOn(api, 'listSelfMetrics').mockResolvedValue({ ok: true, data: [] });
+  vi.spyOn(api, 'listMedicationPlans').mockResolvedValue({ ok: true, data: [] });
+  vi.spyOn(api, 'createMedicationPlan').mockResolvedValue({
+    ok: true,
+    data: {
+      id: 2,
+      drugName: '二甲双胍',
+      dose: '0.5g',
+      times: '08:00',
+      startDate: null,
+      endDate: null,
+      enabled: true,
+    },
+  });
+  vi.spyOn(api, 'updateMedicationPlan').mockResolvedValue({
+    ok: true,
+    data: {
+      id: 2,
+      drugName: '二甲双胍',
+      dose: null,
+      times: '08:00',
+      startDate: null,
+      endDate: null,
+      enabled: true,
+    },
+  });
+  vi.spyOn(api, 'deleteMedicationPlan').mockResolvedValue({ ok: true, data: null });
+  vi.spyOn(api, 'checkMedication').mockResolvedValue({
+    ok: true,
+    data: {
+      warnings: [
+        {
+          code: 'allergy_cross',
+          title: '候选药「头孢克肟」可能与过敏记录「青霉素」同族/相关',
+          detail: '存在交叉过敏风险的可能是「头孢」。请先向医生或药师说明。',
+        },
+      ],
+      normalizedCandidate: '头孢克肟',
+      disclaimer: '以上仅做文字比对，不判断药物相互作用。',
+      sources: [{ docId: 'kb-001', title: '用药安全', snippet: '请遵医嘱' }],
+    },
+  });
   vi.spyOn(api, 'createSelfMetric').mockResolvedValue({
     ok: true,
     data: {
@@ -85,6 +126,50 @@ describe('HealthPage 自测记录', () => {
     await waitFor(() => {
       expect(api.listSelfMetrics).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it('用药/过敏核对把档案过敏史与在用药传给后端并展示提示与来源', async () => {
+    render(
+      <MemoryRouter>
+        <HealthPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(await screen.findByLabelText('待核对的药名'), {
+      target: { value: '头孢克肟' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '核对一下' }));
+
+    await waitFor(() => {
+      expect(api.checkMedication).toHaveBeenCalledTimes(1);
+    });
+    const payload = vi.mocked(api.checkMedication).mock.calls[0]?.[0];
+    expect(payload?.candidate).toBe('头孢克肟');
+    expect(payload?.allergies).toEqual(['青霉素']);
+    expect(payload?.currentMedications).toEqual(['氨氯地平']);
+    expect(await screen.findByText(/可能与过敏记录/)).toBeTruthy();
+    expect(screen.getByText(/用药安全/)).toBeTruthy();
+  });
+
+  it('添加用药计划提交药名/剂量/时间', async () => {
+    render(
+      <MemoryRouter>
+        <HealthPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '添加计划' }));
+    fireEvent.change(screen.getByLabelText(/^药名/), { target: { value: '二甲双胍' } });
+    fireEvent.change(screen.getByLabelText(/剂量/), { target: { value: '0.5g' } });
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+
+    await waitFor(() => {
+      expect(api.createMedicationPlan).toHaveBeenCalledTimes(1);
+    });
+    const payload = vi.mocked(api.createMedicationPlan).mock.calls[0]?.[0];
+    expect(payload?.drugName).toBe('二甲双胍');
+    expect(payload?.dose).toBe('0.5g');
+    expect(payload?.times).toBe('08:00');
   });
 
   it('已有自测记录展示并按类型格式化数值，可删除', async () => {
