@@ -1,0 +1,11 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="智诊通-后端(开发)" type="SpringBootApplicationConfigurationType" factoryName="Spring Boot" nameIsGenerated="false">
+    <module name="zhidao-backend" />
+    <option name="SPRING_BOOT_MAIN_CLASS" value="com.zhidao.ZhidaoApplication" />
+    <option name="MAIN_CLASS_NAME" value="com.zhidao.ZhidaoApplication" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/backend" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

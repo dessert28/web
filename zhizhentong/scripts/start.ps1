@@ -1,10 +1,18 @@
 ﻿# ============================================================
 #  智诊通 · 一键启动（Windows / PowerShell）
 #
+#  默认（开发模式）：起 Spring Boot(:8080) + Vite(:5173) 两个进程。
+#  -Single（单进程模式）：先 pnpm build，再由 Spring Boot(:8080) 同源托管
+#  frontend/dist，只要一个进程即可访问完整页面（类似 jsj2434）。
+#
 #  设计原则：不硬编码任何本机路径，全部运行时探测。
 #  换一台电脑，只要装了 Node 就能起前端；
 #  装了 JDK 17 + Maven 会自动带起后端。
 # ============================================================
+
+param(
+    [switch]$Single
+)
 
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
@@ -16,6 +24,23 @@ function Ok($t)   { Write-Host "  [OK]   $t" -ForegroundColor Green }
 function Warn($t) { Write-Host "  [!]    $t" -ForegroundColor Yellow }
 function Fail($t) { Write-Host "  [X]    $t" -ForegroundColor Red }
 function Hint($t) { Write-Host "         $t" -ForegroundColor DarkGray }
+
+function Open-BrowserWhenReady($url) {
+    $template = @'
+$u = '__URL__'
+for ($i = 0; $i -lt 120; $i++) {
+    try {
+        $r = Invoke-WebRequest -Uri $u -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+        if ($r.StatusCode -eq 200) { Start-Process $u; break }
+    } catch { }
+    Start-Sleep -Milliseconds 1000
+}
+'@
+    $opener = $template.Replace('__URL__', $url)
+    try {
+        Start-Process -FilePath 'powershell' -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-Command', $opener -WindowStyle Hidden | Out-Null
+    } catch { }
+}
 
 Write-Host ''
 Write-Host '  ============================================' -ForegroundColor Green
@@ -206,7 +231,8 @@ if ($mvnExe) {
 
 # ---------- 6. 端口检查 ----------
 $occupied = @()
-foreach ($p in @(5173, 8080)) {
+$portsToCheck = if ($Single) { @(8080) } else { @(5173, 8080) }
+foreach ($p in $portsToCheck) {
     $conn = Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue
     if ($conn) {
         $occupied += $p
@@ -217,6 +243,62 @@ foreach ($p in @(5173, 8080)) {
             if ($pr) { Hint "PID $procId = $($pr.ProcessName)" }
         }
     }
+}
+
+if ($Single) {
+    if ($occupied -contains 8080) {
+        Fail '端口 8080 已被占用，单进程模式无法启动'
+        Hint '先双击 stop-backend.bat 停掉占用 8080 的后端，再重试'
+        Write-Host ''
+        Read-Host '按回车退出'
+        exit 1
+    }
+
+    $singleReady = $jdkOk -and $mvnExe -and (Test-Path (Join-Path $root 'backend\pom.xml'))
+    if (-not $singleReady) {
+        Fail '单进程模式需要 JDK 17 与 Maven 才能启动后端'
+        Hint '装好 JDK 17 与 Maven 3.9+ 后重试（脚本会自动扫描常见安装目录）'
+        Write-Host ''
+        Read-Host '按回车退出'
+        exit 1
+    }
+
+    Head '构建前端生产产物'
+    Push-Location $feDir
+    try {
+        if ($pnpmCmd) { & pnpm build } else { & npx --yes pnpm@9 build }
+        $buildCode = $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+    if ($buildCode -ne 0) {
+        Fail '前端构建失败'
+        Hint '请手动执行 cd frontend && pnpm build 查看具体错误'
+        Write-Host ''
+        Read-Host '按回车退出'
+        exit 1
+    }
+    Ok '前端构建完成（frontend/dist）'
+
+    Head '启动单进程服务（Spring Boot :8080）'
+    Write-Host ''
+    Write-Host '  --------------------------------------------' -ForegroundColor DarkGray
+    Write-Host '   访问地址： http://localhost:8080' -ForegroundColor White
+    Write-Host '   演示账号： demo / demo1234' -ForegroundColor White
+    Write-Host '   停止服务： 在本窗口按 Ctrl+C' -ForegroundColor White
+    Write-Host '  --------------------------------------------' -ForegroundColor DarkGray
+    Write-Host ''
+    Hint '前端与 API 同源托管：Spring Boot 直接读取 frontend/dist'
+
+    Open-BrowserWhenReady 'http://localhost:8080/'
+
+    Push-Location (Join-Path $root 'backend')
+    try {
+        & $mvnExe -B spring-boot:run
+    } finally {
+        Pop-Location
+    }
+    exit $LASTEXITCODE
 }
 
 # ---------- 7. 启动 ----------
@@ -260,19 +342,7 @@ Write-Host '  --------------------------------------------' -ForegroundColor Dar
 Write-Host ''
 
 # 前端就绪后自动打开浏览器（后台轮询，不阻塞启动）
-$opener = @'
-$u = 'http://localhost:5173/'
-for ($i = 0; $i -lt 120; $i++) {
-    try {
-        $r = Invoke-WebRequest -Uri $u -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
-        if ($r.StatusCode -eq 200) { Start-Process $u; break }
-    } catch { }
-    Start-Sleep -Milliseconds 1000
-}
-'@
-try {
-    Start-Process -FilePath 'powershell' -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-Command', $opener -WindowStyle Hidden | Out-Null
-} catch { }
+Open-BrowserWhenReady 'http://localhost:5173/'
 
 Push-Location $feDir
 try {

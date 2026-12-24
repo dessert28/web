@@ -58,11 +58,30 @@ class AccessGrantServiceTest {
         assertThat(b).as("前置条件：种子绑定必须存在").isNotNull();
     }
 
+    /**
+     * 种子病历的日期写死为 2026-11，随着时间推移会滑出 30 天窗口。
+     * 需要验证"窗口内有数据"的用例自己补一条今天的记录，保持与运行日期无关。
+     */
+    private void insertTodayRecord() {
+        MedicalRecord m = new MedicalRecord();
+        m.setUserId(1L);
+        m.setHospitalCode(HOSPITAL);
+        m.setVisitDate(LocalDate.now());
+        m.setDepartment("心血管内科");
+        m.setDiagnosisBrief("高血压复诊");
+        m.setOcrText("血压 148/92 mmHg");
+        m.setFileName("门诊病历-测试.pdf");
+        m.setFileSize(1024L);
+        m.setSource("MANUAL");
+        recordMapper.insert(m);
+    }
+
     /* ============================ 窗口 ============================ */
 
     @Test
     @DisplayName("30 天窗口内的记录可调阅")
     void withinWindow() {
+        insertTodayRecord();
         var r = grants.accessForVisit(HOSPITAL, APP_KEY, "DEMO2026", LocalDate.now(), "127.0.0.1");
         assertThat(r.ok()).isTrue();
         assertThat(r.windowStart()).isEqualTo(LocalDate.now().minusDays(30));
@@ -187,6 +206,7 @@ class AccessGrantServiceTest {
     @Test
     @DisplayName("调阅会写入审计记录，且患者可查")
     void auditRecorded() {
+        insertTodayRecord();
         long before = auditMapper.selectCount(new LambdaQueryWrapper<AccessAudit>()
                 .eq(AccessAudit::getUserId, 1L));
 
