@@ -2,7 +2,9 @@ package com.zhidao.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zhidao.entity.BookingOrder;
+import com.zhidao.entity.MedicationPlan;
 import com.zhidao.entity.ReminderTask;
+import com.zhidao.mapper.MedicationPlanMapper;
 import com.zhidao.mapper.ReminderTaskMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -53,6 +55,9 @@ class ReminderEngineTest {
 
     @Autowired
     private HospitalService hospitalService;
+
+    @Autowired
+    private MedicationPlanMapper medicationPlanMapper;
 
     @BeforeEach
     void clean() {
@@ -204,6 +209,32 @@ class ReminderEngineTest {
 
         // 提醒内容在 title/detail 里；reason 必须是依据（时间差、规则）
         assertThat(t.getReason()).matches(".*(\\d+\\s*(小时|天)|周期|状态).*");
+    }
+
+    @Test
+    @DisplayName("用药计划到点生成服药提醒，连扫两次只落一条")
+    void medicationPlanReminderIdempotent() {
+        MedicationPlan plan = new MedicationPlan();
+        plan.setUserId(1L);
+        plan.setDrugName("二甲双胍");
+        plan.setDose("0.5g");
+        plan.setTimes("20:00");
+        plan.setEnabled(true);
+        medicationPlanMapper.insert(plan);
+
+        engine.scanOnce(NOW);
+        engine.scanOnce(NOW);
+
+        List<ReminderTask> meds = all().stream()
+                .filter(t -> "该服药了：二甲双胍".equals(t.getTitle()))
+                .toList();
+        assertThat(meds).hasSize(1);
+        ReminderTask t = meds.get(0);
+        assertThat(t.getRefType()).isEqualTo(ReminderTask.REF_PLAN);
+        assertThat(t.getRefId()).isEqualTo(plan.getId());
+        assertThat(t.getDedupeKey()).startsWith("MEDICATION|PLAN|" + plan.getId() + "|2026-11-14@20:00");
+        assertThat(t.getReason()).contains("用药计划");
+        assertThat(t.getDueAt()).isEqualTo(NOW);
     }
 
     @Test

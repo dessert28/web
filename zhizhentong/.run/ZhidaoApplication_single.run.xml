@@ -1,0 +1,12 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="智诊通-单进程" type="SpringBootApplicationConfigurationType" factoryName="Spring Boot" nameIsGenerated="false">
+    <module name="zhidao-backend" />
+    <option name="SPRING_BOOT_MAIN_CLASS" value="com.zhidao.ZhidaoApplication" />
+    <option name="MAIN_CLASS_NAME" value="com.zhidao.ZhidaoApplication" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/backend" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+      <option name="RunConfigurationTask" enabled="true" run_configuration_name="frontend: build" run_configuration_type="js.build_tools.npm" />
+    </method>
+  </configuration>
+</component>

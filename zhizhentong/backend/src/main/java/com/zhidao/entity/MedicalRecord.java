@@ -26,6 +26,9 @@ public class MedicalRecord {
 
     private Long userId;
 
+    /** NULL=本人；非空=家庭成员 id */
+    private Long memberId;
+
     /** 跨院标识，非外键。见 docs/09 硬约束之三 */
     private String hospitalCode;
 

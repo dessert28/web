@@ -130,6 +130,8 @@ export interface BookingOrder {
   department: string;
   visitTime: string;
   status: string;
+  /** 乐观锁版本；更新冲突时后端返回 409 + 可读提示 */
+  version?: number;
   externalOrderNo: string | null;
   remark: string | null;
   /**
@@ -157,6 +159,25 @@ const TOKEN_KEY = 'zhidao:token';
  * 下次打开仍是熟悉的自动登录体验。
  */
 const SIGNED_OUT_KEY = 'zhidao:signed-out';
+const MEMBER_KEY = 'zhidao:member-id';
+
+/** 老人/儿童切换：0 或空表示本人。 */
+export function getSelectedMemberId(): string {
+  try {
+    return localStorage.getItem(MEMBER_KEY) ?? '0';
+  } catch {
+    return '0';
+  }
+}
+
+export function setSelectedMemberId(id: string): void {
+  try {
+    if (!id || id === '0') localStorage.removeItem(MEMBER_KEY);
+    else localStorage.setItem(MEMBER_KEY, id);
+  } catch {
+    /* ignore */
+  }
+}
 
 export function getToken(): string | null {
   try {
@@ -244,6 +265,8 @@ export async function request<T>(
   };
   const token = currentToken();
   if (token) headers.Authorization = `Bearer ${token}`;
+  const memberId = getSelectedMemberId();
+  if (memberId && memberId !== '0') headers['X-Member-Id'] = memberId;
   if (init.body) headers['Content-Type'] = 'application/json';
 
   let res: Response;
@@ -305,6 +328,303 @@ async function safeJson<T>(res: Response): Promise<T | null> {
  * <p>演示账号 demo / demo1234 是种子数据，不是密钥 —— 它就写在
  * README 与 data.sql 注释里，目的是让评委不用注册就能看功能。
  */
+/* ============================ 家庭成员 ============================ */
+
+export interface FamilyMember {
+  id: number;
+  name: string;
+  relation?: string | null;
+  birthYear?: number | null;
+  gender?: string | null;
+  allergies: string[];
+  chronics: string[];
+  medications: string[];
+  self: boolean;
+}
+
+export function getFamilyMembers() {
+  return request<FamilyMember[]>('/api/patient/members');
+}
+
+export function createFamilyMember(input: {
+  name: string;
+  relation?: string;
+  birthYear?: number | null;
+  gender?: string | null;
+  allergies?: string;
+  chronics?: string;
+  medications?: string;
+}) {
+  return request<FamilyMember>('/api/patient/members', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateFamilyMember(
+  id: number,
+  input: {
+    name: string;
+    relation?: string;
+    birthYear?: number | null;
+    gender?: string | null;
+    allergies?: string;
+    chronics?: string;
+    medications?: string;
+  },
+) {
+  return request<FamilyMember>(`/api/patient/members/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteFamilyMember(id: number) {
+  return request<null>(`/api/patient/members/${id}`, { method: 'DELETE' });
+}
+
+/* ============================ 自测指标 ============================ */
+
+export interface SelfMetric {
+  id: number;
+  metricType: 'BP' | 'GLUCOSE' | 'WEIGHT' | 'TEMP' | string;
+  value1: number;
+  value2?: number | null;
+  unit?: string | null;
+  measuredAt: string;
+  note?: string | null;
+}
+
+export function listSelfMetrics() {
+  return request<SelfMetric[]>('/api/patient/metrics');
+}
+
+export function createSelfMetric(input: {
+  metricType: string;
+  value1: number;
+  value2?: number | null;
+  unit?: string;
+  measuredAt: string;
+  note?: string;
+}) {
+  return request<SelfMetric>('/api/patient/metrics', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteSelfMetric(id: number) {
+  return request<null>(`/api/patient/metrics/${id}`, { method: 'DELETE' });
+}
+
+/* ============================ 用药计划与用药/过敏核对 ============================ */
+
+export interface MedicationCheckWarning {
+  code: string;
+  title: string;
+  detail: string;
+}
+
+export interface MedicationCheckResult {
+  warnings: MedicationCheckWarning[];
+  normalizedCandidate?: string | null;
+  disclaimer: string;
+  sources: Array<{ docId: string; title: string; snippet: string }>;
+}
+
+export function checkMedication(input: {
+  allergies?: string[];
+  currentMedications?: string[];
+  candidate?: string;
+}) {
+  return request<MedicationCheckResult>('/api/patient/medication-check', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export interface MedicationPlan {
+  id: number;
+  drugName: string;
+  dose?: string | null;
+  times: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  enabled: boolean;
+}
+
+export function listMedicationPlans() {
+  return request<MedicationPlan[]>('/api/patient/medications');
+}
+
+export function createMedicationPlan(input: {
+  drugName: string;
+  dose?: string;
+  times: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  enabled?: boolean;
+}) {
+  return request<MedicationPlan>('/api/patient/medications', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateMedicationPlan(
+  id: number,
+  input: {
+    drugName: string;
+    dose?: string;
+    times: string;
+    startDate?: string | null;
+    endDate?: string | null;
+    enabled?: boolean;
+  },
+) {
+  return request<MedicationPlan>(`/api/patient/medications/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteMedicationPlan(id: number) {
+  return request<null>(`/api/patient/medications/${id}`, { method: 'DELETE' });
+}
+
+/* ---------------- 医患随访与消息 ---------------- */
+
+export interface FollowUpPlan {
+  id: number;
+  doctorUserId: number;
+  patientUserId: number;
+  title: string;
+  content?: string | null;
+  dueDate?: string | null;
+  status: string;
+  createdAt?: string | null;
+}
+
+export interface CareMessage {
+  id: number;
+  senderUserId: number;
+  receiverUserId: number;
+  content: string;
+  readAt?: string | null;
+  createdAt?: string | null;
+}
+
+export interface FollowUpFeedback {
+  id: number;
+  planId: number;
+  patientUserId: number;
+  doctorUserId: number;
+  memberId?: number | null;
+  symptomChange: string;
+  symptomNote?: string | null;
+  medicationAdherence?: string | null;
+  medicationNote?: string | null;
+  rechecked: boolean;
+  recheckedDate?: string | null;
+  metricSnapshot?: string | null;
+  note?: string | null;
+  createdAt?: string | null;
+}
+
+export interface FollowUpFeedbackInput {
+  symptomChange: 'BETTER' | 'SAME' | 'WORSE';
+  symptomNote?: string;
+  medicationAdherence?: string;
+  medicationNote?: string;
+  rechecked?: boolean;
+  recheckedDate?: string | null;
+  note?: string;
+}
+
+export interface FollowUpSummaryResult {
+  ok: boolean;
+  summary: string;
+  source: 'llm' | 'rule';
+  degraded?: boolean;
+  disclaimer: string;
+}
+
+export function listPatientFollowUps() {
+  return request<FollowUpPlan[]>('/api/patient/care/followups');
+}
+
+export function completePatientFollowUp(id: number) {
+  return request<FollowUpPlan>(`/api/patient/care/followups/${id}/done`, { method: 'POST' });
+}
+
+export function submitFollowUpFeedback(planId: number, input: FollowUpFeedbackInput) {
+  return request<FollowUpFeedback>(`/api/patient/care/followups/${planId}/feedback`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function listPatientCareMessages() {
+  return request<CareMessage[]>('/api/patient/care/messages');
+}
+
+export function replyCareMessage(receiverId: number, content: string) {
+  return request<CareMessage>('/api/patient/care/messages', {
+    method: 'POST',
+    body: JSON.stringify({ receiverId, content }),
+  });
+}
+
+export function listDoctorFollowUps(patientId: number) {
+  return request<FollowUpPlan[]>(`/api/doctor/care/${patientId}/followups`);
+}
+
+export function createDoctorFollowUp(
+  patientId: number,
+  input: { title: string; content?: string; dueDate?: string | null },
+) {
+  return request<FollowUpPlan>(`/api/doctor/care/${patientId}/followups`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function listDoctorCareMessages(patientId: number) {
+  return request<CareMessage[]>(`/api/doctor/care/${patientId}/messages`);
+}
+
+export function sendDoctorCareMessage(patientId: number, content: string) {
+  return request<CareMessage>(`/api/doctor/care/${patientId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ content }),
+  });
+}
+
+export function listDoctorFollowUpFeedbacks(patientId: number) {
+  return request<FollowUpFeedback[]>(`/api/doctor/care/${patientId}/feedbacks`);
+}
+
+export async function summarizeFollowUpFeedbacks(
+  feedbacks: FollowUpFeedback[],
+): Promise<FollowUpSummaryResult> {
+  const r = await request<Omit<FollowUpSummaryResult, 'ok'>>(
+    '/api/doctor/care/followup-summary',
+    {
+      method: 'POST',
+      body: JSON.stringify({ feedbacks }),
+    },
+  );
+  if (!r.ok) {
+    return {
+      ok: false,
+      summary: '',
+      source: 'rule',
+      disclaimer: '随访摘要服务暂不可用，请直接查看下方反馈记录。',
+    };
+  }
+  return { ok: true, ...r.data };
+}
+
 export interface AuthPayload {
   token: string;
   userId: number;

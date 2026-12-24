@@ -53,7 +53,16 @@
 ./start.sh          # macOS / Linux
 ```
 
-Windows 直接双击根目录的 `启动智诊通.bat`。脚本会自己探测 Node / pnpm / JDK / Maven，缺依赖就装，端口被占用会指出是哪个进程，就绪后自动开浏览器。
+Windows 有两个启动方式：
+
+- **开发模式（前后端分离，热更新）**：双击根目录的 `启动智诊通.bat`。脚本会自己探测 Node / pnpm / JDK / Maven，缺依赖就装，端口被占用会指出是哪个进程，分别启动后端 `:8080` 与前端 `:5173`，就绪后自动开浏览器。
+- **单进程模式（类似 jsj2434）**：双击根目录的 `启动智诊通-单进程.bat`。脚本先执行 `pnpm build` 生成 `frontend/dist`，再用 Spring Boot 在 `:8080` 同源托管前端与 `/api`，只需一个进程，浏览器自动打开 `http://localhost:8080`。
+
+**IDEA 里一键启动**：用 IDEA 打开 `zhizhentong` 目录并导入 `backend/pom.xml`，Run 下拉框会自动出现 `.run/` 下的配置：
+
+- `智诊通-单进程`：先运行 `frontend: build` 构建前端，再启动 `ZhidaoApplication`，一个进程在 `http://localhost:8080` 提供完整页面（像 jsj2434）。
+- `智诊通-开发模式`：复合配置，同时启动 `智诊通-后端(开发)`（`:8080`）与 `智诊通-前端(开发)`（Vite `:5173`，热更新）。
+- `智诊通-后端(开发)` / `智诊通-前端(开发)` / `frontend: build`：单独运行对应进程。
 
 想控制每一步就用手动方式：
 

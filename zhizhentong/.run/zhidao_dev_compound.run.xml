@@ -1,0 +1,7 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="智诊通-开发模式" type="CompoundRunConfigurationType" factoryName="Compound">
+    <toRun name="智诊通-后端(开发)" type="SpringBootApplicationConfigurationType" />
+    <toRun name="智诊通-前端(开发)" type="js.build_tools.npm" />
+    <method v="2" />
+  </configuration>
+</component>

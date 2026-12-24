@@ -1,8 +1,10 @@
 package com.zhidao.service;
 
 import com.zhidao.entity.BookingOrder;
+import com.zhidao.entity.MedicationPlan;
 import com.zhidao.entity.PatientProfile;
 import com.zhidao.entity.ReminderTask;
+import com.zhidao.mapper.MedicationPlanMapper;
 import com.zhidao.mapper.ReminderTaskMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,6 +15,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -60,6 +63,8 @@ public class ReminderEngine {
     private final ReminderTaskMapper reminderMapper;
     private final HospitalService hospitalService;
     private final PatientService patientService;
+    private final FamilyMemberService familyMemberService;
+    private final MedicationPlanMapper medicationPlanMapper;
 
     /* ============================ 定时入口 ============================ */
 
@@ -98,13 +103,17 @@ public class ReminderEngine {
         List<ReminderTask> candidates = new ArrayList<>();
 
         for (Long userId : hospitalService.activeUserIds()) {
-            // 已经存在过的提醒先全部捞出来，做一次性的幂等过滤，
-            // 避免每条规则各查一次库
-            java.util.Set<String> existing = existingKeysOf(userId);
-
-            candidates.addAll(ruleFastingBeforeVisit(userId, now, existing));
-            candidates.addAll(ruleLabFollowUp(userId, now, existing));
-            candidates.addAll(ruleBookingNotConfirmed(userId, now, existing));
+            // 每个账号扫描「本人 + 家庭成员」各自的记录/预约/用药计划
+            List<Long> scopes = new ArrayList<>();
+            scopes.add(null);
+            scopes.addAll(familyMemberService.memberIdsOf(userId));
+            for (Long memberId : scopes) {
+                java.util.Set<String> existing = existingKeysOf(userId, memberId);
+                candidates.addAll(ruleFastingBeforeVisit(userId, now, existing, memberId));
+                candidates.addAll(ruleLabFollowUp(userId, now, existing, memberId));
+                candidates.addAll(ruleBookingNotConfirmed(userId, now, existing, memberId));
+                candidates.addAll(ruleMedication(userId, now, existing, memberId));
+            }
         }
 
         for (ReminderTask t : candidates) {
@@ -132,9 +141,14 @@ public class ReminderEngine {
      * 这里 Mock 阶段用一张小表代替，并明确标注。
      */
     List<ReminderTask> ruleFastingBeforeVisit(long userId, LocalDateTime now, java.util.Set<String> existing) {
+        return ruleFastingBeforeVisit(userId, now, existing, null);
+    }
+
+    List<ReminderTask> ruleFastingBeforeVisit(long userId, LocalDateTime now,
+                                              java.util.Set<String> existing, Long memberId) {
         List<ReminderTask> out = new ArrayList<>();
         // 用传入的 now 作为「今天」，和下面算 hours 的时间轴保持一致
-        BookingOrder next = hospitalService.nextBooking(userId, now.toLocalDate());
+        BookingOrder next = hospitalService.nextBooking(userId, now.toLocalDate(), memberId);
         if (next == null || next.getVisitTime() == null) {
             return out;
         }
@@ -157,8 +171,8 @@ public class ReminderEngine {
             dueAt = now; // 到点才能提醒，定时任务每 5 分钟会再看一次
         }
 
-        String key = dedupeKey("FASTING", "BOOKING", next.getId(),
-                next.getVisitTime().toLocalDate().toString());
+        String key = scopedKey(dedupeKey("FASTING", "BOOKING", next.getId(),
+                next.getVisitTime().toLocalDate().toString()), memberId);
         if (existing.contains(key)) {
             return out;
         }
@@ -166,6 +180,7 @@ public class ReminderEngine {
         String hospital = hospitalService.nameOf(next.getHospitalCode());
         ReminderTask t = new ReminderTask();
         t.setUserId(userId);
+        t.setMemberId(memberId);
         t.setRefType(ReminderTask.REF_BOOKING);
         t.setRefId(next.getId());
         t.setTitle("明天在" + hospital + "空腹抽血，今晚 22 点后禁食");
@@ -202,10 +217,15 @@ public class ReminderEngine {
      * 因为数据里只有一次 8.4，够不上任何结论。说的是"查一下"。
      */
     List<ReminderTask> ruleLabFollowUp(long userId, LocalDateTime now, java.util.Set<String> existing) {
+        return ruleLabFollowUp(userId, now, existing, null);
+    }
+
+    List<ReminderTask> ruleLabFollowUp(long userId, LocalDateTime now,
+                                       java.util.Set<String> existing, Long memberId) {
         List<ReminderTask> out = new ArrayList<>();
 
         for (LabRule rule : LAB_RULES) {
-            LocalDate last = patientService.lastVisit(userId, rule.department());
+            LocalDate last = patientService.lastVisit(userId, rule.department(), memberId);
             if (last == null) {
                 continue;
             }
@@ -217,7 +237,8 @@ public class ReminderEngine {
 
             // 同一天只出一条：复查提醒是"该做"而不是"立刻做"，
             // 每次扫描都重发一遍会变成骚扰
-            String key = dedupeKey("FOLLOWUP", "RECORD", null, rule.name() + "@" + dueDate);
+            String key = scopedKey(
+                    dedupeKey("FOLLOWUP", "RECORD", null, rule.name() + "@" + dueDate), memberId);
             if (existing.contains(key)) {
                 continue;
             }
@@ -226,6 +247,7 @@ public class ReminderEngine {
 
             ReminderTask t = new ReminderTask();
             t.setUserId(userId);
+            t.setMemberId(memberId);
             t.setRefType(ReminderTask.REF_RECORD);
             t.setRefId(null);
             t.setTitle("该复查" + rule.name() + "了");
@@ -268,9 +290,14 @@ public class ReminderEngine {
      * 就会以为万事俱备，到日子直接跑去，结果号被释放了。
      */
     List<ReminderTask> ruleBookingNotConfirmed(long userId, LocalDateTime now, java.util.Set<String> existing) {
+        return ruleBookingNotConfirmed(userId, now, existing, null);
+    }
+
+    List<ReminderTask> ruleBookingNotConfirmed(long userId, LocalDateTime now,
+                                               java.util.Set<String> existing, Long memberId) {
         List<ReminderTask> out = new ArrayList<>();
 
-        for (BookingOrder b : hospitalService.bookingsOf(userId)) {
+        for (BookingOrder b : hospitalService.bookingsOf(userId, memberId)) {
             if (!BookingOrder.STATUS_CREATED.equals(b.getStatus()) || b.getVisitTime() == null) {
                 continue;
             }
@@ -279,8 +306,8 @@ public class ReminderEngine {
                 continue;
             }
 
-            String key = dedupeKey("UNCONFIRMED", "BOOKING", b.getId(),
-                    b.getVisitTime().toLocalDate().toString());
+            String key = scopedKey(dedupeKey("UNCONFIRMED", "BOOKING", b.getId(),
+                    b.getVisitTime().toLocalDate().toString()), memberId);
             if (existing.contains(key)) {
                 continue;
             }
@@ -288,6 +315,7 @@ public class ReminderEngine {
             String hospital = hospitalService.nameOf(b.getHospitalCode());
             ReminderTask t = new ReminderTask();
             t.setUserId(userId);
+            t.setMemberId(memberId);
             t.setRefType(ReminderTask.REF_BOOKING);
             t.setRefId(b.getId());
             t.setTitle(hospital + "的预约还没确认");
@@ -299,6 +327,73 @@ public class ReminderEngine {
             t.setDedupeKey(key);
             t.setStatus(ReminderTask.STATUS_PENDING);
             out.add(t);
+        }
+        return out;
+    }
+
+    /* ============================ 规则四：用药计划 ============================ */
+
+    /**
+     * 患者自己填写的用药计划到点提醒。
+     *
+     * <p>只按患者填写的时间表提醒，不推断剂量、不建议增减药：
+     * 标题只是「该服药了」，内容照抄药名/剂量/时间。
+     * 每条提醒的幂等键带日期+时刻，同一顿药不会因 5 分钟扫描重复生成。
+     */
+    List<ReminderTask> ruleMedication(long userId, LocalDateTime now, java.util.Set<String> existing) {
+        return ruleMedication(userId, now, existing, null);
+    }
+
+    List<ReminderTask> ruleMedication(long userId, LocalDateTime now,
+                                      java.util.Set<String> existing, Long memberId) {
+        List<ReminderTask> out = new ArrayList<>();
+        List<MedicationPlan> plans = medicationPlanMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<MedicationPlan>()
+                        .eq(MedicationPlan::getUserId, userId)
+                        .isNull(memberId == null, MedicationPlan::getMemberId)
+                        .eq(memberId != null, MedicationPlan::getMemberId, memberId)
+                        .eq(MedicationPlan::getEnabled, true));
+        LocalDate today = now.toLocalDate();
+        LocalDateTime earliest = now.minusHours(lookbackHours);
+        LocalDateTime latest = now.plusHours(advanceHours);
+
+        for (MedicationPlan plan : plans) {
+            if (plan.getStartDate() != null && today.isBefore(plan.getStartDate())) continue;
+            if (plan.getEndDate() != null && today.isAfter(plan.getEndDate())) continue;
+            if (plan.getTimes() == null || plan.getTimes().isBlank()) continue;
+            for (String raw : plan.getTimes().split("[,，;；\\s]+")) {
+                String s = raw.trim();
+                if (s.isEmpty()) continue;
+                LocalTime time;
+                try {
+                    time = LocalTime.parse(s);
+                } catch (RuntimeException e) {
+                    continue;
+                }
+                LocalDateTime dueAt = today.atTime(time);
+                if (dueAt.isBefore(earliest) || dueAt.isAfter(latest)) continue;
+                if (dueAt.isBefore(now)) dueAt = now;
+
+                String key = scopedKey(dedupeKey("MEDICATION", "PLAN", plan.getId(),
+                        today + "@" + time), memberId);
+                if (existing.contains(key)) continue;
+
+                ReminderTask t = new ReminderTask();
+                t.setUserId(userId);
+                t.setMemberId(memberId);
+                t.setRefType(ReminderTask.REF_PLAN);
+                t.setRefId(plan.getId());
+                t.setTitle("该服药了：" + plan.getDrugName());
+                t.setDetail("按你的用药计划："
+                        + (plan.getDose() == null || plan.getDose().isBlank() ? plan.getDrugName()
+                        : plan.getDrugName() + " " + plan.getDose())
+                        + "，时间 " + time + "。请按处方或药盒说明服用。");
+                t.setReason("你填写的用药计划包含每日 " + plan.getTimes() + " 的服药时间");
+                t.setDueAt(dueAt);
+                t.setDedupeKey(key);
+                t.setStatus(ReminderTask.STATUS_PENDING);
+                out.add(t);
+            }
         }
         return out;
     }
@@ -339,9 +434,9 @@ public class ReminderEngine {
      * 反推的逻辑依赖"文案长什么样"，而文案是给人看的，随时会改 ——
      * 拿它当业务主键是设计错误，不是实现 bug。
      */
-    private java.util.Set<String> existingKeysOf(long userId) {
+    private java.util.Set<String> existingKeysOf(long userId, Long memberId) {
         java.util.Set<String> keys = new java.util.HashSet<>();
-        for (ReminderTask t : reminderServiceAll(userId)) {
+        for (ReminderTask t : reminderServiceAll(userId, memberId)) {
             if (t.getDedupeKey() != null) {
                 keys.add(t.getDedupeKey());
             }
@@ -349,10 +444,16 @@ public class ReminderEngine {
         return keys;
     }
 
-    private List<ReminderTask> reminderServiceAll(long userId) {
+    private List<ReminderTask> reminderServiceAll(long userId, Long memberId) {
         return reminderMapper.selectList(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<ReminderTask>()
-                        .eq(ReminderTask::getUserId, userId));
+                        .eq(ReminderTask::getUserId, userId)
+                        .isNull(memberId == null, ReminderTask::getMemberId)
+                        .eq(memberId != null, ReminderTask::getMemberId, memberId));
+    }
+
+    private static String scopedKey(String key, Long memberId) {
+        return memberId == null ? key : key + "|M" + memberId;
     }
 
     /** 供测试与手工触发：把已到期的 PENDING 标记为 SENT（模拟"通知已发出"） */

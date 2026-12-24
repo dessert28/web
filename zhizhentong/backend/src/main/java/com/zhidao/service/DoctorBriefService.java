@@ -53,6 +53,7 @@ public class DoctorBriefService {
     private final ReminderTaskMapper reminderTaskMapper;
     private final PatientService patientService;
     private final RedactionService redactionService;
+    private final FamilyMemberService memberService;
 
     /**
      * 为当前登录患者签发 24 小时有效的一次性分享令牌。
@@ -69,6 +70,7 @@ public class DoctorBriefService {
 
         DoctorBriefToken entity = new DoctorBriefToken();
         entity.setUserId(userId);
+        entity.setMemberId(memberService.resolveCurrent(userId));
         entity.setTokenHash(hash);
         entity.setExpiresAt(expiresAt);
         entity.setRevoked(0);
@@ -111,10 +113,10 @@ public class DoctorBriefService {
         }
 
         log.info("医生端摘要令牌已消费 tokenId={} userId={}", row.getId(), row.getUserId());
-        return buildBrief(row.getUserId(), now);
+        return buildBrief(row.getUserId(), row.getMemberId(), now);
     }
 
-    private DoctorBriefView buildBrief(long userId, LocalDateTime generatedAt) {
+    private DoctorBriefView buildBrief(long userId, Long memberId, LocalDateTime generatedAt) {
         List<ChatMessage> recentUserChats = chatMessageMapper.selectList(
                 new LambdaQueryWrapper<ChatMessage>()
                         .eq(ChatMessage::getUserId, userId)
@@ -123,8 +125,8 @@ public class DoctorBriefService {
                         .orderByDesc(ChatMessage::getId)
                         .last("LIMIT " + MAX_RECENT_CHATS));
 
-        List<MedicalRecord> records = patientService.listRecords(userId);
-        PatientProfile profile = patientService.getProfile(userId);
+        List<MedicalRecord> records = patientService.listRecords(userId, memberId);
+        PatientProfile profile = patientService.getProfile(userId, memberId);
 
         String chiefComplaint = resolveChiefComplaint(recentUserChats, records);
         String presentIllness = resolvePresentIllness(recentUserChats, records);
@@ -134,7 +136,7 @@ public class DoctorBriefService {
         List<String> chronicDiseases = cleanMaskedList(patientService.parseJsonList(profile.getChronicJson()));
 
         List<String> completedExams = buildCompletedExams(records);
-        List<String> suggestions = buildSuggestions(userId);
+        List<String> suggestions = buildSuggestions(userId, memberId);
 
         return new DoctorBriefView(
                 chiefComplaint,
@@ -230,10 +232,12 @@ public class DoctorBriefService {
         return List.copyOf(result);
     }
 
-    private List<String> buildSuggestions(long userId) {
+    private List<String> buildSuggestions(long userId, Long memberId) {
         List<ReminderTask> pending = reminderTaskMapper.selectList(
                 new LambdaQueryWrapper<ReminderTask>()
                         .eq(ReminderTask::getUserId, userId)
+                        .isNull(memberId == null, ReminderTask::getMemberId)
+                        .eq(memberId != null, ReminderTask::getMemberId, memberId)
                         .in(ReminderTask::getStatus, List.of(
                                 ReminderTask.STATUS_PENDING, ReminderTask.STATUS_SENT))
                         .orderByAsc(ReminderTask::getDueAt)

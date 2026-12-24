@@ -29,6 +29,7 @@ import { currentRole, isSignedOut } from './lib/api';
 import { GearIcon, MoonIcon, SunIcon, TypeIcon } from './components/ui/icons';
 import { TEXT_SCALE_OPTIONS } from './hooks/useTextScale';
 import { UiPrefsProvider, useUiPrefs } from './hooks/ui-prefs';
+import MemberSwitcher from './components/MemberSwitcher';
 
 /**
  * 五个一级入口。
@@ -51,7 +52,7 @@ const NAV = [
  * <p>在这几页时顶栏要让「我的」保持选中 —— 否则用户点进病历页后
  * 顶栏 five 项全是灰的，会以为自己走到了导航之外。
  */
-const MINE_CHILDREN = ['/mine', '/health', '/records', '/privacy', '/summary', '/settings'] as const;
+const MINE_CHILDREN = ['/mine', '/health', '/records', '/privacy', '/summary', '/settings', '/family', '/care'] as const;
 
 function isActive(pathname: string, to: string): boolean {
   if (to === '/mine') return MINE_CHILDREN.some((p) => pathname === p || pathname.startsWith(`${p}/`));
@@ -180,6 +181,8 @@ function AppShell() {
             字号：一个按钮循环三档。
             需要它的人不会去翻设置，翻不到就等于没有 —— 所以它必须在顶栏。
           */}
+          <MemberSwitcher />
+
           <button
             type="button"
             onClick={() => setScale(nextScale.value)}

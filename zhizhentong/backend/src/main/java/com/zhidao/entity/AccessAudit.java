@@ -19,12 +19,23 @@ public class AccessAudit {
     public static final String ACTION_VIEW_LIST = "VIEW_REPORT_LIST";
     public static final String ACTION_VIEW_DETAIL = "VIEW_REPORT_DETAIL";
     public static final String ACTION_ARCHIVED = "ARCHIVED";
+    public static final String ACTION_DOCTOR_VIEW = "DOCTOR_VIEW";
+    public static final String ACTION_DOCTOR_DENIED = "DOCTOR_DENIED";
+    public static final String ACTION_DOCTOR_COMPLETE = "DOCTOR_COMPLETE";
+    public static final String ACTION_DOCTOR_NOTE = "DOCTOR_NOTE";
+    public static final String ACTION_BRIEF_VIEW_OK = "BRIEF_VIEW_OK";
+    public static final String ACTION_BRIEF_VIEW_EXPIRED = "BRIEF_VIEW_EXPIRED";
+    public static final String ACTION_BRIEF_VIEW_REPLAY = "BRIEF_VIEW_REPLAY";
+    public static final String ACTION_BRIEF_VIEW_INVALID = "BRIEF_VIEW_INVALID";
 
     @TableId(type = IdType.AUTO)
     private Long id;
 
     /** 被查阅的患者 */
     private Long userId;
+
+    /** 查阅医生用户 ID（医生工作台调阅时记录；匿名一次性摘要为 null） */
+    private Long doctorId;
 
     private String hospitalCode;
 

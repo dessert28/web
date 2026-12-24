@@ -22,12 +22,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  checkMedication,
+  createMedicationPlan,
+  createSelfMetric,
+  deleteMedicationPlan,
+  deleteSelfMetric,
   ensureLogin,
   getProfile,
   getRecords,
+  listMedicationPlans,
+  listSelfMetrics,
+  updateMedicationPlan,
   type BackendFailure,
   type MedicalRecord,
+  type MedicationCheckResult,
+  type MedicationPlan,
   type PatientProfile,
+  type SelfMetric,
 } from '../lib/api';
 import { Callout } from '../components/ui/Callout';
 import { SubPageHeader } from '../components/ui/SubPageHeader';
@@ -57,6 +68,16 @@ const EMPTY: State = { loading: true, failure: null, records: [], profile: null 
 
 export default function HealthPage() {
   const [state, setState] = useState<State>(EMPTY);
+  const [selfMetrics, setSelfMetrics] = useState<SelfMetric[]>([]);
+
+  const loadSelfMetrics = useCallback(async () => {
+    const r = await listSelfMetrics();
+    if (r.ok) setSelfMetrics(r.data);
+  }, []);
+
+  useEffect(() => {
+    void loadSelfMetrics();
+  }, [loadSelfMetrics]);
 
   const load = useCallback(async () => {
     setState((s) => ({ ...s, loading: true, failure: null }));
@@ -107,7 +128,19 @@ export default function HealthPage() {
     void load();
   }, [load]);
 
-  const trends = useMemo(() => buildTrends(state.records), [state.records]);
+  const trends = useMemo(() => {
+    const synthetic = selfMetrics
+      .filter((m) => m.metricType === 'BP' || m.metricType === 'GLUCOSE')
+      .map((m) => ({
+        visitDate: m.measuredAt,
+        ocrText:
+          m.metricType === 'BP'
+            ? `血压 ${m.value1}/${m.value2 ?? ''}`
+            : `空腹血糖 ${m.value1}`,
+        diagnosisBrief: null as string | null,
+      }));
+    return buildTrends([...state.records, ...synthetic]);
+  }, [state.records, selfMetrics]);
   const checkups = useMemo(
     () =>
       buildCheckupSuggestions(state.profile?.chronics ?? [], state.records),
@@ -303,11 +336,18 @@ export default function HealthPage() {
       </div>
 
       <div id="trends" className="scroll-mt-32">
-        <TrendSection trends={trends} recordCount={state.records.length} />
+        <TrendSection trends={trends} recordCount={state.records.length + selfMetrics.length} />
       </div>
+
+      <SelfMetricSection metrics={selfMetrics} onChanged={loadSelfMetrics} />
 
       <div id="meds" className="scroll-mt-32">
         <MedicationSection items={medications} knownNames={state.profile?.medications ?? []} />
+        <MedicationCheckCard
+          allergies={state.profile?.allergies ?? []}
+          medications={state.profile?.medications ?? []}
+        />
+        <MedicationPlanSection />
       </div>
 
       <div id="prep" className="scroll-mt-32">
@@ -618,6 +658,508 @@ const PREP_META: Record<PrepItem['level'], { label: string; dot: string; box: st
  * <p>一条 must 都没有时（比如常规复查），固定露前两条 ——
  * 收起后一条不剩会让人以为这块是空的。
  */
+/* ============================ 用药/过敏核对 ============================ */
+
+function MedicationCheckCard({
+  allergies,
+  medications,
+}: {
+  allergies: string[];
+  medications: string[];
+}) {
+  const [candidate, setCandidate] = useState('');
+  const [result, setResult] = useState<(MedicationCheckResult & { ok: boolean }) | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function run() {
+    setLoading(true);
+    const r = await checkMedication({
+      allergies,
+      currentMedications: medications,
+      candidate: candidate.trim() || undefined,
+    });
+    setLoading(false);
+    if (r.ok) {
+      setResult({ ok: true, ...r.data });
+    } else {
+      setResult({
+        ok: false,
+        warnings: [],
+        disclaimer:
+          r.failure.kind === 'error'
+            ? r.failure.message
+            : '核对服务暂不可用，请稍后重试或直接咨询医生/药师。',
+        sources: [],
+      });
+    }
+  }
+
+  return (
+    <div className="mt-3 rounded-2xl border border-gray-200 bg-surface p-3">
+      <SectionTitle emphasis={false}>用药/过敏核对</SectionTitle>
+      <p className="mt-1 text-2xs leading-relaxed text-gray-400">
+        填一个药名，按你的过敏史和在用药做文字比对，并检索相关科普依据。只提示去问医生/药师，不判断能否服用，不建议剂量或停药。
+      </p>
+      <div className="mt-2 flex gap-2">
+        <input
+          value={candidate}
+          onChange={(e) => setCandidate(e.target.value)}
+          placeholder="例如 阿莫西林 / 布洛芬"
+          aria-label="待核对的药名"
+          className="h-10 min-w-0 flex-1 rounded-lg border border-gray-200 bg-surface px-2.5 text-xs text-gray-800 outline-none focus:border-brand-700"
+        />
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => void run()}
+          className="h-10 shrink-0 rounded-lg bg-action px-3 text-xs font-medium text-white disabled:bg-gray-300"
+        >
+          {loading ? '核对中…' : '核对一下'}
+        </button>
+      </div>
+      <p className="mt-1.5 text-2xs text-gray-400">
+        过敏史：{allergies.join('、') || '未记录'} · 在用药：{medications.join('、') || '未记录'}
+      </p>
+
+      {result ? (
+        <div className="mt-2 space-y-1.5">
+          {result.warnings.length === 0 ? (
+            <p className="rounded-lg bg-gray-50 px-2.5 py-1.5 text-xs text-gray-600">
+              {result.ok
+                ? '未发现文字层面能匹配到的同名/同族提示；但不代表可以自行用药，请以医生或药师意见为准。'
+                : result.disclaimer}
+            </p>
+          ) : (
+            result.warnings.map((w, i) => (
+              <div
+                key={`${w.code}-${i}`}
+                className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900"
+              >
+                <div className="font-medium">{w.title}</div>
+                <div className="mt-0.5 leading-relaxed">{w.detail}</div>
+              </div>
+            ))
+          )}
+          {result.sources.length > 0 ? (
+            <div className="rounded-lg border border-gray-100 bg-gray-50/60 px-2.5 py-1.5">
+              <div className="text-2xs text-gray-400">相关科普依据</div>
+              {result.sources.map((s) => (
+                <div key={s.docId} className="mt-0.5 text-2xs leading-relaxed text-gray-600">
+                  <span className="font-medium">{s.title}</span>：{s.snippet}
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <p className="text-2xs leading-relaxed text-gray-400">{result.disclaimer}</p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/* ============================ 用药提醒计划 ============================ */
+
+function MedicationPlanSection() {
+  const [plans, setPlans] = useState<MedicationPlan[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [drugName, setDrugName] = useState('');
+  const [dose, setDose] = useState('');
+  const [times, setTimes] = useState('08:00');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const r = await listMedicationPlans();
+    if (r.ok) setPlans(r.data);
+    else {
+      setPlans([]);
+      setError(r.failure.kind === 'unreachable' ? '服务未启动' : '读取失败');
+    }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  function resetForm() {
+    setEditingId(null);
+    setDrugName('');
+    setDose('');
+    setTimes('08:00');
+    setStartDate('');
+    setEndDate('');
+  }
+
+  function openEdit(p: MedicationPlan) {
+    setEditingId(p.id);
+    setDrugName(p.drugName);
+    setDose(p.dose ?? '');
+    setTimes(p.times);
+    setStartDate(p.startDate ?? '');
+    setEndDate(p.endDate ?? '');
+    setMsg(null);
+    setOpen(true);
+  }
+
+  async function save() {
+    if (!drugName.trim() || !times.trim()) {
+      setMsg('药名和服药时间必填。');
+      return;
+    }
+    setSaving(true);
+    setMsg(null);
+    const payload = {
+      drugName: drugName.trim(),
+      dose: dose.trim() || undefined,
+      times: times.trim(),
+      startDate: startDate || null,
+      endDate: endDate || null,
+      enabled: true,
+    };
+    const r =
+      editingId == null
+        ? await createMedicationPlan(payload)
+        : await updateMedicationPlan(editingId, payload);
+    setSaving(false);
+    if (!r.ok) {
+      setMsg('message' in r.failure ? r.failure.message : '保存失败，请稍后重试。');
+      return;
+    }
+    setOpen(false);
+    resetForm();
+    setMsg('用药计划已保存；提醒引擎会在下一个扫描周期生成服药提醒。');
+    await load();
+  }
+
+  async function remove(p: MedicationPlan) {
+    if (!window.confirm(`确定删除「${p.drugName}」的用药计划吗？`)) return;
+    const r = await deleteMedicationPlan(p.id);
+    if (!r.ok) {
+      setMsg('message' in r.failure ? r.failure.message : '删除失败。');
+      return;
+    }
+    await load();
+  }
+
+  return (
+    <div className="mt-3 rounded-2xl border border-gray-200 bg-surface p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <SectionTitle emphasis={false} count={`${plans.length} 个`}>
+          我的用药提醒计划
+        </SectionTitle>
+        <button
+          type="button"
+          onClick={() => {
+            resetForm();
+            setMsg(null);
+            setOpen((v) => !v);
+          }}
+          className="ml-auto rounded-lg border border-gray-200 bg-surface px-2.5 py-1 text-xs text-gray-700 hover:border-gray-300"
+        >
+          {open ? '收起' : '添加计划'}
+        </button>
+      </div>
+      <p className="mt-1 text-2xs leading-relaxed text-gray-400">
+        按你填写的时间表生成应用内服药提醒；不推断剂量，也不建议增减药。具体用法以处方和药盒说明为准。
+      </p>
+
+      {error ? <p className="mt-2 text-xs text-amber-700">暂时读不到计划（{error}）。</p> : null}
+      {msg ? <p className="mt-2 text-xs text-gray-600">{msg}</p> : null}
+
+      {open ? (
+        <div className="mt-3 grid gap-2 rounded-xl bg-gray-50 p-2.5 md:grid-cols-2">
+          <label className="text-2xs text-gray-500">
+            药名
+            <input
+              value={drugName}
+              onChange={(e) => setDrugName(e.target.value)}
+              placeholder="例如 二甲双胍"
+              className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2.5 text-xs text-gray-800 outline-none focus:border-brand-700"
+            />
+          </label>
+          <label className="text-2xs text-gray-500">
+            剂量（选填）
+            <input
+              value={dose}
+              onChange={(e) => setDose(e.target.value)}
+              placeholder="例如 0.5g 1 片"
+              className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2.5 text-xs text-gray-800 outline-none focus:border-brand-700"
+            />
+          </label>
+          <label className="text-2xs text-gray-500">
+            服药时间（HH:mm，逗号分隔）
+            <input
+              value={times}
+              onChange={(e) => setTimes(e.target.value)}
+              placeholder="08:00,20:00"
+              className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2.5 text-xs text-gray-800 outline-none focus:border-brand-700"
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="text-2xs text-gray-500">
+              开始日期（选填）
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2 text-xs text-gray-800 outline-none focus:border-brand-700"
+              />
+            </label>
+            <label className="text-2xs text-gray-500">
+              结束日期（选填）
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2 text-xs text-gray-800 outline-none focus:border-brand-700"
+              />
+            </label>
+          </div>
+          <div className="flex gap-2 md:col-span-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void save()}
+              className="rounded-lg bg-action px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+            >
+              {saving ? '保存中…' : editingId == null ? '添加' : '保存修改'}
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                setOpen(false);
+                resetForm();
+              }}
+              className="rounded-lg border border-gray-300 bg-surface px-3 py-1.5 text-xs text-gray-600"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {loading ? (
+        <p className="mt-2 text-xs text-gray-400">读取中…</p>
+      ) : plans.length === 0 ? (
+        <p className="mt-2 text-xs text-gray-400">还没有用药提醒计划。</p>
+      ) : (
+        <ul className="mt-2 space-y-1.5">
+          {plans.map((p) => (
+            <li key={p.id} className="rounded-xl border border-gray-200 px-2.5 py-2">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <span className="text-xs font-medium text-gray-900">{p.drugName}</span>
+                {p.dose ? <span className="text-2xs text-gray-500">{p.dose}</span> : null}
+                <span className="text-2xs text-gray-500">每日 {p.times}</span>
+                {p.startDate || p.endDate ? (
+                  <span className="text-2xs text-gray-400">
+                    {p.startDate ?? '…'} ~ {p.endDate ?? '…'}
+                  </span>
+                ) : null}
+                <span className="ml-auto flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openEdit(p)}
+                    className="text-2xs text-gray-500 underline underline-offset-2"
+                  >
+                    编辑
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void remove(p)}
+                    className="text-2xs text-red-500 underline underline-offset-2"
+                  >
+                    删除
+                  </button>
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/* ============================ 自测指标 ============================ */
+
+const SELF_METRIC_LABEL: Record<string, string> = {
+  BP: '血压',
+  GLUCOSE: '空腹血糖',
+  WEIGHT: '体重',
+  TEMP: '体温',
+};
+
+function SelfMetricSection({
+  metrics,
+  onChanged,
+}: {
+  metrics: SelfMetric[];
+  onChanged: () => Promise<void>;
+}) {
+  const today = new Date().toLocaleDateString('sv-SE');
+  const [type, setType] = useState('BP');
+  const [v1, setV1] = useState('');
+  const [v2, setV2] = useState('');
+  const [measuredAt, setMeasuredAt] = useState(today);
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  async function add() {
+    setMsg(null);
+    const value1 = Number(v1);
+    if (!Number.isFinite(value1) || value1 <= 0) {
+      setMsg('请填写有效的数值。');
+      return;
+    }
+    let value2: number | null = null;
+    if (type === 'BP') {
+      value2 = Number(v2);
+      if (!Number.isFinite(value2) || value2 <= 0 || value1 <= value2) {
+        setMsg('血压请填写收缩压/舒张压（收缩压应大于舒张压）。');
+        return;
+      }
+    }
+    setSaving(true);
+    const r = await createSelfMetric({
+      metricType: type,
+      value1,
+      value2,
+      measuredAt,
+      note: note.trim() || undefined,
+    });
+    setSaving(false);
+    if (!r.ok) {
+      setMsg('message' in r.failure ? r.failure.message : '保存失败，请稍后重试。');
+      return;
+    }
+    setV1('');
+    setV2('');
+    setNote('');
+    setMsg('已记录。可随时删除误录项。');
+    await onChanged();
+  }
+
+  async function remove(id: number) {
+    const r = await deleteSelfMetric(id);
+    if (!r.ok) {
+      setMsg('message' in r.failure ? r.failure.message : '删除失败。');
+      return;
+    }
+    await onChanged();
+  }
+
+  return (
+    <section className="rounded-2xl border border-gray-200 bg-surface p-3">
+      <SectionTitle count={`${metrics.length} 条`}>自测记录</SectionTitle>
+      <p className="mt-1 text-2xs leading-relaxed text-gray-400">
+        记录日常血压/血糖/体重/体温；血压和空腹血糖会并入上面的指标趋势。仅作自我记录，不替代医院检查。
+      </p>
+      <div className="mt-2 grid gap-2 md:grid-cols-5">
+        <label className="text-2xs text-gray-500">
+          类型
+          <select
+            value={type}
+            onChange={(e) => setType(e.target.value)}
+            className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-700"
+          >
+            {Object.entries(SELF_METRIC_LABEL).map(([k, label]) => (
+              <option key={k} value={k}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-2xs text-gray-500">
+          {type === 'BP' ? '收缩压' : '数值'}
+          <input
+            value={v1}
+            onChange={(e) => setV1(e.target.value)}
+            inputMode="decimal"
+            className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-700"
+          />
+        </label>
+        {type === 'BP' ? (
+          <label className="text-2xs text-gray-500">
+            舒张压
+            <input
+              value={v2}
+              onChange={(e) => setV2(e.target.value)}
+              inputMode="decimal"
+              className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-700"
+            />
+          </label>
+        ) : null}
+        <label className="text-2xs text-gray-500">
+          日期
+          <input
+            type="date"
+            value={measuredAt}
+            max={today}
+            onChange={(e) => setMeasuredAt(e.target.value)}
+            className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-700"
+          />
+        </label>
+        <label className="text-2xs text-gray-500">
+          备注（选填）
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-700"
+          />
+        </label>
+      </div>
+      {msg ? <p className="mt-1.5 text-xs text-gray-600">{msg}</p> : null}
+      <button
+        type="button"
+        disabled={saving}
+        onClick={() => void add()}
+        className="mt-2 rounded-lg bg-action px-3 py-1.5 text-xs font-medium text-white disabled:bg-gray-300"
+      >
+        {saving ? '保存中…' : '记录一次'}
+      </button>
+
+      {metrics.length > 0 ? (
+        <ul className="mt-2 space-y-1">
+          {metrics.slice(0, 15).map((m) => (
+            <li
+              key={m.id}
+              className="flex flex-wrap items-baseline gap-2 rounded-lg bg-gray-50 px-2.5 py-1.5 text-xs"
+            >
+              <span className="text-gray-500">{m.measuredAt}</span>
+              <span className="font-medium text-gray-900">
+                {SELF_METRIC_LABEL[m.metricType] ?? m.metricType}
+              </span>
+              <span className="tabular-nums text-gray-700">
+                {m.metricType === 'BP'
+                  ? `${m.value1}/${m.value2 ?? '-'} ${m.unit ?? 'mmHg'}`
+                  : `${m.value1} ${m.unit ?? ''}`}
+              </span>
+              {m.note ? <span className="text-gray-400">{m.note}</span> : null}
+              <button
+                type="button"
+                onClick={() => void remove(m.id)}
+                className="ml-auto text-2xs text-red-500 underline underline-offset-2"
+              >
+                删除
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 function PrepSection({ items, department }: { items: PrepItem[]; department: string }) {
   const [open, setOpen] = useState(false);
   if (items.length === 0) return null;

@@ -20,6 +20,15 @@ public class DoctorBriefToken {
 
     private Long userId;
 
+    /** 摘要所属家庭成员 id（NULL=本人） */
+    private Long memberId;
+
+    /** 关联预约单 id（可选） */
+    private Long bookingId;
+
+    /** 签发时的客户端 IP */
+    private String issuedIp;
+
     private String tokenHash;
 
     private LocalDateTime expiresAt;

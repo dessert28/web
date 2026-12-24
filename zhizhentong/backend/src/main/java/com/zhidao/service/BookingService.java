@@ -65,6 +65,7 @@ public class BookingService {
     private final DoctorMapper doctorMapper;
     private final DepartmentMapper departmentMapper;
     private final DoctorScheduleMapper scheduleMapper;
+    private final FamilyMemberService memberService;
 
     /*
      * ============================ 号源并发串行化 ============================
@@ -217,8 +218,11 @@ public class BookingService {
      * @return 该用户的预约单列表
      */
     public List<BookingOrder> list(long userId) {
+        Long memberId = memberService.resolveCurrent(userId);
         return bookingMapper.selectList(new LambdaQueryWrapper<BookingOrder>()
                 .eq(BookingOrder::getUserId, userId)
+                .isNull(memberId == null, BookingOrder::getMemberId)
+                .eq(memberId != null, BookingOrder::getMemberId, memberId)
                 .orderByDesc(BookingOrder::getVisitTime));
     }
 
@@ -235,8 +239,10 @@ public class BookingService {
      */
     public BookingOrder get(long userId, long id) {
         BookingOrder o = bookingMapper.selectById(id);
+        Long memberId = memberService.resolveCurrent(userId);
         // 不是自己的一律当不存在：报"无权访问"等于确认这个 id 存在
-        if (o == null || !o.getUserId().equals(userId)) {
+        if (o == null || !o.getUserId().equals(userId)
+                || !java.util.Objects.equals(o.getMemberId(), memberId)) {
             throw new BizException(40400, "预约单不存在");
         }
         return o;
@@ -433,6 +439,8 @@ public class BookingService {
 
             BookingOrder order = new BookingOrder();
             order.setUserId(userId);
+            order.setMemberId(memberService.resolveCurrent(userId));
+            order.setVersion(0);
             order.setHospitalCode(req.hospitalCode());
             order.setDepartment(req.department());
             order.setVisitTime(req.visitTime());
