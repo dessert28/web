@@ -32,6 +32,9 @@ public class ReminderTask {
 
     private Long userId;
 
+    /** NULL=本人；非空=家庭成员 id */
+    private Long memberId;
+
     private String refType;
 
     /** 可能为空：表示不挂具体单据的独立提醒 */

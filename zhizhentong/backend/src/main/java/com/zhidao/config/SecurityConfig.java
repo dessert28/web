@@ -92,7 +92,7 @@ public class SecurityConfig {
                          * 将来如果要支持"院方维护地点数据"，那是写操作，
                          * 走的是另一套权限（院方后台），不该挂在这个前缀下。
                          */
-                        .requestMatchers(HttpMethod.GET, "/api/bookings/slots", "/api/bookings/hospitals")
+                        .requestMatchers(HttpMethod.GET, "/api/bookings/slots", "/api/bookings/hospitals", "/api/bookings/doctors")
                         .permitAll()
                         /*
                          * 院区目录与接入清单**也不需要登录**。
@@ -173,7 +173,12 @@ public class SecurityConfig {
                                 "/api/his/places",
                                 "/api/his/sign",
                                 "/api/his/patient-report",
-                                "/api/his/patient-report/archived")
+                                "/api/his/patient-report/archived",
+                                "/api/his/queue-snapshot",
+                                "/api/his/queue-call")
+                        .permitAll()
+                        /* 模拟院区接口（@Profile("hospital-sim")）：调用方用 HMAC 自校验，不经过 JWT */
+                        .requestMatchers("/sim/hospital/**")
                         .permitAll()
                         /*
                          * 预留接口：医生端预问诊摘要。
@@ -212,7 +217,8 @@ public class SecurityConfig {
                          * 后面的规则对已经命中的请求不再生效。
                          */
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
-                        .requestMatchers("/api/doctor/patients/**", "/api/doctor/consultations/**")
+                        .requestMatchers("/api/doctor/patients/**", "/api/doctor/consultations/**",
+                                "/api/doctor/queue/**", "/api/doctor/care/**")
                         .hasAnyRole("DOCTOR", "ADMIN")
                         /*
                          * 预留接口：院方知识库运营（上传 / 列表 / 重建索引）。

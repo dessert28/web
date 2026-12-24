@@ -30,6 +30,9 @@ public class SysNotice {
 
     private String title;
 
+    /** NULL=全院公告；非空=仅该院区患者可见 */
+    private String hospitalCode;
+
     /** 正文。课设阶段按纯文本处理，前端自行换行渲染 */
     private String content;
 

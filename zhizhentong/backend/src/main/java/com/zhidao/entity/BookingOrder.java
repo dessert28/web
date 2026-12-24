@@ -42,6 +42,9 @@ public class BookingOrder {
     /** 下单患者用户 id，只能由当前登录用户令牌确定，不接受请求体传入 */
     private Long userId;
 
+    /** NULL=本人；非空=家庭成员 id */
+    private Long memberId;
+
     /** 院区编码，跨表引用医院与号源 */
     private String hospitalCode;
 
@@ -79,6 +82,10 @@ public class BookingOrder {
      * 否则患者以为点完就不用去自助机了。
      */
     private LocalDateTime checkinAt;
+
+    /** 乐观锁版本：updateById 自动带 WHERE version=? 并 +1，影响 0 行按 409 处理 */
+    @Version
+    private Integer version;
 
     /** 创建时间，由 MyBatis-Plus 插入时自动填充 */
     @TableField(fill = FieldFill.INSERT)

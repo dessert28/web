@@ -10,6 +10,14 @@
 
 SET NAMES utf8mb4;
 
+DROP TABLE IF EXISTS follow_up_feedback;
+DROP TABLE IF EXISTS follow_up_plan;
+DROP TABLE IF EXISTS care_message;
+DROP TABLE IF EXISTS medication_plan;
+DROP TABLE IF EXISTS self_metric;
+DROP TABLE IF EXISTS family_member;
+DROP TABLE IF EXISTS sys_admin_hospital;
+DROP TABLE IF EXISTS booking_queue_state;
 DROP TABLE IF EXISTS doctor_brief_token;
 DROP TABLE IF EXISTS knowledge_doc;
 DROP TABLE IF EXISTS visit_step_progress;
@@ -80,6 +88,7 @@ CREATE TABLE patient_profile (
 CREATE TABLE medical_record (
   id              BIGINT AUTO_INCREMENT PRIMARY KEY,
   user_id         BIGINT       NOT NULL,
+  member_id       BIGINT                COMMENT 'NULL=本人；非空=家庭成员 id',
   hospital_code   VARCHAR(32)  NOT NULL COMMENT '跨院标识，非外键',
   visit_date      DATE         NOT NULL,
   department      VARCHAR(64),
@@ -100,6 +109,7 @@ CREATE TABLE medical_record (
 CREATE TABLE booking_order (
   id                BIGINT AUTO_INCREMENT PRIMARY KEY,
   user_id           BIGINT       NOT NULL,
+  member_id         BIGINT                COMMENT 'NULL=本人；非空=家庭成员 id',
   hospital_code     VARCHAR(32)  NOT NULL,
   department        VARCHAR(64)  NOT NULL,
   visit_time        DATETIME     NOT NULL,
@@ -110,6 +120,7 @@ CREATE TABLE booking_order (
   doctor_id         BIGINT                COMMENT '排班医生 id；为空表示按科室挂号',
   doctor_name       VARCHAR(64)           COMMENT '医生姓名快照',
   checkin_at        DATETIME              COMMENT '本地签到时间；不代表院方侧已报到',
+  version           INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本',
   created_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   deleted           TINYINT(1)   NOT NULL DEFAULT 0,
@@ -122,6 +133,7 @@ CREATE TABLE booking_order (
 CREATE TABLE reminder_task (
   id          BIGINT AUTO_INCREMENT PRIMARY KEY,
   user_id     BIGINT       NOT NULL,
+  member_id   BIGINT                COMMENT 'NULL=本人；非空=家庭成员 id',
   ref_type    VARCHAR(20)  NOT NULL COMMENT 'BOOKING / RECORD / PLAN',
   ref_id      BIGINT                COMMENT '可能为空，表示不挂具体单据',
   title       VARCHAR(200) NOT NULL,
@@ -165,6 +177,7 @@ CREATE TABLE hospital_place (
 CREATE TABLE sys_notice (
   id            BIGINT AUTO_INCREMENT PRIMARY KEY,
   title         VARCHAR(200) NOT NULL,
+  hospital_code VARCHAR(32)           COMMENT 'NULL=全院公告；非空=仅该院区患者可见',
   content       TEXT         NOT NULL COMMENT '正文，课设阶段按纯文本渲染',
   level         VARCHAR(20)  NOT NULL DEFAULT 'INFO' COMMENT 'INFO 通知 / WARN 提醒 / URGENT 紧急',
   pinned        TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '置顶；排序优先于发布时间',
@@ -173,7 +186,8 @@ CREATE TABLE sys_notice (
   created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   deleted       TINYINT(1)   NOT NULL DEFAULT 0,
-  KEY idx_notice_published (status, published_at)
+  KEY idx_notice_published (status, published_at),
+  KEY idx_notice_hospital (hospital_code, status, published_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='系统公告。草稿只对管理端可见';
 
@@ -240,6 +254,7 @@ CREATE TABLE access_preference (
 CREATE TABLE access_audit (
   id            BIGINT AUTO_INCREMENT PRIMARY KEY,
   user_id       BIGINT      NOT NULL COMMENT '被查阅的患者',
+  doctor_id     BIGINT               COMMENT '查阅医生用户 ID；匿名摘要为 NULL',
   hospital_code VARCHAR(32) NOT NULL COMMENT '哪个院区来查的',
   app_key       VARCHAR(64) NOT NULL COMMENT '哪套凭据',
   action        VARCHAR(32) NOT NULL COMMENT 'VIEW_REPORT_LIST / VIEW_REPORT_DETAIL / ARCHIVED',
@@ -310,6 +325,9 @@ CREATE TABLE knowledge_doc (
 CREATE TABLE doctor_brief_token (
   id         BIGINT AUTO_INCREMENT PRIMARY KEY,
   user_id    BIGINT      NOT NULL,
+  member_id  BIGINT               COMMENT '摘要所属家庭成员 id（NULL=本人）',
+  booking_id BIGINT               COMMENT '关联预约单 id（可选）',
+  issued_ip  VARCHAR(64)          COMMENT '签发时客户端 IP',
   token_hash VARCHAR(64) NOT NULL,
   expires_at TIMESTAMP   NOT NULL,
   used_at    TIMESTAMP   NULL,
@@ -529,3 +547,146 @@ CREATE TABLE guidance_rule (
   KEY idx_guidance_rule_type (rule_type, enabled, sort_order)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='导诊规则配置';
+
+-- ============================================================
+-- 29-37. 功能回补新增表（对应 schema-backport.sql）
+-- ============================================================
+
+-- ---------------- 29. 管理员院区范围 ----------------
+CREATE TABLE sys_admin_hospital (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  admin_user_id BIGINT       NOT NULL COMMENT '管理员 user_id',
+  hospital_code VARCHAR(32)  NOT NULL COMMENT '允许管理的院区编码',
+  created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_admin_hospital (admin_user_id, hospital_code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='管理员与院区的范围绑定';
+
+-- ---------------- 30. 家庭成员 / 代管档案 ----------------
+CREATE TABLE family_member (
+  id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+  owner_user_id    BIGINT       NOT NULL,
+  name             VARCHAR(64)  NOT NULL,
+  relation         VARCHAR(20),
+  birth_year       INT,
+  gender           VARCHAR(10),
+  allergy_json     VARCHAR(2000) NOT NULL DEFAULT '[]',
+  chronic_json     VARCHAR(2000) NOT NULL DEFAULT '[]',
+  medication_json  VARCHAR(2000) NOT NULL DEFAULT '[]',
+  created_at       TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at       TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted          TINYINT(1)   NOT NULL DEFAULT 0,
+  KEY idx_family_owner (owner_user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='家庭成员 / 代管档案';
+
+-- ---------------- 31. 患者自测指标 ----------------
+CREATE TABLE self_metric (
+  id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id     BIGINT       NOT NULL,
+  member_id   BIGINT                COMMENT 'NULL=本人；非空=家庭成员 id',
+  metric_type VARCHAR(20)  NOT NULL COMMENT 'BP / GLUCOSE / WEIGHT / TEMP',
+  value1      DOUBLE       NOT NULL,
+  value2      DOUBLE,
+  unit        VARCHAR(20),
+  measured_at DATE         NOT NULL,
+  note        VARCHAR(200),
+  created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted     TINYINT(1)   NOT NULL DEFAULT 0,
+  KEY idx_self_metric_user (user_id, member_id, measured_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='患者自测指标（血压/血糖/体重/体温）';
+
+-- ---------------- 32. 用药计划 ----------------
+CREATE TABLE medication_plan (
+  id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id    BIGINT       NOT NULL,
+  member_id  BIGINT                COMMENT 'NULL=本人；非空=家庭成员 id',
+  drug_name  VARCHAR(128) NOT NULL,
+  dose       VARCHAR(64),
+  times      VARCHAR(200) NOT NULL COMMENT 'HH:mm 逗号分隔',
+  start_date DATE,
+  end_date   DATE,
+  enabled    TINYINT(1)   NOT NULL DEFAULT 1,
+  created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted    TINYINT(1)   NOT NULL DEFAULT 0,
+  KEY idx_med_plan_user (user_id, enabled)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='患者用药计划（每日服药提醒）';
+
+-- ---------------- 33. 医患随访计划 ----------------
+CREATE TABLE follow_up_plan (
+  id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+  doctor_user_id  BIGINT       NOT NULL,
+  patient_user_id BIGINT       NOT NULL,
+  title           VARCHAR(200) NOT NULL,
+  content         VARCHAR(2000),
+  due_date        DATE,
+  status          VARCHAR(20)  NOT NULL DEFAULT 'ACTIVE',
+  created_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted         TINYINT(1)   NOT NULL DEFAULT 0,
+  KEY idx_followup_doctor_patient (doctor_user_id, patient_user_id),
+  KEY idx_followup_patient (patient_user_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='医生随访计划';
+
+-- ---------------- 34. 医患消息 ----------------
+CREATE TABLE care_message (
+  id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+  sender_user_id   BIGINT        NOT NULL,
+  receiver_user_id BIGINT        NOT NULL,
+  content          VARCHAR(2000) NOT NULL,
+  read_at          TIMESTAMP,
+  created_at       TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted          TINYINT(1)    NOT NULL DEFAULT 0,
+  KEY idx_care_msg_pair (sender_user_id, receiver_user_id, created_at),
+  KEY idx_care_msg_receiver (receiver_user_id, read_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='医患消息';
+
+-- ---------------- 35. 随访反馈 ----------------
+CREATE TABLE follow_up_feedback (
+  id                   BIGINT AUTO_INCREMENT PRIMARY KEY,
+  plan_id              BIGINT       NOT NULL,
+  patient_user_id      BIGINT       NOT NULL,
+  doctor_user_id       BIGINT       NOT NULL,
+  member_id            BIGINT,
+  symptom_change       VARCHAR(20)  NOT NULL COMMENT 'BETTER / SAME / WORSE',
+  symptom_note         VARCHAR(1000),
+  medication_adherence VARCHAR(20),
+  medication_note      VARCHAR(500),
+  rechecked            TINYINT(1)   NOT NULL DEFAULT 0,
+  rechecked_date       DATE,
+  metric_snapshot      VARCHAR(1000),
+  note                 VARCHAR(1000),
+  created_at           TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted              TINYINT(1)   NOT NULL DEFAULT 0,
+  KEY idx_followup_feedback_plan (plan_id, created_at),
+  KEY idx_followup_feedback_doctor (doctor_user_id, patient_user_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='随访反馈';
+
+-- ---------------- 36. 院方队列/叫号最近快照 ----------------
+CREATE TABLE booking_queue_state (
+  id                BIGINT AUTO_INCREMENT PRIMARY KEY,
+  external_order_no VARCHAR(64)  NOT NULL,
+  hospital_code     VARCHAR(32)  NOT NULL,
+  department        VARCHAR(64),
+  queue_no          VARCHAR(32),
+  pickup_code       VARCHAR(32),
+  state             VARCHAR(20)  NOT NULL DEFAULT 'WAITING',
+  current_called_no VARCHAR(32),
+  ahead_count       INT,
+  wait_minutes      INT,
+  room              VARCHAR(128),
+  source            VARCHAR(16)  NOT NULL DEFAULT 'HIS',
+  reported_at       TIMESTAMP,
+  created_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_queue_state_order (hospital_code, external_order_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='院方队列/叫号最近快照（Pull/Push 写入）';
+
+-- ---------------- 37. 预留：无新增表（doctor_brief_token 扩展已在上方） ----------------
