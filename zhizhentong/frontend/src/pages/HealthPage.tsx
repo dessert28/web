@@ -22,12 +22,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  createSelfMetric,
+  deleteSelfMetric,
   ensureLogin,
   getProfile,
   getRecords,
+  listSelfMetrics,
   type BackendFailure,
   type MedicalRecord,
   type PatientProfile,
+  type SelfMetric,
 } from '../lib/api';
 import { Callout } from '../components/ui/Callout';
 import { SubPageHeader } from '../components/ui/SubPageHeader';
@@ -57,6 +61,16 @@ const EMPTY: State = { loading: true, failure: null, records: [], profile: null 
 
 export default function HealthPage() {
   const [state, setState] = useState<State>(EMPTY);
+  const [selfMetrics, setSelfMetrics] = useState<SelfMetric[]>([]);
+
+  const loadSelfMetrics = useCallback(async () => {
+    const r = await listSelfMetrics();
+    if (r.ok) setSelfMetrics(r.data);
+  }, []);
+
+  useEffect(() => {
+    void loadSelfMetrics();
+  }, [loadSelfMetrics]);
 
   const load = useCallback(async () => {
     setState((s) => ({ ...s, loading: true, failure: null }));
@@ -107,7 +121,19 @@ export default function HealthPage() {
     void load();
   }, [load]);
 
-  const trends = useMemo(() => buildTrends(state.records), [state.records]);
+  const trends = useMemo(() => {
+    const synthetic = selfMetrics
+      .filter((m) => m.metricType === 'BP' || m.metricType === 'GLUCOSE')
+      .map((m) => ({
+        visitDate: m.measuredAt,
+        ocrText:
+          m.metricType === 'BP'
+            ? `血压 ${m.value1}/${m.value2 ?? ''}`
+            : `空腹血糖 ${m.value1}`,
+        diagnosisBrief: null as string | null,
+      }));
+    return buildTrends([...state.records, ...synthetic]);
+  }, [state.records, selfMetrics]);
   const checkups = useMemo(
     () =>
       buildCheckupSuggestions(state.profile?.chronics ?? [], state.records),
@@ -303,8 +329,10 @@ export default function HealthPage() {
       </div>
 
       <div id="trends" className="scroll-mt-32">
-        <TrendSection trends={trends} recordCount={state.records.length} />
+        <TrendSection trends={trends} recordCount={state.records.length + selfMetrics.length} />
       </div>
+
+      <SelfMetricSection metrics={selfMetrics} onChanged={loadSelfMetrics} />
 
       <div id="meds" className="scroll-mt-32">
         <MedicationSection items={medications} knownNames={state.profile?.medications ?? []} />
@@ -618,6 +646,177 @@ const PREP_META: Record<PrepItem['level'], { label: string; dot: string; box: st
  * <p>一条 must 都没有时（比如常规复查），固定露前两条 ——
  * 收起后一条不剩会让人以为这块是空的。
  */
+/* ============================ 自测指标 ============================ */
+
+const SELF_METRIC_LABEL: Record<string, string> = {
+  BP: '血压',
+  GLUCOSE: '空腹血糖',
+  WEIGHT: '体重',
+  TEMP: '体温',
+};
+
+function SelfMetricSection({
+  metrics,
+  onChanged,
+}: {
+  metrics: SelfMetric[];
+  onChanged: () => Promise<void>;
+}) {
+  const today = new Date().toLocaleDateString('sv-SE');
+  const [type, setType] = useState('BP');
+  const [v1, setV1] = useState('');
+  const [v2, setV2] = useState('');
+  const [measuredAt, setMeasuredAt] = useState(today);
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  async function add() {
+    setMsg(null);
+    const value1 = Number(v1);
+    if (!Number.isFinite(value1) || value1 <= 0) {
+      setMsg('请填写有效的数值。');
+      return;
+    }
+    let value2: number | null = null;
+    if (type === 'BP') {
+      value2 = Number(v2);
+      if (!Number.isFinite(value2) || value2 <= 0 || value1 <= value2) {
+        setMsg('血压请填写收缩压/舒张压（收缩压应大于舒张压）。');
+        return;
+      }
+    }
+    setSaving(true);
+    const r = await createSelfMetric({
+      metricType: type,
+      value1,
+      value2,
+      measuredAt,
+      note: note.trim() || undefined,
+    });
+    setSaving(false);
+    if (!r.ok) {
+      setMsg('message' in r.failure ? r.failure.message : '保存失败，请稍后重试。');
+      return;
+    }
+    setV1('');
+    setV2('');
+    setNote('');
+    setMsg('已记录。可随时删除误录项。');
+    await onChanged();
+  }
+
+  async function remove(id: number) {
+    const r = await deleteSelfMetric(id);
+    if (!r.ok) {
+      setMsg('message' in r.failure ? r.failure.message : '删除失败。');
+      return;
+    }
+    await onChanged();
+  }
+
+  return (
+    <section className="rounded-2xl border border-gray-200 bg-surface p-3">
+      <SectionTitle count={`${metrics.length} 条`}>自测记录</SectionTitle>
+      <p className="mt-1 text-2xs leading-relaxed text-gray-400">
+        记录日常血压/血糖/体重/体温；血压和空腹血糖会并入上面的指标趋势。仅作自我记录，不替代医院检查。
+      </p>
+      <div className="mt-2 grid gap-2 md:grid-cols-5">
+        <label className="text-2xs text-gray-500">
+          类型
+          <select
+            value={type}
+            onChange={(e) => setType(e.target.value)}
+            className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-700"
+          >
+            {Object.entries(SELF_METRIC_LABEL).map(([k, label]) => (
+              <option key={k} value={k}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-2xs text-gray-500">
+          {type === 'BP' ? '收缩压' : '数值'}
+          <input
+            value={v1}
+            onChange={(e) => setV1(e.target.value)}
+            inputMode="decimal"
+            className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-700"
+          />
+        </label>
+        {type === 'BP' ? (
+          <label className="text-2xs text-gray-500">
+            舒张压
+            <input
+              value={v2}
+              onChange={(e) => setV2(e.target.value)}
+              inputMode="decimal"
+              className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-700"
+            />
+          </label>
+        ) : null}
+        <label className="text-2xs text-gray-500">
+          日期
+          <input
+            type="date"
+            value={measuredAt}
+            max={today}
+            onChange={(e) => setMeasuredAt(e.target.value)}
+            className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-700"
+          />
+        </label>
+        <label className="text-2xs text-gray-500">
+          备注（选填）
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-700"
+          />
+        </label>
+      </div>
+      {msg ? <p className="mt-1.5 text-xs text-gray-600">{msg}</p> : null}
+      <button
+        type="button"
+        disabled={saving}
+        onClick={() => void add()}
+        className="mt-2 rounded-lg bg-action px-3 py-1.5 text-xs font-medium text-white disabled:bg-gray-300"
+      >
+        {saving ? '保存中…' : '记录一次'}
+      </button>
+
+      {metrics.length > 0 ? (
+        <ul className="mt-2 space-y-1">
+          {metrics.slice(0, 15).map((m) => (
+            <li
+              key={m.id}
+              className="flex flex-wrap items-baseline gap-2 rounded-lg bg-gray-50 px-2.5 py-1.5 text-xs"
+            >
+              <span className="text-gray-500">{m.measuredAt}</span>
+              <span className="font-medium text-gray-900">
+                {SELF_METRIC_LABEL[m.metricType] ?? m.metricType}
+              </span>
+              <span className="tabular-nums text-gray-700">
+                {m.metricType === 'BP'
+                  ? `${m.value1}/${m.value2 ?? '-'} ${m.unit ?? 'mmHg'}`
+                  : `${m.value1} ${m.unit ?? ''}`}
+              </span>
+              {m.note ? <span className="text-gray-400">{m.note}</span> : null}
+              <button
+                type="button"
+                onClick={() => void remove(m.id)}
+                className="ml-auto text-2xs text-red-500 underline underline-offset-2"
+              >
+                删除
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 function PrepSection({ items, department }: { items: PrepItem[]; department: string }) {
   const [open, setOpen] = useState(false);
   if (items.length === 0) return null;

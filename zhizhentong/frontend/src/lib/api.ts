@@ -383,6 +383,40 @@ export function deleteFamilyMember(id: number) {
   return request<null>(`/api/patient/members/${id}`, { method: 'DELETE' });
 }
 
+/* ============================ 自测指标 ============================ */
+
+export interface SelfMetric {
+  id: number;
+  metricType: 'BP' | 'GLUCOSE' | 'WEIGHT' | 'TEMP' | string;
+  value1: number;
+  value2?: number | null;
+  unit?: string | null;
+  measuredAt: string;
+  note?: string | null;
+}
+
+export function listSelfMetrics() {
+  return request<SelfMetric[]>('/api/patient/metrics');
+}
+
+export function createSelfMetric(input: {
+  metricType: string;
+  value1: number;
+  value2?: number | null;
+  unit?: string;
+  measuredAt: string;
+  note?: string;
+}) {
+  return request<SelfMetric>('/api/patient/metrics', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteSelfMetric(id: number) {
+  return request<null>(`/api/patient/metrics/${id}`, { method: 'DELETE' });
+}
+
 export interface AuthPayload {
   token: string;
   userId: number;
