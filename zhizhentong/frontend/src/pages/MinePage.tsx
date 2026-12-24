@@ -744,6 +744,12 @@ export default function MinePage() {
               sub="为老人/儿童建档案，顶栏切换后数据按成员隔离"
             />
             <RowLink
+              to="/care"
+              Icon={HeartIcon}
+              title="随访与消息"
+              sub="查看医生随访计划、回填结果与消息"
+            />
+            <RowLink
               to="/privacy"
               Icon={LockIcon}
               title="隐私与脱敏"

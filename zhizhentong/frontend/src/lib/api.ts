@@ -492,6 +492,139 @@ export function deleteMedicationPlan(id: number) {
   return request<null>(`/api/patient/medications/${id}`, { method: 'DELETE' });
 }
 
+/* ---------------- 医患随访与消息 ---------------- */
+
+export interface FollowUpPlan {
+  id: number;
+  doctorUserId: number;
+  patientUserId: number;
+  title: string;
+  content?: string | null;
+  dueDate?: string | null;
+  status: string;
+  createdAt?: string | null;
+}
+
+export interface CareMessage {
+  id: number;
+  senderUserId: number;
+  receiverUserId: number;
+  content: string;
+  readAt?: string | null;
+  createdAt?: string | null;
+}
+
+export interface FollowUpFeedback {
+  id: number;
+  planId: number;
+  patientUserId: number;
+  doctorUserId: number;
+  memberId?: number | null;
+  symptomChange: string;
+  symptomNote?: string | null;
+  medicationAdherence?: string | null;
+  medicationNote?: string | null;
+  rechecked: boolean;
+  recheckedDate?: string | null;
+  metricSnapshot?: string | null;
+  note?: string | null;
+  createdAt?: string | null;
+}
+
+export interface FollowUpFeedbackInput {
+  symptomChange: 'BETTER' | 'SAME' | 'WORSE';
+  symptomNote?: string;
+  medicationAdherence?: string;
+  medicationNote?: string;
+  rechecked?: boolean;
+  recheckedDate?: string | null;
+  note?: string;
+}
+
+export interface FollowUpSummaryResult {
+  ok: boolean;
+  summary: string;
+  source: 'llm' | 'rule';
+  degraded?: boolean;
+  disclaimer: string;
+}
+
+export function listPatientFollowUps() {
+  return request<FollowUpPlan[]>('/api/patient/care/followups');
+}
+
+export function completePatientFollowUp(id: number) {
+  return request<FollowUpPlan>(`/api/patient/care/followups/${id}/done`, { method: 'POST' });
+}
+
+export function submitFollowUpFeedback(planId: number, input: FollowUpFeedbackInput) {
+  return request<FollowUpFeedback>(`/api/patient/care/followups/${planId}/feedback`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function listPatientCareMessages() {
+  return request<CareMessage[]>('/api/patient/care/messages');
+}
+
+export function replyCareMessage(receiverId: number, content: string) {
+  return request<CareMessage>('/api/patient/care/messages', {
+    method: 'POST',
+    body: JSON.stringify({ receiverId, content }),
+  });
+}
+
+export function listDoctorFollowUps(patientId: number) {
+  return request<FollowUpPlan[]>(`/api/doctor/care/${patientId}/followups`);
+}
+
+export function createDoctorFollowUp(
+  patientId: number,
+  input: { title: string; content?: string; dueDate?: string | null },
+) {
+  return request<FollowUpPlan>(`/api/doctor/care/${patientId}/followups`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function listDoctorCareMessages(patientId: number) {
+  return request<CareMessage[]>(`/api/doctor/care/${patientId}/messages`);
+}
+
+export function sendDoctorCareMessage(patientId: number, content: string) {
+  return request<CareMessage>(`/api/doctor/care/${patientId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ content }),
+  });
+}
+
+export function listDoctorFollowUpFeedbacks(patientId: number) {
+  return request<FollowUpFeedback[]>(`/api/doctor/care/${patientId}/feedbacks`);
+}
+
+export async function summarizeFollowUpFeedbacks(
+  feedbacks: FollowUpFeedback[],
+): Promise<FollowUpSummaryResult> {
+  const r = await request<Omit<FollowUpSummaryResult, 'ok'>>(
+    '/api/doctor/care/followup-summary',
+    {
+      method: 'POST',
+      body: JSON.stringify({ feedbacks }),
+    },
+  );
+  if (!r.ok) {
+    return {
+      ok: false,
+      summary: '',
+      source: 'rule',
+      disclaimer: '随访摘要服务暂不可用，请直接查看下方反馈记录。',
+    };
+  }
+  return { ok: true, ...r.data };
+}
+
 export interface AuthPayload {
   token: string;
   userId: number;

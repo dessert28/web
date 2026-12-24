@@ -138,6 +138,13 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: 'care',
+        lazy: async () => {
+          const { default: PatientCarePage } = await import('./pages/PatientCarePage');
+          return { Component: PatientCarePage };
+        },
+      },
+      {
         /*
          * 健康管家。
          *

@@ -35,15 +35,25 @@
  * 不写两套逻辑。
  * ------------------------------------------------------------------ */
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
+  createDoctorFollowUp,
   failureMessage,
   getDoctorPatientDetail,
+  listDoctorCareMessages,
+  listDoctorFollowUpFeedbacks,
+  listDoctorFollowUps,
   listDoctorPatients,
+  sendDoctorCareMessage,
   shortDate,
+  summarizeFollowUpFeedbacks,
   type BackendFailure,
+  type CareMessage,
   type DoctorPatientDetail,
   type DoctorPatientRow,
+  type FollowUpFeedback,
+  type FollowUpPlan,
+  type FollowUpSummaryResult,
 } from '../lib/api';
 import {
   changeDoctorBookingStatus,
@@ -743,6 +753,8 @@ function PatientDetail({
         )}
       </div>
 
+      <PatientCarePanel patientId={d.userId} />
+
       <div className="mt-4 border-t border-gray-100 pt-3">
         <SectionTitle
           emphasis={false}
@@ -925,6 +937,209 @@ function PatientDetail({
           </form>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+function PatientCarePanel({ patientId }: { patientId: number }) {
+  const [followups, setFollowups] = useState<FollowUpPlan[]>([]);
+  const [messages, setMessages] = useState<CareMessage[]>([]);
+  const [feedbacks, setFeedbacks] = useState<FollowUpFeedback[]>([]);
+  const [summary, setSummary] = useState<FollowUpSummaryResult | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [title, setTitle] = useState('');
+  const [content, setContent] = useState('');
+  const [dueDate, setDueDate] = useState('');
+  const [message, setMessage] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const [f, m, fb] = await Promise.all([
+      listDoctorFollowUps(patientId),
+      listDoctorCareMessages(patientId),
+      listDoctorFollowUpFeedbacks(patientId),
+    ]);
+    if (f.ok) setFollowups(f.data);
+    else setError(failureMessage(f.failure));
+    if (m.ok) setMessages(m.data);
+    if (fb.ok) {
+      setFeedbacks(fb.data);
+      if (fb.data.length > 0) {
+        const s = await summarizeFollowUpFeedbacks(fb.data);
+        setSummary(s);
+      } else {
+        setSummary(null);
+      }
+    } else {
+      setFeedbacks([]);
+      setSummary(null);
+    }
+    setLoading(false);
+  }, [patientId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function createFollowUp() {
+    if (!title.trim()) {
+      setError('随访标题不能为空');
+      return;
+    }
+    setSaving(true);
+    const r = await createDoctorFollowUp(patientId, {
+      title: title.trim(),
+      content: content.trim() || undefined,
+      dueDate: dueDate || null,
+    });
+    setSaving(false);
+    if (!r.ok) {
+      setError(failureMessage(r.failure));
+      return;
+    }
+    setTitle('');
+    setContent('');
+    setDueDate('');
+    await load();
+  }
+
+  async function sendMessage() {
+    if (!message.trim()) return;
+    setSaving(true);
+    const r = await sendDoctorCareMessage(patientId, message.trim());
+    setSaving(false);
+    if (!r.ok) {
+      setError(failureMessage(r.failure));
+      return;
+    }
+    setMessage('');
+    await load();
+  }
+
+  return (
+    <div className="mt-3 rounded-xl border border-gray-200 bg-surface p-2.5">
+      <SectionTitle emphasis={false} count={`${followups.length} 项 / ${messages.length} 条`}>
+        随访与消息
+      </SectionTitle>
+      {loading ? (
+        <p className="text-xs text-gray-400">读取中…</p>
+      ) : (
+        <>
+          {error ? <p className="mt-1 text-xs text-amber-700">{error}</p> : null}
+          {followups.length > 0 ? (
+            <ul className="mt-2 space-y-1">
+              {followups.map((f) => (
+                <li key={f.id} className="rounded-lg bg-gray-50 px-2 py-1.5 text-xs">
+                  <span className="font-medium text-gray-800">{f.title}</span>
+                  <span className="ml-1 text-2xs text-gray-400">
+                    {f.status === 'DONE' ? '已完成' : f.status}
+                    {f.dueDate ? ` · 截止 ${f.dueDate}` : ''}
+                  </span>
+                  {f.content ? <p className="mt-0.5 text-gray-600">{f.content}</p> : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-xs text-gray-400">还没有随访计划。</p>
+          )}
+
+          {feedbacks.length > 0 ? (
+            <div className="mt-2 rounded-lg border border-brand-100 bg-brand-50/50 px-2.5 py-2">
+              <div className="text-2xs font-medium text-brand-700">随访反馈摘要</div>
+              {summary ? (
+                <>
+                  <p className="mt-0.5 whitespace-pre-line text-xs leading-relaxed text-gray-700">
+                    {summary.summary || '摘要服务暂不可用，请查看下方反馈记录。'}
+                  </p>
+                  <p className="mt-0.5 text-2xs text-gray-400">
+                    {summary.source === 'llm' ? 'LLM 整理（已过安全规则）' : '规则拼接'}
+                    {summary.degraded ? ' · 已降级' : ''}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-0.5 text-xs text-gray-400">摘要生成中…</p>
+              )}
+              <ul className="mt-1.5 space-y-0.5">
+                {feedbacks.slice(0, 3).map((f) => (
+                  <li key={f.id} className="text-2xs leading-relaxed text-gray-500">
+                    {f.createdAt?.slice(0, 10)} · 症状：
+                    {f.symptomChange === 'BETTER'
+                      ? '好转'
+                      : f.symptomChange === 'WORSE'
+                        ? '加重'
+                        : '无明显变化'}
+                    {f.rechecked ? ' · 已复查' : ' · 未复查'}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {messages.length > 0 ? (
+            <ul className="mt-2 space-y-1">
+              {messages.map((m) => (
+                <li key={m.id} className="text-xs leading-relaxed text-gray-700">
+                  <span className="text-2xs text-gray-400">
+                    {m.senderUserId === patientId ? '患者' : '医生'} ·{' '}
+                    {m.createdAt ? m.createdAt.slice(5, 16).replace('T', ' ') : ''}
+                  </span>
+                  <span className="ml-1">{m.content}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+
+          <div className="mt-2 grid gap-1.5 md:grid-cols-4">
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="随访标题"
+              className="h-8 rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-400"
+            />
+            <input
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              placeholder="随访内容"
+              className="h-8 rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-400 md:col-span-2"
+            />
+            <div className="flex gap-1.5">
+              <input
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className="h-8 min-w-0 flex-1 rounded-lg border border-gray-200 bg-surface px-1.5 text-xs outline-none focus:border-brand-400"
+              />
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void createFollowUp()}
+                className="shrink-0 rounded-lg border border-brand-300 bg-brand-50 px-2 text-xs text-brand-700 disabled:opacity-50"
+              >
+                创建随访
+              </button>
+            </div>
+          </div>
+          <div className="mt-1.5 flex gap-1.5">
+            <input
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              placeholder="给患者发消息…"
+              className="h-8 min-w-0 flex-1 rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-400"
+            />
+            <button
+              type="button"
+              disabled={saving || !message.trim()}
+              onClick={() => void sendMessage()}
+              className="shrink-0 rounded-lg bg-action px-3 text-xs text-white disabled:opacity-50"
+            >
+              发送
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
