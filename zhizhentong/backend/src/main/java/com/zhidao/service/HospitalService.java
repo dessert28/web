@@ -57,16 +57,23 @@ public class HospitalService {
                 .stream().map(SysUser::getId).toList();
     }
 
-    /** 某用户在某院区的预约单，按就诊时间正序 */
+    /** 某用户在某院区的预约单，按就诊时间正序（本人） */
     public List<BookingOrder> bookingsOf(long userId) {
+        return bookingsOf(userId, null);
+    }
+
+    /** 某用户指定成员（null=本人）的预约单 */
+    public List<BookingOrder> bookingsOf(long userId, Long memberId) {
         return bookingMapper.selectList(new LambdaQueryWrapper<BookingOrder>()
                 .eq(BookingOrder::getUserId, userId)
+                .isNull(memberId == null, BookingOrder::getMemberId)
+                .eq(memberId != null, BookingOrder::getMemberId, memberId)
                 .orderByAsc(BookingOrder::getVisitTime));
     }
 
     /** 距今天最近的一笔未完成预约；没有则 null */
     public BookingOrder nextBooking(long userId) {
-        return nextBooking(userId, LocalDate.now());
+        return nextBooking(userId, LocalDate.now(), null);
     }
 
     /**
@@ -80,7 +87,11 @@ public class HospitalService {
      * 时间必须从同一个入口进来。
      */
     public BookingOrder nextBooking(long userId, LocalDate today) {
-        return bookingsOf(userId).stream()
+        return nextBooking(userId, today, null);
+    }
+
+    public BookingOrder nextBooking(long userId, LocalDate today, Long memberId) {
+        return bookingsOf(userId, memberId).stream()
                 .filter(b -> !BookingOrder.STATUS_CANCELLED.equals(b.getStatus()))
                 .filter(b -> !BookingOrder.STATUS_COMPLETED.equals(b.getStatus()))
                 .filter(b -> b.getVisitTime() != null

@@ -131,6 +131,13 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: 'family',
+        lazy: async () => {
+          const { default: FamilyMembersPage } = await import('./pages/FamilyMembersPage');
+          return { Component: FamilyMembersPage };
+        },
+      },
+      {
         /*
          * 健康管家。
          *

@@ -36,11 +36,20 @@ public class PatientService {
     private final PatientProfileMapper profileMapper;
     private final MedicalRecordMapper recordMapper;
     private final ObjectMapper objectMapper;
+    private final FamilyMemberService memberService;
 
     /* ============================ 档案 ============================ */
 
     /** 取档案；不存在时返回一个"空档案"而不是 404 —— 新用户第一次打开页面不该看到报错 */
     public PatientProfile getProfile(long userId) {
+        return getProfile(userId, memberService.resolveCurrent(userId));
+    }
+
+    /** 显式指定成员：memberId=null 表示本人，非空返回该成员的档案视图。 */
+    public PatientProfile getProfile(long userId, Long memberId) {
+        if (memberId != null) {
+            return memberService.profileOf(userId, memberId);
+        }
         PatientProfile p = profileMapper.selectOne(
                 new LambdaQueryWrapper<PatientProfile>().eq(PatientProfile::getUserId, userId));
         if (p != null) {
@@ -56,6 +65,9 @@ public class PatientService {
 
     @Transactional
     public PatientProfile updateProfile(long userId, ProfileUpdateRequest req) {
+        if (memberService.resolveCurrent(userId) != null) {
+            throw new BizException(40001, "当前选中家庭成员，请到家庭成员页修改其档案");
+        }
         PatientProfile p = profileMapper.selectOne(
                 new LambdaQueryWrapper<PatientProfile>().eq(PatientProfile::getUserId, userId));
 
@@ -143,6 +155,7 @@ public class PatientService {
     public MedicalRecord addRecord(long userId, NewRecordRequest req) {
         MedicalRecord r = new MedicalRecord();
         r.setUserId(userId);
+        r.setMemberId(memberService.resolveCurrent(userId));
         r.setHospitalCode(req.hospitalCode());
         r.setVisitDate(req.visitDate());
         r.setDepartment(req.department());
@@ -159,8 +172,14 @@ public class PatientService {
 
     /** 跨院时间轴：按就诊日期倒序。不做分页 —— 个人病历量级远达不到需要分页 */
     public List<MedicalRecord> listRecords(long userId) {
+        return listRecords(userId, memberService.resolveCurrent(userId));
+    }
+
+    public List<MedicalRecord> listRecords(long userId, Long memberId) {
         return recordMapper.selectList(new LambdaQueryWrapper<MedicalRecord>()
                 .eq(MedicalRecord::getUserId, userId)
+                .isNull(memberId == null, MedicalRecord::getMemberId)
+                .eq(memberId != null, MedicalRecord::getMemberId, memberId)
                 .orderByDesc(MedicalRecord::getVisitDate)
                 .orderByDesc(MedicalRecord::getId));
     }
@@ -179,8 +198,14 @@ public class PatientService {
 
     /** 某患者在某院区最近一次就诊日期，提醒引擎用它判断"该复查了" */
     public LocalDate lastVisit(long userId, String department) {
+        return lastVisit(userId, department, memberService.resolveCurrent(userId));
+    }
+
+    public LocalDate lastVisit(long userId, String department, Long memberId) {
         MedicalRecord r = recordMapper.selectOne(new LambdaQueryWrapper<MedicalRecord>()
                 .eq(MedicalRecord::getUserId, userId)
+                .isNull(memberId == null, MedicalRecord::getMemberId)
+                .eq(memberId != null, MedicalRecord::getMemberId, memberId)
                 .eq(MedicalRecord::getDepartment, department)
                 .orderByDesc(MedicalRecord::getVisitDate)
                 .last("LIMIT 1"));
@@ -190,6 +215,14 @@ public class PatientService {
     /** 取患者档案（不存在则给空档案）。提醒引擎用它判断慢病与过敏 */
     public PatientProfile profileOf(long userId) {
         return getProfile(userId);
+    }
+
+    /** 按指定成员取档案（null=本人），供提醒引擎等后台线程使用，不读请求头。 */
+    public PatientProfile profileOf(long userId, Long memberId) {
+        if (memberId != null) {
+            return memberService.profileOf(userId, memberId);
+        }
+        return getProfile(userId, null);
     }
 
     /* ============================ 内部 ============================ */

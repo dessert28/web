@@ -27,20 +27,27 @@ import java.util.List;
 public class ReminderService {
 
     private final ReminderTaskMapper reminderMapper;
+    private final FamilyMemberService memberService;
 
-    /** 待处理的提醒，按到期时间正序 —— 最近要做的排最前 */
+    /** 待处理的提醒，按到期时间正序 —— 最近要做的排最前（当前成员） */
     public List<ReminderTask> pending(long userId) {
+        Long memberId = memberService.resolveCurrent(userId);
         return reminderMapper.selectList(new LambdaQueryWrapper<ReminderTask>()
                 .eq(ReminderTask::getUserId, userId)
+                .isNull(memberId == null, ReminderTask::getMemberId)
+                .eq(memberId != null, ReminderTask::getMemberId, memberId)
                 .in(ReminderTask::getStatus, List.of(
                         ReminderTask.STATUS_PENDING, ReminderTask.STATUS_SENT))
                 .orderByAsc(ReminderTask::getDueAt));
     }
 
-    /** 全部提醒（含已完成/已忽略），给"提醒历史"用 */
+    /** 全部提醒（含已完成/已忽略），给"提醒历史"用（当前成员） */
     public List<ReminderTask> all(long userId) {
+        Long memberId = memberService.resolveCurrent(userId);
         return reminderMapper.selectList(new LambdaQueryWrapper<ReminderTask>()
                 .eq(ReminderTask::getUserId, userId)
+                .isNull(memberId == null, ReminderTask::getMemberId)
+                .eq(memberId != null, ReminderTask::getMemberId, memberId)
                 .orderByDesc(ReminderTask::getDueAt));
     }
 
@@ -50,7 +57,9 @@ public class ReminderService {
             throw new BizException("只能标记为 DONE 或 SKIPPED");
         }
         ReminderTask t = reminderMapper.selectById(id);
-        if (t == null || !t.getUserId().equals(userId)) {
+        Long memberId = memberService.resolveCurrent(userId);
+        if (t == null || !t.getUserId().equals(userId)
+                || !java.util.Objects.equals(t.getMemberId(), memberId)) {
             throw new BizException(40400, "提醒不存在");
         }
         if (ReminderTask.STATUS_PENDING.equals(t.getStatus())) {

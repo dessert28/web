@@ -738,6 +738,12 @@ export default function MinePage() {
               sub="用的是你自己的 API Key"
             />
             <RowLink
+              to="/family"
+              Icon={UserIcon}
+              title="家庭成员"
+              sub="为老人/儿童建档案，顶栏切换后数据按成员隔离"
+            />
+            <RowLink
               to="/privacy"
               Icon={LockIcon}
               title="隐私与脱敏"

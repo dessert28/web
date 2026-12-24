@@ -130,6 +130,8 @@ export interface BookingOrder {
   department: string;
   visitTime: string;
   status: string;
+  /** 乐观锁版本；更新冲突时后端返回 409 + 可读提示 */
+  version?: number;
   externalOrderNo: string | null;
   remark: string | null;
   /**
@@ -157,6 +159,25 @@ const TOKEN_KEY = 'zhidao:token';
  * 下次打开仍是熟悉的自动登录体验。
  */
 const SIGNED_OUT_KEY = 'zhidao:signed-out';
+const MEMBER_KEY = 'zhidao:member-id';
+
+/** 老人/儿童切换：0 或空表示本人。 */
+export function getSelectedMemberId(): string {
+  try {
+    return localStorage.getItem(MEMBER_KEY) ?? '0';
+  } catch {
+    return '0';
+  }
+}
+
+export function setSelectedMemberId(id: string): void {
+  try {
+    if (!id || id === '0') localStorage.removeItem(MEMBER_KEY);
+    else localStorage.setItem(MEMBER_KEY, id);
+  } catch {
+    /* ignore */
+  }
+}
 
 export function getToken(): string | null {
   try {
@@ -244,6 +265,8 @@ export async function request<T>(
   };
   const token = currentToken();
   if (token) headers.Authorization = `Bearer ${token}`;
+  const memberId = getSelectedMemberId();
+  if (memberId && memberId !== '0') headers['X-Member-Id'] = memberId;
   if (init.body) headers['Content-Type'] = 'application/json';
 
   let res: Response;
@@ -305,6 +328,61 @@ async function safeJson<T>(res: Response): Promise<T | null> {
  * <p>演示账号 demo / demo1234 是种子数据，不是密钥 —— 它就写在
  * README 与 data.sql 注释里，目的是让评委不用注册就能看功能。
  */
+/* ============================ 家庭成员 ============================ */
+
+export interface FamilyMember {
+  id: number;
+  name: string;
+  relation?: string | null;
+  birthYear?: number | null;
+  gender?: string | null;
+  allergies: string[];
+  chronics: string[];
+  medications: string[];
+  self: boolean;
+}
+
+export function getFamilyMembers() {
+  return request<FamilyMember[]>('/api/patient/members');
+}
+
+export function createFamilyMember(input: {
+  name: string;
+  relation?: string;
+  birthYear?: number | null;
+  gender?: string | null;
+  allergies?: string;
+  chronics?: string;
+  medications?: string;
+}) {
+  return request<FamilyMember>('/api/patient/members', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateFamilyMember(
+  id: number,
+  input: {
+    name: string;
+    relation?: string;
+    birthYear?: number | null;
+    gender?: string | null;
+    allergies?: string;
+    chronics?: string;
+    medications?: string;
+  },
+) {
+  return request<FamilyMember>(`/api/patient/members/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteFamilyMember(id: number) {
+  return request<null>(`/api/patient/members/${id}`, { method: 'DELETE' });
+}
+
 export interface AuthPayload {
   token: string;
   userId: number;
