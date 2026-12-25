@@ -243,6 +243,13 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: 'admin/his',
+        lazy: async () => {
+          const { default: AdminHisPage } = await import('./pages/admin/AdminHisPage');
+          return { Component: AdminHisPage };
+        },
+      },
+      {
         path: 'admin/notices',
         lazy: async () => {
           const { default: AdminNoticesPage } = await import('./pages/admin/AdminNoticesPage');

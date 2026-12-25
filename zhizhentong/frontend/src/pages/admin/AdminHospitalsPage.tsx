@@ -30,6 +30,7 @@ import {
   deleteAdminHospital,
   deletePlace,
   failureMessage,
+  getAdminScope,
   listAdminHospitals,
   listPlaces,
   saveAdminHospital,
@@ -101,6 +102,7 @@ const EMPTY_PLACE: PlaceForm = {
 
 export default function AdminHospitalsPage() {
   const [hospitals, setHospitals] = useState<AdminHospital[]>([]);
+  const [platformAdmin, setPlatformAdmin] = useState(true);
   const [hospitalLoading, setHospitalLoading] = useState(true);
   const [hospitalError, setHospitalError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -121,6 +123,17 @@ export default function AdminHospitalsPage() {
   const [placeFormOpen, setPlaceFormOpen] = useState(false);
   const [placeFormError, setPlaceFormError] = useState<string | null>(null);
   const [placeSaving, setPlaceSaving] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const r = await getAdminScope();
+      if (alive && r.ok) setPlatformAdmin(r.data.platform);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   /* ---------------- 主表：院区列表 ---------------- */
   useEffect(() => {
@@ -301,7 +314,7 @@ export default function AdminHospitalsPage() {
     <AdminShell
       title="院区与科室"
       subtitle="左边选院区，右边维护院内地点 —— 患者导航直接读这张表"
-      action={<Button onClick={openNewHospital}>新建院区</Button>}
+      action={platformAdmin ? <Button onClick={openNewHospital}>新建院区</Button> : undefined}
     >
       {hospitalFormOpen ? (
         <Card className="mb-3">
@@ -458,9 +471,11 @@ export default function AdminHospitalsPage() {
                     <Button size="sm" variant="secondary" onClick={() => openEditHospital(selected)}>
                       编辑院区
                     </Button>
-                    <Button size="sm" variant="danger" onClick={() => void removeHospital(selected)}>
-                      删除
-                    </Button>
+                    {platformAdmin ? (
+                      <Button size="sm" variant="danger" onClick={() => void removeHospital(selected)}>
+                        删除
+                      </Button>
+                    ) : null}
                   </div>
                 }
               >

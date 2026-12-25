@@ -915,6 +915,15 @@ export interface QueueEstimate {
   advice: string;
   /** 必须一起展示：这是估算不是院方实时叫号 */
   disclaimer: string;
+  /** HIS / LOCAL */
+  source?: string;
+  stale?: boolean;
+  updatedAt?: string | null;
+  queueNo?: string | null;
+  pickupCode?: string | null;
+  state?: string | null;
+  currentCalledNo?: string | null;
+  room?: string | null;
 }
 
 export interface QueueInfo {
@@ -1266,6 +1275,52 @@ export interface AdminUser {
   role: string;
   enabled: boolean;
   createdAt?: string | null;
+  /** ADMIN 的院区范围；空数组 = 平台管理员（全部院区） */
+  hospitalCodes?: string[];
+}
+
+export interface AdminScope {
+  platform: boolean;
+  hospitalCodes: string[];
+}
+
+export function getAdminScope() {
+  return request<AdminScope>('/api/admin/scope');
+}
+
+export interface AdminHisCredential {
+  id: number;
+  hospitalCode: string;
+  appKey: string;
+  label?: string | null;
+  contact?: string | null;
+  enabled: boolean;
+  lastUsedAt?: string | null;
+  createdAt?: string | null;
+}
+
+export interface HisPushBatch {
+  id: number;
+  hospitalCode: string;
+  batchId: string;
+  pushType: string;
+  itemCount: number;
+  appliedCount: number;
+  result: string;
+  message?: string | null;
+  createdAt?: string | null;
+}
+
+export interface AdminAccessAudit {
+  id: number;
+  userId?: number | null;
+  doctorId?: number | null;
+  hospitalCode?: string | null;
+  appKey?: string | null;
+  action: string;
+  visitDate?: string | null;
+  itemCount?: number | null;
+  createdAt?: string | null;
 }
 
 export interface AdminHospital {
@@ -1321,6 +1376,8 @@ export interface Notice {
   id: number;
   title: string;
   content: string;
+  /** NULL = 全院公告；非空 = 仅该院区可见 */
+  hospitalCode?: string | null;
   /** INFO / WARN / URGENT，决定患者端公告条的强调色 */
   level: string;
   pinned: boolean;
@@ -1351,6 +1408,7 @@ export function createAdminUser(input: {
   displayName?: string;
   password: string;
   role: string;
+  hospitalCodes?: string[];
 }) {
   return request<{ id: number }>('/api/admin/users', {
     method: 'POST',
@@ -1360,7 +1418,12 @@ export function createAdminUser(input: {
 
 export function updateAdminUser(
   id: number,
-  patch: { role?: string; enabled?: boolean; displayName?: string },
+  patch: {
+    role?: string;
+    enabled?: boolean;
+    displayName?: string;
+    hospitalCodes?: string[];
+  },
 ) {
   return request<null>(`/api/admin/users/${id}`, {
     method: 'PATCH',
@@ -1442,6 +1505,51 @@ export function getDepartmentStats(hospitalCode?: string) {
  */
 export function getRoleStats() {
   return request<StatPoint[]>('/api/admin/stats/roles');
+}
+
+/* ---------------- HIS 接入运维 ---------------- */
+
+export function listAdminHisCredentials() {
+  return request<AdminHisCredential[]>('/api/admin/his/credentials');
+}
+
+export function createAdminHisCredential(input: {
+  hospitalCode: string;
+  label?: string;
+  contact?: string;
+}) {
+  return request<{ credential: AdminHisCredential; appSecret: string }>(
+    '/api/admin/his/credentials',
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+}
+
+export function updateAdminHisCredential(
+  id: number,
+  input: { enabled?: boolean; label?: string; contact?: string },
+) {
+  return request<AdminHisCredential>(`/api/admin/his/credentials/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+}
+
+export function rotateAdminHisCredential(id: number) {
+  return request<{ appSecret: string }>(`/api/admin/his/credentials/${id}/rotate`, {
+    method: 'POST',
+  });
+}
+
+export function deleteAdminHisCredential(id: number) {
+  return request<null>(`/api/admin/his/credentials/${id}`, { method: 'DELETE' });
+}
+
+export function listAdminHisPushes() {
+  return request<HisPushBatch[]>('/api/admin/his/pushes');
+}
+
+export function listAdminAccessAudits() {
+  return request<AdminAccessAudit[]>('/api/admin/his/access-audits');
 }
 
 /* ---------------- 公告 ---------------- */

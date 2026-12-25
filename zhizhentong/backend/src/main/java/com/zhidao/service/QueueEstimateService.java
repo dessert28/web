@@ -1,8 +1,15 @@
 package com.zhidao.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.zhidao.adapter.HospitalAdapter;
+import com.zhidao.adapter.HospitalAdapterRegistry;
 import com.zhidao.entity.BookingOrder;
+import com.zhidao.entity.BookingQueueState;
 import com.zhidao.mapper.BookingOrderMapper;
+import com.zhidao.mapper.BookingQueueStateMapper;
+import org.springframework.util.StringUtils;
+
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -55,6 +62,11 @@ import java.util.List;
 public class QueueEstimateService {
 
     private final BookingOrderMapper bookingMapper;
+    private final BookingQueueStateMapper queueStateMapper;
+    private final HospitalAdapterRegistry adapters;
+
+    /** 院方快照超过这个时间视为可能过期 */
+    private static final int STALE_MINUTES = 5;
 
     /** 没有配置院内地点时的兜底单人耗时（分钟）。三甲门诊常见区间是 8-20 分钟 */
     private static final int DEFAULT_MINUTES_PER_PATIENT = 15;
@@ -77,8 +89,24 @@ public class QueueEstimateService {
             String confidence,
             String reason,
             String advice,
-            String disclaimer
+            String disclaimer,
+            /** HIS / LOCAL */
+            String source,
+            /** 院方快照是否可能已过期 */
+            boolean stale,
+            java.time.LocalDateTime updatedAt,
+            String queueNo,
+            String pickupCode,
+            String state,
+            String currentCalledNo,
+            String room
     ) {
+        /** 兼容旧的 7 参构造（本地估算） */
+        public Estimate(int aheadCount, int waitMinutes, boolean reasonable, String confidence,
+                        String reason, String advice, String disclaimer) {
+            this(aheadCount, waitMinutes, reasonable, confidence, reason, advice, disclaimer,
+                    "LOCAL", false, null, null, null, null, null, null);
+        }
     }
 
     /**
@@ -89,6 +117,42 @@ public class QueueEstimateService {
      * @param now            当前时间
      */
     public Estimate estimate(BookingOrder order, int minutesPerPatient, LocalDateTime now) {
+        String ext = order.getExternalOrderNo();
+        BookingQueueState snapshot = StringUtils.hasText(ext)
+                ? findState(order.getHospitalCode(), ext)
+                : null;
+
+        // 1) 快照新鲜：直接用院方数据
+        if (snapshot != null && isFresh(snapshot, now)) {
+            return fromState(snapshot, false, minutesPerPatient, now);
+        }
+
+        // 2) 快照缺失/过期：尝试向院区适配器拉一次（超时/不支持都不影响主流程）
+        if (StringUtils.hasText(ext)) {
+            try {
+                Optional<HospitalAdapter.QueueInfo> pulled = adapters
+                        .find(order.getHospitalCode())
+                        .flatMap(adapter -> adapter.queryQueue(ext));
+                if (pulled.isPresent()) {
+                    snapshot = upsertState(order, pulled.get(), now);
+                    return fromState(snapshot, false, minutesPerPatient, now);
+                }
+            } catch (RuntimeException e) {
+                log.warn("[queue] 拉取院方队列失败 hospital={} order={}: {}",
+                        order.getHospitalCode(), ext, e.getMessage());
+            }
+        }
+
+        // 3) 有过期快照：仍展示，但明确标记 stale
+        if (snapshot != null) {
+            return fromState(snapshot, true, minutesPerPatient, now);
+        }
+
+        // 4) 完全没有院方数据：退回本地估算
+        return localEstimate(order, minutesPerPatient, now);
+    }
+
+    private Estimate localEstimate(BookingOrder order, int minutesPerPatient, LocalDateTime now) {
         int perPatient = minutesPerPatient > 0 ? minutesPerPatient : DEFAULT_MINUTES_PER_PATIENT;
 
         /*
@@ -180,6 +244,104 @@ public class QueueEstimateService {
                 "以上是按时段预约人数估算的参考值，不是院方实时叫号。"
                         + "实际等待受医生看诊快慢、有人爽约或迟到影响，请以现场叫号为准。"
         );
+    }
+
+    /* ============================ 院方队列快照 ============================ */
+
+    private BookingQueueState findState(String hospitalCode, String externalOrderNo) {
+        return queueStateMapper.selectOne(new LambdaQueryWrapper<BookingQueueState>()
+                .eq(BookingQueueState::getHospitalCode, hospitalCode)
+                .eq(BookingQueueState::getExternalOrderNo, externalOrderNo)
+                .last("LIMIT 1"));
+    }
+
+    private boolean isFresh(BookingQueueState s, LocalDateTime now) {
+        LocalDateTime reported = s.getReportedAt() != null ? s.getReportedAt() : s.getUpdatedAt();
+        if (reported == null) return false;
+        return Math.abs(Duration.between(reported, now).toMinutes()) <= STALE_MINUTES;
+    }
+
+    private BookingQueueState upsertState(BookingOrder order, HospitalAdapter.QueueInfo info,
+                                          LocalDateTime now) {
+        BookingQueueState s = findState(order.getHospitalCode(), order.getExternalOrderNo());
+        boolean isNew = s == null;
+        if (isNew) {
+            s = new BookingQueueState();
+            s.setHospitalCode(order.getHospitalCode());
+            s.setExternalOrderNo(order.getExternalOrderNo());
+        }
+        s.setDepartment(order.getDepartment());
+        s.setQueueNo(info.queueNo());
+        s.setPickupCode(info.pickupCode());
+        s.setState(info.state() == null || info.state().isBlank() ? "WAITING" : info.state());
+        s.setCurrentCalledNo(info.currentCalledNo());
+        s.setAheadCount(info.aheadCount());
+        s.setWaitMinutes(info.waitMinutes());
+        s.setRoom(info.room());
+        s.setSource("HIS");
+        s.setReportedAt(info.updatedAt() == null ? now : info.updatedAt());
+        if (isNew) queueStateMapper.insert(s);
+        else queueStateMapper.updateById(s);
+        return s;
+    }
+
+    private Estimate fromState(BookingQueueState s, boolean stale, int minutesPerPatient,
+                               LocalDateTime now) {
+        int perPatient = minutesPerPatient > 0 ? minutesPerPatient : DEFAULT_MINUTES_PER_PATIENT;
+        String state = s.getState() == null ? "WAITING" : s.getState();
+        int ahead = s.getAheadCount() == null ? 0 : Math.max(0, s.getAheadCount());
+        int wait = s.getWaitMinutes() != null ? Math.max(0, s.getWaitMinutes()) : ahead * perPatient;
+        boolean called = "CALLED".equals(state) || "IN_CONSULT".equals(state);
+        int displayAhead = called ? 0 : ahead;
+        int displayWait = called ? 0 : wait;
+        LocalDateTime updatedAt = s.getReportedAt() != null ? s.getReportedAt() : s.getUpdatedAt();
+
+        String queuePart = StringUtils.hasText(s.getQueueNo()) ? "排队号 " + s.getQueueNo() + "，" : "";
+        String calledPart = StringUtils.hasText(s.getCurrentCalledNo())
+                ? "当前叫到 " + s.getCurrentCalledNo() + "。" : "";
+        String roomPart = StringUtils.hasText(s.getRoom()) ? "诊室：" + s.getRoom() + "。" : "";
+
+        String reason;
+        String advice;
+        switch (state) {
+            case "CALLED" -> {
+                reason = "院方已叫号：" + queuePart + calledPart + roomPart;
+                advice = "请立即前往诊室报到；过号可能需要重新排队。";
+            }
+            case "IN_CONSULT" -> {
+                reason = "您正在就诊中。" + roomPart;
+                advice = "请配合医生完成本次就诊。";
+            }
+            case "DONE" -> {
+                reason = "本次就诊已完成。";
+                advice = "如需复查或取药，请按医生指引办理。";
+            }
+            case "MISSED" -> {
+                reason = "院方记录为已过号。" + calledPart;
+                advice = "请到分诊台咨询重新排队或改约。";
+            }
+            case "CANCELLED" -> {
+                reason = "该院方队列记录已取消。";
+                advice = "如仍需就诊，请重新挂号。";
+            }
+            default -> {
+                reason = "院方实时队列：" + queuePart + "前方还有 " + ahead + " 位，"
+                        + "预计等待 " + wait + " 分钟。" + calledPart;
+                advice = ahead == 0
+                        ? "请到诊区候诊，留意叫号。" + roomPart
+                        : "请留意叫号，前方还有 " + ahead + " 位。" + roomPart;
+            }
+        }
+
+        String updatedText = updatedAt == null ? "刚刚" : updatedAt.toString().replace('T', ' ');
+        String disclaimer = stale
+                ? "院方队列数据可能已过期（最后更新 " + updatedText + "），请以现场叫号为准。"
+                : "院方实时队列数据，更新于 " + updatedText + "；请以现场叫号为准。";
+
+        return new Estimate(
+                displayAhead, displayWait, true, "HIGH", reason, advice, disclaimer,
+                "HIS", stale, updatedAt,
+                s.getQueueNo(), s.getPickupCode(), state, s.getCurrentCalledNo(), s.getRoom());
     }
 
     private String buildReason(int ahead, int perPatient, boolean nearEnough, boolean inFuture) {

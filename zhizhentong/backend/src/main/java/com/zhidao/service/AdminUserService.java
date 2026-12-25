@@ -6,7 +6,11 @@ import com.zhidao.common.BizException;
 import com.zhidao.common.PageResult;
 import com.zhidao.dto.AdminUserCreateRequest;
 import com.zhidao.dto.AdminUserUpdateRequest;
+import com.zhidao.entity.Hospital;
+import com.zhidao.entity.SysAdminHospital;
 import com.zhidao.entity.SysUser;
+import com.zhidao.mapper.HospitalMapper;
+import com.zhidao.mapper.SysAdminHospitalMapper;
 import com.zhidao.mapper.SysUserMapper;
 import com.zhidao.vo.AdminUserView;
 import lombok.RequiredArgsConstructor;
@@ -17,7 +21,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -53,6 +60,9 @@ public class AdminUserService {
 
     private final SysUserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
+    private final AdminScopeService scopeService;
+    private final SysAdminHospitalMapper adminHospitalMapper;
+    private final HospitalMapper hospitalMapper;
 
     /**
      * 分页查询。
@@ -62,6 +72,8 @@ public class AdminUserService {
      * 少一次把哈希读进 JVM 内存，就少一次它出现在异常日志/堆转储里的机会。
      */
     public PageResult<AdminUserView> page(String keyword, String role, long page, long size) {
+        // 用户表是全院级数据；院区管理员只做院区数据，不能列出/管理全部账号
+        scopeService.assertPlatform();
         long safePage = Math.max(1, page);
         long safeSize = Math.min(MAX_PAGE_SIZE, Math.max(1, size));
 
@@ -83,9 +95,11 @@ public class AdminUserService {
         qw.orderByDesc(SysUser::getId);
 
         Page<SysUser> result = userMapper.selectPage(new Page<>(safePage, safeSize), qw);
+        Map<Long, List<String>> scopeMap = loadScopes(result.getRecords());
         List<AdminUserView> records = result.getRecords().stream()
                 .map(u -> new AdminUserView(u.getId(), u.getUsername(), u.getDisplayName(),
-                        u.getRole(), u.getEnabled(), u.getCreatedAt()))
+                        u.getRole(), u.getEnabled(), u.getCreatedAt(),
+                        scopeMap.getOrDefault(u.getId(), List.of())))
                 .toList();
         return PageResult.of(records, result.getTotal(), safePage, safeSize);
     }
@@ -98,6 +112,7 @@ public class AdminUserService {
      */
     @Transactional
     public Long create(AdminUserCreateRequest req) {
+        scopeService.assertPlatform();
         String username = req.username().trim();
         String role = normalizeRole(req.role());
 
@@ -125,6 +140,10 @@ public class AdminUserService {
             throw new BizException(40901, "用户名已被已删除的账号占用，请换一个用户名");
         }
 
+        if (ADMIN.equals(role)) {
+            replaceHospitalScope(user.getId(), req.hospitalCodes());
+        }
+
         // 只记 id 与角色，不记用户名 —— 用户名在生产环境常是手机号
         log.info("管理端新建用户 userId={} role={}", user.getId(), role);
         return user.getId();
@@ -137,6 +156,7 @@ public class AdminUserService {
      */
     @Transactional
     public void update(long operatorId, long userId, AdminUserUpdateRequest req) {
+        scopeService.assertPlatform();
         SysUser target = userMapper.selectById(userId);
         if (target == null) {
             throw new BizException(40401, "用户不存在");
@@ -151,6 +171,9 @@ public class AdminUserService {
              */
             throw new BizException(40301, "不能修改自己的角色或状态");
         }
+        if (self && req.hospitalCodes() != null) {
+            throw new BizException(40301, "不能修改自己的院区范围");
+        }
 
         if (req.role() != null) {
             String role = normalizeRole(req.role());
@@ -158,6 +181,11 @@ public class AdminUserService {
                 ensureNotLastAdmin(userId, "不能降级最后一个启用的管理员");
             }
             target.setRole(role);
+        }
+
+        String nextRole = target.getRole();
+        if (req.hospitalCodes() != null && !req.hospitalCodes().isEmpty() && !ADMIN.equals(nextRole)) {
+            throw new BizException(40001, "只有管理员可以设置院区范围");
         }
 
         if (req.enabled() != null) {
@@ -172,6 +200,13 @@ public class AdminUserService {
         }
 
         userMapper.updateById(target);
+
+        if (!ADMIN.equals(target.getRole())) {
+            deleteHospitalScope(userId);
+        } else if (req.hospitalCodes() != null) {
+            replaceHospitalScope(userId, req.hospitalCodes());
+        }
+
         log.info("管理端修改用户 userId={} by={}", userId, operatorId);
     }
 
@@ -184,6 +219,7 @@ public class AdminUserService {
      */
     @Transactional
     public void delete(long operatorId, long userId) {
+        scopeService.assertPlatform();
         if (operatorId == userId) {
             throw new BizException(40301, "不能删除自己的账号");
         }
@@ -195,10 +231,61 @@ public class AdminUserService {
             ensureNotLastAdmin(userId, "不能删除最后一个启用的管理员");
         }
         userMapper.deleteById(userId);
+        deleteHospitalScope(userId);
         log.info("管理端删除用户 userId={} by={}", userId, operatorId);
     }
 
     /* ============================ 内部 ============================ */
+
+    /** 批量取管理员院区范围，避免列表页逐行查库 */
+    private Map<Long, List<String>> loadScopes(List<SysUser> users) {
+        List<Long> adminIds = users.stream()
+                .filter(u -> ADMIN.equals(u.getRole()))
+                .map(SysUser::getId)
+                .toList();
+        if (adminIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, List<String>> map = new HashMap<>();
+        for (SysAdminHospital row : adminHospitalMapper.selectList(
+                new LambdaQueryWrapper<SysAdminHospital>()
+                        .in(SysAdminHospital::getAdminUserId, adminIds)
+                        .orderByAsc(SysAdminHospital::getHospitalCode))) {
+            map.computeIfAbsent(row.getAdminUserId(), k -> new ArrayList<>()).add(row.getHospitalCode());
+        }
+        return map;
+    }
+
+    /**
+     * 覆盖管理员的院区范围。空列表/不传 = 平台管理员（全部院区）。
+     * 先校验所有编码存在，再删除旧绑定 —— 避免部分编码写进去后才失败。
+     */
+    private void replaceHospitalScope(long userId, List<String> codes) {
+        List<String> unique = codes == null ? List.of() : codes.stream()
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .distinct()
+                .toList();
+        for (String code : unique) {
+            Long exists = hospitalMapper.selectCount(new LambdaQueryWrapper<Hospital>()
+                    .eq(Hospital::getHospitalCode, code));
+            if (exists == null || exists == 0) {
+                throw new BizException(40001, "院区编码不存在：" + code);
+            }
+        }
+        deleteHospitalScope(userId);
+        for (String code : unique) {
+            SysAdminHospital row = new SysAdminHospital();
+            row.setAdminUserId(userId);
+            row.setHospitalCode(code);
+            adminHospitalMapper.insert(row);
+        }
+    }
+
+    private void deleteHospitalScope(long userId) {
+        adminHospitalMapper.delete(new LambdaQueryWrapper<SysAdminHospital>()
+                .eq(SysAdminHospital::getAdminUserId, userId));
+    }
 
     private String normalizeRole(String role) {
         String r = role == null ? "" : role.trim().toUpperCase();

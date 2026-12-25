@@ -3,6 +3,8 @@ package com.zhidao.dto;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
+import java.util.List;
+
 /**
  * 管理端新建用户。
  *
@@ -27,6 +29,9 @@ public record AdminUserCreateRequest(
         String password,
 
         @NotBlank(message = "角色不能为空")
-        String role
+        String role,
+
+        /** 仅对 ADMIN 生效：空/不传 = 平台管理员（全部院区） */
+        List<String> hospitalCodes
 ) {
 }

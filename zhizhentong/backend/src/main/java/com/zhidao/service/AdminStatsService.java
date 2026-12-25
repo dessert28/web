@@ -29,21 +29,18 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * 管理端统计服务（概览、预约趋势、科室分布、角色分布、药品统计）。
+ * 管理端统计。
  *
- * <p>权限边界：上层接口位于 {@code /api/admin/stats/**}，由 SecurityConfig 统一要求 ADMIN。
- * hospitalCode 参数只是展示口径（按院区过滤），不是权限参数。
- *
- * <p>大部分聚合用 {@code QueryWrapper} + {@code selectMaps}/{@code selectCount}，
+ * <p>全部用 {@code QueryWrapper} + {@code selectMaps}/{@code selectCount}，
  * 不写 XML：这些查询都是一次聚合，放 XML 里既不比 Java 清晰，
- * 又多一份需要跟着实体字段改的维护面。药品统计量级较小，
- * 用 {@code selectList} 后在 Java 内聚合，兼顾 H2/MySQL 方言兼容。
+ * 又多一份需要跟着实体字段改的维护面。
  *
  * <p><b>逻辑删除由插件统一处理</b>：聚合查询同样会被追加 {@code deleted = 0}。
  * 这里不做也不该做手工过滤 —— 一旦有人漏写一处，
- * 统计数字就会把已删除的用户/病历/药品算进去，而这种偏差没人会对账。
+ * 统计数字就会把已删除的用户/病历算进去，而这种偏差没人会对账。
  */
 @Slf4j
 @Service
@@ -62,8 +59,8 @@ public class AdminStatsService {
     private final BookingOrderMapper bookingMapper;
     private final MedicalRecordMapper recordMapper;
     private final SysNoticeMapper noticeMapper;
-    /** 药品统计数据源：仅单表条件查询 + Java 聚合，无联表 */
     private final MedicineMapper medicineMapper;
+    private final AdminScopeService scopeService;
 
     /**
      * 全院口径的概览（兼容无参调用）。
@@ -94,19 +91,19 @@ public class AdminStatsService {
      * </ul>
      */
     public Overview overview(String hospitalCode) {
-        String code = normalizeCode(hospitalCode);
+        Set<String> codes = scopeService.current().effectiveFilter(hospitalCode);
         LocalDate today = LocalDate.now();
         LocalDateTime dayStart = today.atStartOfDay();
         LocalDateTime dayEnd = today.plusDays(1).atStartOfDay();
 
         long hospitalCount;
-        if (code == null) {
+        if (codes == null) {
             hospitalCount = count(hospitalMapper.selectCount(null));
         } else {
-            // 筛单院区时"院区数"只能是 1 或 0（编码不存在），
+            // 筛单院区/院区管理员时"院区数"只数被允许且真实存在的院区，
             // 不能返回全表数量 —— 那会让"院区数 2"和单院区标题同时出现
             hospitalCount = count(hospitalMapper.selectCount(new LambdaQueryWrapper<Hospital>()
-                    .eq(Hospital::getHospitalCode, code))) > 0 ? 1L : 0L;
+                    .in(Hospital::getHospitalCode, codes)));
         }
 
         return new Overview(
@@ -119,14 +116,14 @@ public class AdminStatsService {
                         .eq(SysUser::getRole, "ADMIN"))),
                 hospitalCount,
                 count(placeMapper.selectCount(new LambdaQueryWrapper<HospitalPlace>()
-                        .eq(code != null, HospitalPlace::getHospitalCode, code))),
+                        .in(codes != null, HospitalPlace::getHospitalCode, codes))),
                 count(bookingMapper.selectCount(new LambdaQueryWrapper<BookingOrder>()
-                        .eq(code != null, BookingOrder::getHospitalCode, code))),
+                        .in(codes != null, BookingOrder::getHospitalCode, codes))),
                 count(recordMapper.selectCount(new LambdaQueryWrapper<MedicalRecord>()
-                        .eq(code != null, MedicalRecord::getHospitalCode, code))),
+                        .in(codes != null, MedicalRecord::getHospitalCode, codes))),
                 count(noticeMapper.selectCount(null)),
                 count(bookingMapper.selectCount(new LambdaQueryWrapper<BookingOrder>()
-                        .eq(code != null, BookingOrder::getHospitalCode, code)
+                        .in(codes != null, BookingOrder::getHospitalCode, codes)
                         .ge(BookingOrder::getVisitTime, dayStart)
                         .lt(BookingOrder::getVisitTime, dayEnd))));
     }
@@ -155,7 +152,7 @@ public class AdminStatsService {
         int n = Math.min(MAX_TREND_DAYS, Math.max(1, days));
         LocalDate today = LocalDate.now();
         LocalDate start = today.minusDays(n - 1L);
-        String code = normalizeCode(hospitalCode);
+        Set<String> codes = scopeService.current().effectiveFilter(hospitalCode);
 
         /*
          * 按天聚合用 CAST(... AS DATE)：MySQL 与 H2（MODE=MySQL）都支持，
@@ -163,7 +160,7 @@ public class AdminStatsService {
          */
         QueryWrapper<BookingOrder> qw = new QueryWrapper<BookingOrder>()
                 .select("CAST(visit_time AS DATE) AS visit_day", "COUNT(*) AS cnt")
-                .eq(code != null, "hospital_code", code)
+                .in(codes != null, "hospital_code", codes)
                 .ge("visit_time", start.atStartOfDay())
                 .lt("visit_time", today.plusDays(1).atStartOfDay())
                 .groupBy("CAST(visit_time AS DATE)");
@@ -197,17 +194,17 @@ public class AdminStatsService {
     }
 
     public List<NameValue> departments(String hospitalCode) {
-        String code = normalizeCode(hospitalCode);
+        Set<String> codes = scopeService.current().effectiveFilter(hospitalCode);
         Map<String, Long> merged = new LinkedHashMap<>();
         collectDepartmentCounts(bookingMapper.selectMaps(new QueryWrapper<BookingOrder>()
                 .select("department AS dept_name", "COUNT(*) AS cnt")
-                .eq(code != null, "hospital_code", code)
+                .in(codes != null, "hospital_code", codes)
                 .isNotNull("department")
                 .ne("department", "")
                 .groupBy("department")), merged);
         collectDepartmentCounts(recordMapper.selectMaps(new QueryWrapper<MedicalRecord>()
                 .select("department AS dept_name", "COUNT(*) AS cnt")
-                .eq(code != null, "hospital_code", code)
+                .in(codes != null, "hospital_code", codes)
                 .isNotNull("department")
                 .ne("department", "")
                 .groupBy("department")), merged);
@@ -245,96 +242,45 @@ public class AdminStatsService {
         return list;
     }
 
-    /**
-     * 药品统计（全院口径，兼容无参调用）。
-     *
-     * @return 药品总量、Top5 使用排行与分类分布
-     */
     public MedicineStats medicineStats() {
         return medicineStats(null);
     }
 
-    /**
-     * 药品统计（可按院区收敛）。
-     *
-     * <p>用 selectList 后在 Java 内聚合，而不是写 SQL GROUP BY：
-     * 药品量级是"每院几十到几百条"，一次查询足够；
-     * 同时规避 H2 与 MySQL 在别名大小写、分组函数上的方言差异。
-     * 逻辑删除仍由插件统一追加 {@code deleted = 0}。
-     *
-     * <p>口径：totalKinds 为未删除药品条数；totalStock/totalUsage 分别为 stock 与 usageCount 之和
-     * （null 按 0 处理）；topUsed 按药品名合并 usageCount 后降序取前 5（同名药品合并，
-     * 次数相同按名称升序保证顺序稳定）；categories 按分类合并 usageCount 后降序返回，
-     * 空白分类归入「未分类」。本方法只读、不加事务。
-     *
-     * @param hospitalCode 院区编码，可选；空串/null 视为全部院区
-     * @return 药品总量、Top5 使用排行与分类分布
-     */
+    /** 药品统计（按院区范围收敛）。 */
     public MedicineStats medicineStats(String hospitalCode) {
-        String code = normalizeCode(hospitalCode);
-        // eq 的 condition 为 false 时不拼该条件，实现可选院区过滤；逻辑删除由插件追加
+        Set<String> codes = scopeService.current().effectiveFilter(hospitalCode);
         List<Medicine> medicines = medicineMapper.selectList(new LambdaQueryWrapper<Medicine>()
-                .eq(code != null, Medicine::getHospitalCode, code));
-
+                .in(codes != null, Medicine::getHospitalCode, codes));
         long totalStock = 0L;
         long totalUsage = 0L;
-        // 用 LinkedHashMap 聚合同名/同分类，后续显式排序保证结果稳定
         Map<String, Long> usageByName = new LinkedHashMap<>();
         Map<String, Long> usageByCategory = new LinkedHashMap<>();
-
         for (Medicine m : medicines) {
-            // 数值列在 schema 中非空默认 0，这里再兜底 null，避免历史数据或手工库导致 NPE
             long stock = m.getStock() == null ? 0L : m.getStock();
             long usage = m.getUsageCount() == null ? 0L : m.getUsageCount();
             totalStock += stock;
             totalUsage += usage;
-
-            // 名称/分类为空时给出可读兜底，避免图表出现空标签
             String name = m.getName() == null || m.getName().isBlank() ? "未命名药品" : m.getName();
             usageByName.merge(name, usage, Long::sum);
-
             String category = m.getCategory() == null || m.getCategory().isBlank()
                     ? "未分类" : m.getCategory();
             usageByCategory.merge(category, usage, Long::sum);
         }
-
-        // topUsed：按合并后的 usageCount 降序，次数相同按名称升序稳定排序，只取前 5
         List<MedicineUsage> topUsed = usageByName.entrySet().stream()
                 .sorted(Comparator.comparingLong((Map.Entry<String, Long> e) -> e.getValue())
-                        .reversed()
-                        .thenComparing(Map.Entry::getKey))
+                        .reversed().thenComparing(Map.Entry::getKey))
                 .limit(5)
                 .map(e -> new MedicineUsage(e.getKey(), e.getValue()))
                 .toList();
-
-        // categories：按合并后的 usageCount 降序返回全部分类，次数相同按名称升序
         List<NameValue> categories = usageByCategory.entrySet().stream()
                 .sorted(Comparator.comparingLong((Map.Entry<String, Long> e) -> e.getValue())
-                        .reversed()
-                        .thenComparing(Map.Entry::getKey))
+                        .reversed().thenComparing(Map.Entry::getKey))
                 .map(e -> new NameValue(e.getKey(), e.getValue()))
                 .toList();
-
         return new MedicineStats(medicines.size(), totalStock, totalUsage, topUsed, categories);
     }
 
     /* ============================ 内部 ============================ */
-
-    /**
-     * 把院区参数归一成"真正的 null"。
-     *
-     * <p>前端下拉的"全部院区"会传空串（{@code ?hospitalCode=}），
-     * 如果直接拿去 {@code eq}，就会变成"查 hospital_code = ''"，
-     * 结果是全 0 而不是全院 —— 这种错看起来像"院里没数据"，
-     * 排查时会先怀疑数据库，实际是参数没清洗。
-     */
-    private String normalizeCode(String hospitalCode) {
-        if (hospitalCode == null) {
-            return null;
-        }
-        String trimmed = hospitalCode.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
 
     private void collectDepartmentCounts(List<Map<String, Object>> rows, Map<String, Long> target) {
         for (Map<String, Object> row : rows) {
@@ -414,28 +360,13 @@ public class AdminStatsService {
     public record TrendPoint(String date, long count) {
     }
 
-    /** 通用"名称 + 数值"结构，科室、角色与药品分类分布共用 */
+    /** 通用"名称 + 数值"结构，科室与角色分布共用 */
     public record NameValue(String name, long value) {
     }
 
-    /**
-     * 药品使用排行条目。
-     *
-     * @param name       药品名（同名药品已合并）
-     * @param usageCount 合并后的使用次数
-     */
     public record MedicineUsage(String name, long usageCount) {
     }
 
-    /**
-     * 药品统计结果。
-     *
-     * @param totalKinds 未删除药品条数
-     * @param totalStock 库存总数（stock 之和）
-     * @param totalUsage 使用次数总数（usageCount 之和）
-     * @param topUsed    使用次数 Top5 排行（按 usageCount 降序）
-     * @param categories 按 category 汇总 usageCount 的分类分布（按 value 降序）
-     */
     public record MedicineStats(
             long totalKinds,
             long totalStock,

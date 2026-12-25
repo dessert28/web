@@ -29,6 +29,7 @@ import { SectionTitle } from '../../components/ui/SectionTitle';
 import {
   deleteAdminNotice,
   failureMessage,
+  listAdminHospitals,
   listAdminNotices,
   saveAdminNotice,
   type Notice,
@@ -48,6 +49,7 @@ function levelStyle(level: string) {
 interface NoticeForm {
   title: string;
   content: string;
+  hospitalCode: string;
   level: string;
   pinned: boolean;
   status: string;
@@ -56,6 +58,7 @@ interface NoticeForm {
 const EMPTY_FORM: NoticeForm = {
   title: '',
   content: '',
+  hospitalCode: '',
   level: 'INFO',
   pinned: false,
   status: 'DRAFT',
@@ -78,6 +81,18 @@ export default function AdminNoticesPage() {
   const [form, setForm] = useState<NoticeForm>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [hospitals, setHospitals] = useState<{ hospitalCode: string; name: string }[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const r = await listAdminHospitals({ size: 50 });
+      if (alive && r.ok) setHospitals(r.data.records);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -112,6 +127,7 @@ export default function AdminNoticesPage() {
     setForm({
       title: n.title,
       content: n.content,
+      hospitalCode: n.hospitalCode ?? '',
       level: n.level,
       pinned: n.pinned,
       status: n.status,
@@ -136,6 +152,7 @@ export default function AdminNoticesPage() {
       {
         title: form.title.trim(),
         content: form.content.trim(),
+        hospitalCode: form.hospitalCode || null,
         level: form.level,
         pinned: form.pinned,
         status: form.status,
@@ -241,6 +258,21 @@ export default function AdminNoticesPage() {
               </AdminField>
             </div>
           </div>
+
+          <AdminField label="发布范围" hint="不选 = 全院公告；院区管理员只能发绑定院区">
+            <select
+              className={adminFieldClass}
+              value={form.hospitalCode}
+              onChange={(e) => setForm({ ...form, hospitalCode: e.target.value })}
+            >
+              <option value="">全院公告</option>
+              {hospitals.map((h) => (
+                <option key={h.hospitalCode} value={h.hospitalCode}>
+                  {h.name}（{h.hospitalCode}）
+                </option>
+              ))}
+            </select>
+          </AdminField>
 
           {formError ? (
             <Callout tone="critical" dense className="mt-2.5">

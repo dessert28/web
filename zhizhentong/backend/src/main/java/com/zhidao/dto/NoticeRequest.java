@@ -23,6 +23,9 @@ public record NoticeRequest(
 
         Boolean pinned,
 
-        String status
+        String status,
+
+        /** 空/null=全院公告（仅平台管理员）；非空=院区公告 */
+        String hospitalCode
 ) {
 }

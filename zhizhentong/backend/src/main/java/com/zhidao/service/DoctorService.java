@@ -66,6 +66,7 @@ public class DoctorService {
     private final DepartmentMapper departmentMapper;
     private final HospitalMapper hospitalMapper;
     private final SysUserMapper userMapper;
+    private final AdminScopeService scopeService;
 
     /* ============================ 公开目录 ============================ */
 
@@ -200,8 +201,9 @@ public class DoctorService {
         long safeSize = Math.min(MAX_PAGE_SIZE, Math.max(1, size));
 
         LambdaQueryWrapper<Doctor> qw = new LambdaQueryWrapper<>();
-        if (StringUtils.hasText(hospitalCode)) {
-            qw.eq(Doctor::getHospitalCode, hospitalCode.trim());
+        Set<String> scopedCodes = scopeService.current().effectiveFilter(hospitalCode);
+        if (scopedCodes != null) {
+            qw.in(Doctor::getHospitalCode, scopedCodes);
         }
         if (departmentId != null) {
             qw.eq(Doctor::getDepartmentId, departmentId);
@@ -248,6 +250,7 @@ public class DoctorService {
      */
     @Transactional
     public Long create(DoctorRequest req) {
+        scopeService.current().requireAllowed(req.hospitalCode() == null ? null : req.hospitalCode().trim());
         Validated v = validateDoctorRequest(req);
         Doctor d = new Doctor();
         applyDoctor(d, req, v);
@@ -274,6 +277,8 @@ public class DoctorService {
         if (d == null) {
             throw new BizException(40400, "医生不存在");
         }
+        scopeService.current().requireAllowed(d.getHospitalCode());
+        scopeService.current().requireAllowed(req.hospitalCode() == null ? null : req.hospitalCode().trim());
         Validated v = validateDoctorRequest(req);
         applyDoctor(d, req, v);
         doctorMapper.updateById(d);
@@ -295,6 +300,7 @@ public class DoctorService {
         if (d == null) {
             throw new BizException(40400, "医生不存在");
         }
+        scopeService.current().requireAllowed(d.getHospitalCode());
         doctorMapper.deleteById(id);
         // 同事务内逻辑删除排班（MyBatis-Plus 的 delete 会按 @TableLogic 生成 UPDATE）
         scheduleMapper.delete(new LambdaQueryWrapper<DoctorSchedule>()
@@ -314,7 +320,7 @@ public class DoctorService {
      * @throws BizException 40400 医生不存在
      */
     public List<AdminDoctorScheduleView> listSchedules(long doctorId) {
-        requireDoctor(doctorId);
+        scopeService.current().requireAllowed(requireDoctor(doctorId).getHospitalCode());
         List<DoctorSchedule> schedules = scheduleMapper.selectList(new LambdaQueryWrapper<DoctorSchedule>()
                 .eq(DoctorSchedule::getDoctorId, doctorId)
                 .orderByAsc(DoctorSchedule::getWorkDate)
@@ -338,6 +344,7 @@ public class DoctorService {
     @Transactional
     public Long createSchedule(DoctorScheduleRequest req) {
         validateScheduleRequest(req);
+        scopeService.current().requireAllowed(requireDoctor(req.doctorId()).getHospitalCode());
         DoctorSchedule s = new DoctorSchedule();
         applySchedule(s, req);
         // 新建时未指定启用状态则默认启用
@@ -366,6 +373,8 @@ public class DoctorService {
             throw new BizException(40400, "排班不存在");
         }
         validateScheduleRequest(req);
+        scopeService.current().requireAllowed(requireDoctor(s.getDoctorId()).getHospitalCode());
+        scopeService.current().requireAllowed(requireDoctor(req.doctorId()).getHospitalCode());
         applySchedule(s, req);
         scheduleMapper.updateById(s);
         log.info("管理端更新排班 id={}", id);
@@ -386,6 +395,7 @@ public class DoctorService {
         if (s == null) {
             throw new BizException(40400, "排班不存在");
         }
+        scopeService.current().requireAllowed(requireDoctor(s.getDoctorId()).getHospitalCode());
         scheduleMapper.deleteById(id);
         log.info("管理端删除排班 id={}", id);
     }

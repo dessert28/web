@@ -1,6 +1,8 @@
 package com.zhidao.his;
 
+import com.zhidao.entity.BookingQueueState;
 import com.zhidao.entity.HospitalPlace;
+import com.zhidao.mapper.BookingQueueStateMapper;
 import com.zhidao.mapper.HospitalPlaceMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,6 +47,9 @@ class HisControllerTest {
     @Autowired
     private HospitalPlaceMapper placeMapper;
 
+    @Autowired
+    private BookingQueueStateMapper queueStateMapper;
+
     private String ts() {
         return String.valueOf(Instant.now().getEpochSecond());
     }
@@ -73,6 +78,76 @@ class HisControllerTest {
     void keepSeedCredential() {
         // 前置条件：演示凭据必须存在，否则所有用例都会 401，失败原因难查
         assertThat(mvc).isNotNull();
+    }
+
+    @Test
+    @DisplayName("院方推送队列快照与叫号事件：更新快照、幂等、按凭据院区隔离")
+    void queueSnapshotAndCallPush() throws Exception {
+        String snapshotPath = "/api/his/queue-snapshot";
+        String snapshotBody = """
+                {"batchId":"qs-1","hospitalCode":"Z2-JFL","items":[
+                  {"orderNo":"Z2-JFL-1001","queueNo":"A032","pickupCode":"A032",
+                   "state":"WAITING","currentCalledNo":"A028","aheadCount":4,
+                   "estimatedWaitMinutes":20,"room":"3诊室","updatedAt":"2026-12-16T08:42:10"}
+                ]}
+                """;
+        String ts1 = ts();
+        String sig1 = HisSignature.sign(APP_SECRET, "POST", snapshotPath, ts1, "n1", snapshotBody);
+        mvc.perform(post(snapshotPath)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-App-Key", APP_KEY)
+                        .header("X-Timestamp", ts1)
+                        .header("X-Nonce", "n1")
+                        .header("X-Signature", sig1)
+                        .content(snapshotBody.getBytes(StandardCharsets.UTF_8)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.applied").value(1));
+
+        BookingQueueState state = queueStateMapper.selectOne(
+                new LambdaQueryWrapper<BookingQueueState>()
+                        .eq(BookingQueueState::getHospitalCode, "Z2-JFL")
+                        .eq(BookingQueueState::getExternalOrderNo, "Z2-JFL-1001"));
+        assertThat(state).isNotNull();
+        assertThat(state.getQueueNo()).isEqualTo("A032");
+        assertThat(state.getState()).isEqualTo("WAITING");
+        assertThat(state.getAheadCount()).isEqualTo(4);
+
+        // 同批重放：幂等返回 duplicated
+        String ts2 = ts();
+        String sig2 = HisSignature.sign(APP_SECRET, "POST", snapshotPath, ts2, "n2", snapshotBody);
+        mvc.perform(post(snapshotPath)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-App-Key", APP_KEY)
+                        .header("X-Timestamp", ts2)
+                        .header("X-Nonce", "n2")
+                        .header("X-Signature", sig2)
+                        .content(snapshotBody.getBytes(StandardCharsets.UTF_8)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.duplicated").value(true));
+
+        String callPath = "/api/his/queue-call";
+        String callBody = """
+                {"eventId":"qc-1","items":[
+                  {"orderNo":"Z2-JFL-1001","queueNo":"A032","state":"CALLED",
+                   "calledNo":"A032","room":"3诊室","calledAt":"2026-12-16T08:45:00"}
+                ]}
+                """;
+        String ts3 = ts();
+        String sig3 = HisSignature.sign(APP_SECRET, "POST", callPath, ts3, "n3", callBody);
+        mvc.perform(post(callPath)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-App-Key", APP_KEY)
+                        .header("X-Timestamp", ts3)
+                        .header("X-Nonce", "n3")
+                        .header("X-Signature", sig3)
+                        .content(callBody.getBytes(StandardCharsets.UTF_8)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.applied").value(1));
+
+        BookingQueueState called = queueStateMapper.selectById(state.getId());
+        assertThat(called.getState()).isEqualTo("CALLED");
+        assertThat(called.getCurrentCalledNo()).isEqualTo("A032");
+        assertThat(called.getAheadCount()).isZero();
     }
 
     /* ============================ 认证 ============================ */

@@ -1,9 +1,13 @@
 package com.zhidao.his;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.zhidao.entity.BookingOrder;
+import com.zhidao.entity.BookingQueueState;
 import com.zhidao.entity.HospitalCredential;
 import com.zhidao.entity.HospitalPlace;
 import com.zhidao.entity.HisPushBatch;
+import com.zhidao.mapper.BookingOrderMapper;
+import com.zhidao.mapper.BookingQueueStateMapper;
 import com.zhidao.mapper.HospitalCredentialMapper;
 import com.zhidao.mapper.HospitalPlaceMapper;
 import com.zhidao.mapper.HisPushBatchMapper;
@@ -11,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -47,6 +52,11 @@ public class HisIngestService {
     private final HospitalCredentialMapper credentialMapper;
     private final HospitalPlaceMapper placeMapper;
     private final HisPushBatchMapper batchMapper;
+    private final BookingOrderMapper bookingMapper;
+    private final BookingQueueStateMapper queueStateMapper;
+
+    private static final Set<String> QUEUE_STATES = Set.of(
+            "WAITING", "CALLED", "IN_CONSULT", "DONE", "MISSED", "CANCELLED");
 
     /** 允许的地点类型，与 HospitalNavService 的 STAGE_ORDER 保持一致 */
     private static final Set<String> ALLOWED_TYPES = Set.of(
@@ -128,7 +138,31 @@ public class HisIngestService {
 
     /* ============================ 推送院内地点 ============================ */
 
-    /** 院方推送的一条地点 */
+    /** 院方推送的单条队列快照 */
+    public record QueueItem(
+            String orderNo,
+            String queueNo,
+            String pickupCode,
+            String state,
+            String currentCalledNo,
+            Integer aheadCount,
+            Integer estimatedWaitMinutes,
+            String room,
+            String updatedAt
+    ) {
+    }
+
+    /** 院方叫号/过号事件 */
+    public record QueueCallItem(
+            String orderNo,
+            String queueNo,
+            String state,
+            String calledNo,
+            String room,
+            String calledAt
+    ) {
+    }
+
     public record PlaceItem(
             String placeType,
             String department,
@@ -249,6 +283,174 @@ public class HisIngestService {
 
         return new IngestResult(true, false, toInsert.size(),
                 "已替换该院区全部导航地点，共 " + toInsert.size() + " 条");
+    }
+
+    /**
+     * 院方推送队列快照批次。与地点推送共用 batch 幂等表；
+     * 单号不存在时跳过并在 message 里报告，不影响同批其他条目。
+     */
+    @Transactional
+    public IngestResult pushQueueSnapshot(String hospitalCode, String batchId, List<QueueItem> items) {
+        if (batchId == null || batchId.isBlank()) {
+            return new IngestResult(false, false, 0, "缺少 batchId（幂等必需）");
+        }
+        if (items == null || items.isEmpty()) {
+            return new IngestResult(false, false, 0, "队列快照 items 不能为空");
+        }
+        HisPushBatch existing = batchMapper.selectOne(new LambdaQueryWrapper<HisPushBatch>()
+                .eq(HisPushBatch::getHospitalCode, hospitalCode)
+                .eq(HisPushBatch::getBatchId, batchId)
+                .last("LIMIT 1"));
+        if (existing != null) {
+            return new IngestResult(true, true, existing.getAppliedCount(),
+                    "该批次已处理过（batchId=" + batchId + "），未重复写入");
+        }
+        int applied = 0;
+        int skipped = 0;
+        for (QueueItem it : items) {
+            if (it.orderNo() == null || it.orderNo().isBlank()) {
+                skipped++;
+                continue;
+            }
+            BookingOrder order = bookingMapper.selectOne(new LambdaQueryWrapper<BookingOrder>()
+                    .eq(BookingOrder::getHospitalCode, hospitalCode)
+                    .eq(BookingOrder::getExternalOrderNo, it.orderNo().trim())
+                    .last("LIMIT 1"));
+            if (order == null) {
+                skipped++;
+                continue;
+            }
+            String state = normalizeState(it.state(), "WAITING");
+            if (state == null) {
+                skipped++;
+                continue;
+            }
+            BookingQueueState s = findQueueState(hospitalCode, it.orderNo().trim());
+            boolean isNew = s == null;
+            if (isNew) {
+                s = new BookingQueueState();
+                s.setHospitalCode(hospitalCode);
+                s.setExternalOrderNo(it.orderNo().trim());
+            }
+            s.setDepartment(order.getDepartment());
+            if (StringUtils.hasText(it.queueNo())) s.setQueueNo(it.queueNo().trim());
+            if (StringUtils.hasText(it.pickupCode())) s.setPickupCode(it.pickupCode().trim());
+            s.setState(state);
+            if (it.currentCalledNo() != null) s.setCurrentCalledNo(it.currentCalledNo().trim());
+            if (it.aheadCount() != null) s.setAheadCount(Math.max(0, it.aheadCount()));
+            if (it.estimatedWaitMinutes() != null) {
+                s.setWaitMinutes(Math.max(0, it.estimatedWaitMinutes()));
+            }
+            if (it.room() != null) s.setRoom(it.room().trim());
+            s.setSource("HIS");
+            s.setReportedAt(parseTime(it.updatedAt(), LocalDateTime.now()));
+            if (isNew) queueStateMapper.insert(s);
+            else queueStateMapper.updateById(s);
+            applied++;
+        }
+        String msg = "已更新队列 " + applied + " 条" + (skipped > 0 ? "，忽略 " + skipped + " 条未知/非法记录" : "");
+        recordBatch(hospitalCode, batchId, "QUEUE_SNAPSHOT", items.size(), applied,
+                applied > 0 ? "APPLIED" : "FAILED", msg);
+        return new IngestResult(applied > 0, false, applied, msg);
+    }
+
+    /** 院方叫号/过号事件。eventId 作为幂等键。 */
+    @Transactional
+    public IngestResult pushQueueCall(String hospitalCode, String eventId, List<QueueCallItem> items) {
+        if (eventId == null || eventId.isBlank()) {
+            return new IngestResult(false, false, 0, "缺少 eventId（幂等必需）");
+        }
+        if (items == null || items.isEmpty()) {
+            return new IngestResult(false, false, 0, "叫号事件 items 不能为空");
+        }
+        HisPushBatch existing = batchMapper.selectOne(new LambdaQueryWrapper<HisPushBatch>()
+                .eq(HisPushBatch::getHospitalCode, hospitalCode)
+                .eq(HisPushBatch::getBatchId, eventId)
+                .last("LIMIT 1"));
+        if (existing != null) {
+            return new IngestResult(true, true, existing.getAppliedCount(),
+                    "该叫号事件已处理过（eventId=" + eventId + "），未重复写入");
+        }
+        int applied = 0;
+        int skipped = 0;
+        for (QueueCallItem it : items) {
+            if (it.orderNo() == null || it.orderNo().isBlank()) {
+                skipped++;
+                continue;
+            }
+            BookingOrder order = bookingMapper.selectOne(new LambdaQueryWrapper<BookingOrder>()
+                    .eq(BookingOrder::getHospitalCode, hospitalCode)
+                    .eq(BookingOrder::getExternalOrderNo, it.orderNo().trim())
+                    .last("LIMIT 1"));
+            if (order == null) {
+                skipped++;
+                continue;
+            }
+            String state = normalizeState(it.state(), "CALLED");
+            if (state == null) {
+                skipped++;
+                continue;
+            }
+            BookingQueueState s = findQueueState(hospitalCode, it.orderNo().trim());
+            boolean isNew = s == null;
+            if (isNew) {
+                s = new BookingQueueState();
+                s.setHospitalCode(hospitalCode);
+                s.setExternalOrderNo(it.orderNo().trim());
+            }
+            s.setDepartment(order.getDepartment());
+            if (StringUtils.hasText(it.queueNo())) s.setQueueNo(it.queueNo().trim());
+            s.setState(state);
+            if (StringUtils.hasText(it.calledNo())) s.setCurrentCalledNo(it.calledNo().trim());
+            if (StringUtils.hasText(it.room())) s.setRoom(it.room().trim());
+            if ("CALLED".equals(state) || "IN_CONSULT".equals(state)) {
+                s.setAheadCount(0);
+                s.setWaitMinutes(0);
+            }
+            s.setSource("HIS");
+            s.setReportedAt(parseTime(it.calledAt(), LocalDateTime.now()));
+            if (isNew) queueStateMapper.insert(s);
+            else queueStateMapper.updateById(s);
+            applied++;
+        }
+        String msg = "已更新叫号事件 " + applied + " 条" + (skipped > 0 ? "，忽略 " + skipped + " 条" : "");
+        recordBatch(hospitalCode, eventId, "QUEUE_CALL", items.size(), applied,
+                applied > 0 ? "APPLIED" : "FAILED", msg);
+        return new IngestResult(applied > 0, false, applied, msg);
+    }
+
+    private BookingQueueState findQueueState(String hospitalCode, String orderNo) {
+        return queueStateMapper.selectOne(new LambdaQueryWrapper<BookingQueueState>()
+                .eq(BookingQueueState::getHospitalCode, hospitalCode)
+                .eq(BookingQueueState::getExternalOrderNo, orderNo)
+                .last("LIMIT 1"));
+    }
+
+    private String normalizeState(String raw, String fallback) {
+        String state = (raw == null || raw.isBlank()) ? fallback : raw.trim().toUpperCase();
+        return QUEUE_STATES.contains(state) ? state : null;
+    }
+
+    private LocalDateTime parseTime(String raw, LocalDateTime fallback) {
+        if (raw == null || raw.isBlank()) return fallback;
+        try {
+            return LocalDateTime.parse(raw.trim());
+        } catch (RuntimeException e) {
+            return fallback;
+        }
+    }
+
+    private void recordBatch(String hospitalCode, String batchId, String type,
+                             int itemCount, int applied, String result, String message) {
+        HisPushBatch rec = new HisPushBatch();
+        rec.setHospitalCode(hospitalCode);
+        rec.setBatchId(batchId);
+        rec.setPushType(type);
+        rec.setItemCount(itemCount);
+        rec.setAppliedCount(applied);
+        rec.setResult(result);
+        rec.setMessage(message);
+        batchMapper.insert(rec);
     }
 
     /* ============================ 辅助 ============================ */

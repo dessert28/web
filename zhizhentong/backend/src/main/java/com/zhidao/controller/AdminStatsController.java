@@ -11,14 +11,13 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 管理端 · 数据图表接口（{@code /api/admin/stats/**}）。
+ * 管理端 · 数据图表。
  *
- * <p>权限边界：SecurityConfig 对 {@code /api/admin/**} 统一要求 ADMIN。
- * 五个端点对应管理首页的五块内容：概览卡片、预约趋势折线、科室分布条形、
- * 角色占比饼图、药品统计（使用 Top5 柱状图 + 分类分布饼图）。
- * 前端按接口名一一对应，拼装逻辑留在前端（图表库不同，数据形状需求不同）。
+ * <p>四个端点对应管理首页的四块内容：概览卡片、预约趋势折线、
+ * 科室分布条形、角色占比饼图。前端按接口名一一对应，
+ * 拼装逻辑留在前端（图表库不同，数据形状需求不同）。
  *
- * <p>返回值里的中文一律不在这里翻译：科室名、分类名来自数据库，
+ * <p>返回值里的中文一律不在这里翻译：科室名来自数据库，
  * 角色名直接用英文枚举。服务端返回展示文案会把多语言、
  * 文案调整都变成后端发版。
  */
@@ -30,15 +29,12 @@ public class AdminStatsController {
     private final AdminStatsService statsService;
 
     /**
-     * 概览（需 ADMIN）。
+     * 概览。
      *
-     * <p>{@code hospitalCode} 可选：不传 = 全部院区汇总，传了 = 该院区视角。
-     * <b>不是权限参数</b>，只是一个展示口径 —— 谁能调这个接口由
-     * {@code SecurityConfig} 的 {@code hasRole("ADMIN")} 决定，
-     * 与院区无关（当前设计里管理员是平台级角色，没有归属院区）。
-     *
-     * @param hospitalCode 院区编码，选填
-     * @return 统一响应体，data 为概览数字 {@link AdminStatsService.Overview}
+     * <p>{@code hospitalCode} 可选：不传 = 全部院区汇总（院区管理员则是其
+     * 可访问的全部院区），传了 = 指定院区视角。是否允许访问该院区由
+     * {@code AdminScopeService} 按当前管理员在 {@code sys_admin_hospital}
+     * 里的绑定判断：平台管理员（无绑定）可看全部，院区管理员越权请求返回 403。
      */
     @GetMapping("/overview")
     public ApiResult<AdminStatsService.Overview> overview(
@@ -47,14 +43,10 @@ public class AdminStatsController {
     }
 
     /**
-     * 近 N 天预约趋势（需 ADMIN）。
+     * 近 N 天预约趋势。
      *
      * <p>默认 14 天：一周太短，看不出"周末门诊少"这种规律；
-     * 一个月在这个宽度里刻度会挤在一起。days 在 Service 中限制为 1-90。
-     *
-     * @param days         统计天数，默认 14（Service 收敛为 1-90）
-     * @param hospitalCode 院区编码，选填
-     * @return 统一响应体，data 为按日趋势点列表（无预约日期补 0）
+     * 一个月在这个宽度里刻度会挤在一起。
      */
     @GetMapping("/bookings-trend")
     public ApiResult<List<AdminStatsService.TrendPoint>> bookingsTrend(
@@ -63,15 +55,6 @@ public class AdminStatsController {
         return ApiResult.ok(statsService.bookingsTrend(days, hospitalCode));
     }
 
-    /**
-     * 科室分布 Top8（需 ADMIN）。
-     *
-     * <p>合并预约科室与病历科室计数，按数量降序取前 8；hospitalCode 可选，
-     * 传了只统计该院区。
-     *
-     * @param hospitalCode 院区编码，选填
-     * @return 统一响应体，data 为「科室名 + 数量」列表
-     */
     @GetMapping("/departments")
     public ApiResult<List<AdminStatsService.NameValue>> departments(
             @RequestParam(required = false) String hospitalCode) {
@@ -79,27 +62,14 @@ public class AdminStatsController {
     }
 
     /**
-     * 用户角色分布（需 ADMIN）。
-     *
-     * <p>角色分布<b>没有</b> hospitalCode 参数：用户表不记院区。
+     * 角色分布<b>没有</b> hospitalCode 参数：用户表不记院区。
      * 接一个会被忽略的参数，前端就会以为筛选生效了。口径说明见 Service。
-     *
-     * @return 统一响应体，data 为「角色枚举 + 用户数」列表
      */
     @GetMapping("/roles")
     public ApiResult<List<AdminStatsService.NameValue>> roles() {
         return ApiResult.ok(statsService.roles());
     }
 
-    /**
-     * 药品统计（需 ADMIN）：可选按院区过滤，返回总量、使用 Top5 与分类分布。
-     *
-     * <p>与其它统计一样，hospitalCode 只是展示口径，不是权限参数；
-     * 查询结果自动排除逻辑删除药品。
-     *
-     * @param hospitalCode 院区编码，选填；不传为全部院区汇总
-     * @return 统一响应体，data 为 {@link AdminStatsService.MedicineStats}
-     */
     @GetMapping("/medicines")
     public ApiResult<AdminStatsService.MedicineStats> medicines(
             @RequestParam(required = false) String hospitalCode) {
