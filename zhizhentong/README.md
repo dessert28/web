@@ -99,6 +99,27 @@ mvn spring-boot:run      # http://localhost:8080
 cd frontend && pnpm verify:all      # lint → tsc → 单测 → 生产构建
 ```
 
+### 已补齐的就诊与备份流程
+
+| 功能 | 入口 |
+| --- | --- |
+| 预约改约 | 「我的」→ 预约记录 →「改约」。按日期查询可用时段，确认后重新分配号源 |
+| 医生接诊 | `/doctor` 的「今日队列」支持完成就诊、添加接诊记录及调阅病历详情。演示医生账号对应解放路院区心血管内科 |
+| 院区权限 | 平台管理员在「用户」里给管理员绑定院区。院区管理员可以访问授权院区的统计、地点、科室、医生、排班、公告和 HIS 运维 |
+| 病历备份 | `/settings` 的「本地病历备份」可导出或导入 JSON。导入按记录 ID 去重，已有记录保留本地版本 |
+
+默认使用 Mock 院方适配器。用 PowerShell 在 `backend/` 启动本地 HTTP 仿真时，保持默认端口 8080。
+
+```powershell
+$env:SPRING_PROFILES_ACTIVE = 'hospital-sim'
+$env:ZHIDAO_HOSPITAL_MODE = 'http'
+mvn spring-boot:run
+```
+
+HTTP 适配器通过 `ZHIDAO_HOSPITAL_BASE_URL`、`ZHIDAO_HOSPITAL_APP_KEY` 和 `ZHIDAO_HOSPITAL_APP_SECRET` 配置院方地址与凭据。院方可通过 `POST /api/his/queue-snapshot` 和 `POST /api/his/queue-call` 推送队列。预约排队卡展示院方实时数据、已过期数据或本地估算。
+
+在已包含家庭档案和队列表的旧 MySQL 库上升级时，执行一次 [预约排班增量脚本](db/upgrade-booking-schedule.sql)。新建库的建表脚本已包含该列。
+
 ---
 
 ## 界面预览
