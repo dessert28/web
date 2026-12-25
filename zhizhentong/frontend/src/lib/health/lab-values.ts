@@ -77,11 +77,11 @@ const BOUNDS_TOKEN = /^[<>≤≥]?\d+(?:\.\d+)?(?:[-~–—至到][<>≤≥]?\d+
 
 /** 带标签的参考范围：「参考范围 3.5-9.5」「正常值：<5.2」 */
 const REF_LABELLED =
-  /(?:参考(?:范围|值|区间|值区间)?|正常(?:范围|值))\s*[:：]?\s*[（(【\[]?\s*([<>≤≥]?\s*\d+(?:\.\d+)?\s*(?:[-~–—至到]\s*[<>≤≥]?\s*\d+(?:\.\d+)?)?)/;
+  /(?:参考(?:范围|值|区间|值区间)?|正常(?:范围|值))\s*[:：]?\s*[（(【[]?\s*([<>≤≥]?\s*\d+(?:\.\d+)?\s*(?:[-~–—至到]\s*[<>≤≥]?\s*\d+(?:\.\d+)?)?)/;
 
 /** 括号里的参考范围：「（3.5-9.5）」 */
 const REF_PAREN =
-  /[（(【\[]\s*([<>≤≥]?\s*\d+(?:\.\d+)?\s*(?:[-~–—至到]\s*[<>≤≥]?\s*\d+(?:\.\d+)?)?)\s*[)）】\]]/;
+  /[（(【[]\s*([<>≤≥]?\s*\d+(?:\.\d+)?\s*(?:[-~–—至到]\s*[<>≤≥]?\s*\d+(?:\.\d+)?)?)\s*[)）】\]]/;
 
 /**
  * 解析参考范围。
@@ -187,7 +187,7 @@ function parseLine(raw: string): LabValue | null {
   const tokens = line
     .split(/[\s:：]+/)
     // 去掉粘在 token 两端的标点（「g/L（」这种是删参考范围后留下的括号）
-    .map((t) => t.replace(/^[\s（(【\[，,；;]+|[\s，,；;()（）【】\[\]]+$/g, ''))
+    .map((t) => t.replace(/^[\s（(【[，,；;]+|[\s，,；;()（）【】[\]]+$/g, ''))
     .filter(Boolean);
 
   if (tokens.length < 2) return null;
@@ -200,7 +200,7 @@ function parseLine(raw: string): LabValue | null {
   const gluedIdx = tokens.findIndex((t) => GLUED.test(t));
   if (gluedIdx > 0) {
     const m = GLUED.exec(tokens[gluedIdx]!)!;
-    const unitPart = m[2]!.replace(/^×/, '').replace(/[（(【\[]+$/, '');
+    const unitPart = m[2]!.replace(/^×/, '').replace(/[（(【[]+$/, '');
     tokens.splice(gluedIdx, 1, m[1]!, unitPart);
   }
 

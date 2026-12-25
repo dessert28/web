@@ -238,6 +238,7 @@ class DoctorWorkflowIntegrationTest {
                 .andExpect(status().isOk());
         assertThat(countAudit(AccessAudit.ACTION_DOCTOR_VIEW)).isEqualTo(2);
 
+        long deniedBefore = countAudit(AccessAudit.ACTION_DOCTOR_DENIED);
         // 窗口外患者：只有 40 天前的预约（或根本没有预约）
         String phone = "138" + String.format("%08d", Math.abs(System.nanoTime() % 100_000_000L));
         String otherToken = registerPatient(phone);
@@ -250,7 +251,7 @@ class DoctorWorkflowIntegrationTest {
         mvc.perform(get("/api/doctor/patients/" + otherId)
                         .header("Authorization", "Bearer " + doctorToken))
                 .andExpect(status().isForbidden());
-        assertThat(countAudit(AccessAudit.ACTION_DOCTOR_DENIED)).isEqualTo(1);
+        assertThat(countAudit(AccessAudit.ACTION_DOCTOR_DENIED)).isEqualTo(deniedBefore + 1);
 
         MedicalRecord otherRec = new MedicalRecord();
         otherRec.setUserId(otherId);
@@ -263,7 +264,7 @@ class DoctorWorkflowIntegrationTest {
         mvc.perform(get("/api/doctor/patients/" + otherId + "/records/" + otherRec.getId())
                         .header("Authorization", "Bearer " + doctorToken))
                 .andExpect(status().isForbidden());
-        assertThat(countAudit(AccessAudit.ACTION_DOCTOR_DENIED)).isEqualTo(2);
+        assertThat(countAudit(AccessAudit.ACTION_DOCTOR_DENIED)).isEqualTo(deniedBefore + 2);
 
         // 列表按窗口收敛
         String list = mvc.perform(get("/api/doctor/patients")

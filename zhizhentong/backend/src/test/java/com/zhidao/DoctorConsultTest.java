@@ -11,6 +11,15 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.annotation.Transactional;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.zhidao.entity.BookingOrder;
+import com.zhidao.entity.Doctor;
+import com.zhidao.entity.SysUser;
+import com.zhidao.mapper.BookingOrderMapper;
+import com.zhidao.mapper.DoctorMapper;
+import com.zhidao.mapper.SysUserMapper;
+import java.time.LocalDateTime;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -26,6 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
+@Transactional
 class DoctorConsultTest {
 
     private static final AtomicLong SEQ = new AtomicLong(System.nanoTime() % 100_000L);
@@ -35,6 +45,15 @@ class DoctorConsultTest {
 
     @Autowired
     private ObjectMapper json;
+
+    @Autowired
+    private SysUserMapper userMapper;
+
+    @Autowired
+    private DoctorMapper doctorMapper;
+
+    @Autowired
+    private BookingOrderMapper bookingMapper;
 
     private String patientToken;
     private long patientUserId;
@@ -46,6 +65,22 @@ class DoctorConsultTest {
         patientToken = p.path("token").asText();
         patientUserId = p.path("userId").asLong();
         doctorToken = login("doctor", "demo1234");
+
+        SysUser doctorUser = userMapper.selectOne(new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getUsername, "doctor"));
+        Doctor doctor = new Doctor();
+        doctor.setId(1L);
+        doctor.setUserId(doctorUser.getId());
+        doctorMapper.updateById(doctor);
+        BookingOrder window = new BookingOrder();
+        window.setUserId(patientUserId);
+        window.setDoctorId(1L);
+        window.setHospitalCode("Z2-JFL");
+        window.setDepartment("内分泌科");
+        window.setVisitTime(LocalDateTime.now().minusDays(2));
+        window.setStatus(BookingOrder.STATUS_CONFIRMED);
+        window.setVersion(0);
+        bookingMapper.insert(window);
     }
 
     private String login(String username, String password) throws Exception {
