@@ -1,558 +1,198 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>智诊通 · 课程大作业 2 分钟速览与技术证据页</title>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>智诊通 · 课程大作业技术证据页</title>
 <style>
-  :root {
-    --bg: #f8fafc; --card: #ffffff; --ink: #0f172a; --muted: #475569; --soft: #64748b;
-    --line: #e2e8f0; --teal: #0f766e; --teal-bg: #f0fdfa; --teal-bd: #99f6e4;
-    --blue: #1d4ed8; --blue-bg: #eff6ff; --amber: #b45309; --amber-bg: #fffbeb;
-    --red: #b91c1c; --red-bg: #fef2f2; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  body {
-    margin: 0; background: var(--bg); color: var(--ink);
-    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  }
-  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 18px 56px; }
-  .topbar {
-    position: sticky; top: 0; z-index: 20; background: rgba(248, 250, 252, 0.94);
-    backdrop-filter: blur(6px); border-bottom: 1px solid var(--line);
-  }
-  .topbar-in {
-    max-width: 1180px; margin: 0 auto; padding: 10px 18px;
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
-  }
-  .brand { font-weight: 700; font-size: 15px; color: var(--teal); display: flex; align-items: center; gap: 8px; }
-  .nav { display: flex; flex-wrap: wrap; gap: 8px; }
-  .nav a {
-    text-decoration: none; color: var(--muted); font-size: 12.5px; font-weight: 600;
-    padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--card);
-  }
-  .nav a:hover { border-color: var(--teal); color: var(--teal); }
-  .hero {
-    background: linear-gradient(135deg, #0f766e 0%, #115e59 60%, #134e4a 100%);
-    color: #fff; border-radius: 14px; padding: 24px 26px; margin-top: 14px;
-  }
-  .hero h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: -0.01em; }
-  .hero p { margin: 0; opacity: 0.92; font-size: 13.5px; }
-  .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 16px; }
-  .kpi {
-    background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 10px; padding: 10px 12px;
-  }
-  .kpi strong { display: block; font-size: 17px; font-variant-numeric: tabular-nums; }
-  .kpi span { font-size: 12px; opacity: 0.88; }
-  h2.sec {
-    margin: 28px 0 12px; font-size: 18px; display: flex; align-items: center; gap: 8px;
-    border-left: 4px solid var(--teal); padding-left: 10px;
-  }
-  .sub { color: var(--muted); font-size: 13px; margin: -6px 0 14px; }
-  .judges { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; }
-  .jcard {
-    background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 15px 16px;
-    cursor: pointer; transition: border-color 0.15s, box-shadow 0.15s;
-  }
-  .jcard:hover, .jcard.active { border-color: var(--teal); box-shadow: 0 4px 14px rgba(15, 118, 110, 0.1); }
-  .jcard .tag {
-    display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
-    background: var(--teal-bg); color: var(--teal); border: 1px solid var(--teal-bd); margin-bottom: 6px;
-  }
-  .jcard h3 { margin: 0 0 6px; font-size: 15px; }
-  .jcard ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
-  .toolbar {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px;
-    background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
-  }
-  .pill {
-    border: 1px solid var(--line); background: var(--bg); color: var(--muted); border-radius: 999px;
-    padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
-  }
-  .pill.active { background: var(--teal); color: #fff; border-color: var(--teal); }
-  .search {
-    margin-left: auto; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px;
-    font-size: 12.5px; min-width: 210px;
-  }
-  .tbl-wrap { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: auto; }
-  table { width: 100%; border-collapse: collapse; min-width: 860px; font-size: 12.5px; }
-  th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-  th { background: #f1f5f9; color: var(--ink); font-weight: 700; position: sticky; top: 0; }
-  tr.dim-row td { background: var(--teal-bg); color: var(--teal); font-weight: 700; font-size: 13px; }
-  tr.hi { background: #fefce8; }
-  tr.hidden { display: none; }
-  code {
-    font-family: var(--mono); font-size: 11.5px; background: #f1f5f9; color: #0f172a;
-    padding: 1px 5px; border-radius: 4px; word-break: break-all;
-  }
-  .wt { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--teal); white-space: nowrap; }
-  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 15px 16px; }
-  .card h3 { margin: 0 0 8px; font-size: 14.5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .badge {
-    font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
-    background: var(--blue-bg); color: var(--blue);
-  }
-  .badge.ok { background: var(--teal-bg); color: var(--teal); }
-  .badge.warn { background: var(--amber-bg); color: var(--amber); }
-  pre {
-    margin: 8px 0 0; padding: 11px 12px; border-radius: 8px; background: #0f172a; color: #e2e8f0;
-    font: 12px/1.5 var(--mono); overflow-x: auto; position: relative;
-  }
-  .cmd-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .copy-btn {
-    border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 11.5px;
-    font-weight: 600; padding: 3px 9px; border-radius: 6px; cursor: pointer;
-  }
-  .copy-btn:hover { border-color: var(--teal); color: var(--teal); }
-  .svg-box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; overflow-x: auto; }
-  .foot { margin-top: 26px; font-size: 12px; color: var(--soft); text-align: center; }
-  @media print {
-    .topbar, .toolbar, .copy-btn { display: none !important; }
-    body { background: #fff; }
-    .card, .tbl-wrap, .svg-box { break-inside: avoid; }
-  }
+  :root { --bg:#f8fafc; --card:#fff; --text:#0f172a; --muted:#64748b; --line:#e2e8f0; --brand:#0f5b54; --accent:#b0512e; --ok:#15803d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; color:var(--text); background:var(--bg); }
+  .wrap { max-width:1080px; margin:0 auto; padding:28px 20px 60px; }
+  .brand { font-size:12px; letter-spacing:.08em; color:var(--brand); font-weight:700; text-transform:uppercase; }
+  h1 { font-size:28px; margin:8px 0 12px; }
+  h2 { font-size:19px; margin:30px 0 12px; padding-left:10px; border-left:4px solid var(--brand); }
+  h3 { font-size:15px; margin:0 0 8px; }
+  p { margin:8px 0; color:var(--muted); }
+  .hero { background:linear-gradient(135deg,#0f5b54,#12756c); color:#fff; padding:26px 24px; border-radius:14px; }
+  .hero p, .hero .brand { color:#d1fae5; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px; margin-top:16px; }
+  .kpi { background:rgba(255,255,255,.12); border:1px solid rgba(255,255,255,.2); border-radius:10px; padding:10px 12px; }
+  .kpi strong { display:block; font-size:18px; }
+  .kpi span { font-size:12px; color:#d1fae5; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  th,td { text-align:left; vertical-align:top; padding:9px 10px; border-bottom:1px solid var(--line); font-size:13px; }
+  th { background:#f1f5f9; font-size:12px; color:#334155; }
+  code { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:12px; background:#f1f5f9; padding:1px 4px; border-radius:4px; }
+  pre { margin:10px 0 0; padding:11px 12px; background:#0f172a; color:#e2e8f0; border-radius:8px; overflow:auto; font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace; }
+  .badge { display:inline-block; padding:1px 8px; border-radius:999px; background:#dcfce7; color:#166534; font-size:12px; font-weight:600; }
+  .shots { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; }
+  .shots figure { margin:0; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .shots img { width:100%; display:block; }
+  .shots figcaption { padding:8px 10px; font-size:12px; color:var(--muted); }
+  footer { margin-top:32px; color:var(--muted); font-size:12px; }
 </style>
 </head>
 <body>
-<header class="topbar">
-  <div class="topbar-in">
-    <div class="brand">智诊通 · 课程大作业 2 分钟速览证据页（Zero-CDN 离线直开）</div>
-    <nav class="nav">
-      <a href="#triage">评委分流</a>
-      <a href="#rubric">① 官方评分对照</a>
-      <a href="#evidence">② 实测与自动化证据</a>
-      <a href="#commands">③ 一键复跑命令</a>
-      <a href="#privacy-flow">④ 就诊与隐私边界图</a>
-    </nav>
-  </div>
-</header>
-
-<main class="wrap">
-  <section class="hero">
-    <h1>智诊通（Zhidao）· 全国总决赛评审技术证据总览</h1>
-    <p>2026 第九届传智杯 · AI WEB 网页开发挑战赛（B 组）｜患者端跨院健康档案 AI 助手：官方医院系统之外的患者侧档案层，与医院互补而不替代；文本病历原文默认留本机，拍照/语音识别为例外、操作前提示并先脱敏；契约驱动五智能体协同</p>
-    <div class="kpi-row">
-      <div class="kpi"><strong>100% 权重对齐</strong><span>6 大维度 · 19 项官方细则逐一落位</span></div>
-      <div class="kpi"><strong>1043 通过 / 5 跳过</strong><span>前端 70 文件 1043 通过 + 后端 17 类 142 通过（共 1190 用例）</span></div>
-      <div class="kpi"><strong>零 Key 可演示</strong><span>无密钥自动降级规则路由 + 本地哈希向量</span></div>
-      <div class="kpi"><strong>更新于 2026-12-24</strong><span>2026-12-24 国赛交付版 · file:// 零依赖直开</span></div>
+<div class="wrap">
+  <header class="hero">
+    <div class="brand">智诊通 · 课程大作业技术证据页</div>
+    <h1>患者侧跨院健康档案 + 五 Agent 导诊 + 院区协同闭环</h1>
+    <p>当前实现：Spring Boot 3 单体全栈 + React 18；AI 编排、RAG、安全规则、MCP 与业务接口全部在 Java 侧，Node BFF 已下线。</p>
+    <div class="kpis">
+      <div class="kpi"><strong>404</strong><span>后端 JUnit 测试通过（0 失败）</span></div>
+      <div class="kpi"><strong>484</strong><span>前端 Vitest 用例通过（42 文件）</span></div>
+      <div class="kpi"><strong>37</strong><span>MySQL 业务表（29 基础 + 8 回补）</span></div>
+      <div class="kpi"><strong>45</strong><span>合规科普知识库（kb-001 ~ kb-045）</span></div>
     </div>
-  </section>
+  </header>
 
-  <h2 id="triage" class="sec">顶部评委速览分流（2 分钟定位关注点）</h2>
-  <p class="sub">点击任一评审专家卡片，自动高亮下方评分表中最相关的考察项；再次点击或点「显示全部」恢复全表。</p>
-  <section class="judges">
-    <div class="jcard" data-role="teacher" onclick="filterByRole('teacher', this)">
-      <span class="tag">高校教师 · 学术严谨与可解释性</span>
-      <h3>关注：RAG 接地、安全规则、实验对照与隐私</h3>
-      <ul>
-        <li>45 条合规科普知识库 + Stage-1 同义扩展 + Stage-2 重排 + 接地校验（<code>retrieval.ts</code>）</li>
-        <li>报告循证解读：<code>POST /api/report/interpret</code> 串起解析、术语补词、Top 3 知识库来源与复查提醒草稿（<code>draftOnly:true</code>，不落库，<code>server/report/interpret.ts</code>）</li>
-        <li>60 题（45/45 覆盖）× RAG A/B 对比 Recall@1/3 &amp; MRR（<code>rag-ab.ts</code>，R@3 96.7%，2026-12-10 基线）</li>
-        <li>7 类红线短路（含 <code>self_harm</code>/<code>anaphylaxis</code> 与分句否定守卫）+ Grounded Reviewer；文本原文默认留本机、拍照/语音例外先提示并脱敏（<code>red-flag.ts</code> / <code>reviewer.ts</code>）</li>
-        <li>三方隐私模型：医生工作台 30 天接诊窗口 + 越权 403 <code>DOCTOR_DENIED</code> 审计（<code>DoctorPatientService</code>）</li>
-      </ul>
-    </div>
-    <div class="jcard" data-role="enterprise" onclick="filterByRole('enterprise', this)">
-      <span class="tag">企业技术专家 · 工程质量与可落地性</span>
-      <h3>关注：架构边界、院区集成、容错降级与测试</h3>
-      <ul>
-        <li>Spring Boot 单体全栈：五 Agent / RAG / SSE 全部在 Java 侧，React 前端同源部署</li>
-        <li><code>HospitalIntegrationContract</code> + <code>HttpHospitalAdapter</code> + <code>hospital-sim</code> 故障注入；HIS 队列 Pull/Push（<code>booking_queue_state</code>、<code>/api/his/queue-snapshot</code>、<code>/api/his/queue-call</code>）</li>
-        <li><code>requestId</code> 幂等下单/退号 + 1003 号满不重试、5000 超时有限重试；医生端 30 天接诊窗口、管理端档案/排班/HIS/知识库只读</li>
-        <li>家庭成员（<code>family_member</code> + <code>X-Member-Id</code>）、自测指标、用药/过敏核对、随访反馈与医生摘要、本地备份；<code>pnpm verify:all</code> 七步门禁（2026-12-24 实测前端 1043 通过 / 5 跳过 + 后端 142 通过）</li>
-      </ul>
-    </div>
-    <div class="jcard" data-role="ai" onclick="filterByRole('ai', this)">
-      <span class="tag">AI 行业从业者 · Agent / MCP / 端侧与 GenUI</span>
-      <h3>关注：多智能体、MCP 协议、生成式 UI 与端侧推理</h3>
-      <ul>
-        <li>五智能体自研状态机 + <code>Reviewer + Scheduler</code> 并行 + 低分 1 轮闭环重试 + 分句渐进流式（<code>chat.ts</code>）；<code>EventRenderer</code> 折叠「AI 处理过程」并展示 RAG 来源条数/标题</li>
-        <li>生成式 UI 组件字典：7 类卡片 + <code>clarify</code> 快捷 Chip；科室推荐无匹配百分比、自检/依据默认折叠、AI 处理过程可展开</li>
-        <li>标准 MCP <code>2024-11-05</code> stdio 服务端 + 可切换客户端（<code>MCP_TRANSPORT=inproc|stdio</code>，stdio 失败降级 inproc，<code>client.ts</code>）</li>
-        <li>报告循证解读 <code>/api/report/interpret</code>（术语 + Top 3 来源 + <code>draftOnly</code> 复查草稿）；浏览器端 ONNX NER 脱敏 + SW 双缓存离线 + 云端真嵌入/哈希降级（<code>ner.ts</code> / <code>embed.ts</code>）</li>
-      </ul>
-    </div>
-  </section>
+  <h2>一、大作业指标对照</h2>
+  <table>
+    <thead><tr><th>能力</th><th>代码落点</th><th>可核验事实</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><strong>AI 导诊 / 五 Agent</strong></td>
+        <td><code>com.zhidao.agent.ChatOrchestrator</code>、<code>SupervisorAgent</code>、<code>TriageAgent</code>、<code>RetrievalAgent</code>、<code>SchedulerAgent</code>、<code>ReviewerAgent</code></td>
+        <td>SSE 流式事件；澄清快捷选项、备选号源卡、低分重试、会话记忆摘要、越界 pure/mixed 分流；无 LLM Key 自动降级规则/抽取式。</td>
+      </tr>
+      <tr>
+        <td><strong>RAG 与接地</strong></td>
+        <td><code>agent/rag/Bm25Search</code>、<code>EmbeddingService</code>、<code>HybridSearch</code>、<code>RrfFusion</code>、<code>RetrievalAgent</code></td>
+        <td>45 条知识库；云端嵌入可选、无 Key 回退 512 维哈希；BM25 + 向量 RRF(k=60) + 同义扩展 + 二阶重排；极性/数值/bigram 接地检查。</td>
+      </tr>
+      <tr>
+        <td><strong>AI 安全</strong></td>
+        <td><code>agent/rules/RedFlagRule</code>、<code>ChatRules</code>、<code>BoundaryRules</code>、<code>MedicationRules</code>、<code>ReviewerAgent</code></td>
+        <td>7 类红线确定性短路（含自伤/严重过敏 120、12356 提示）；11 条注入规则与子句剥离；用药/过敏核对只提示咨询医生/药师。</td>
+      </tr>
+      <tr>
+        <td><strong>报告解读</strong></td>
+        <td><code>service/ReportInterpretService</code>、<code>agent/TermExplainer</code>、<code>controller/ReportController</code></td>
+        <td><code>POST /api/report/interpret</code>：报告类型/结论识别、术语清洗与降级、Top 3 知识库依据、复查提醒草稿（<code>draftOnly:true</code>，不落库）。</td>
+      </tr>
+      <tr>
+        <td><strong>MCP 院方工具</strong></td>
+        <td><code>com.zhidao.mcp.McpStdioServer</code>、<code>McpStdioClient</code>、<code>service/InProcHospitalToolClient</code></td>
+        <td>MCP 2024-11-05 JSON-RPC over stdio；4 个工具：<code>list_slots</code>、<code>hold_slot</code>、<code>list_hospitals</code>、<code>list_hospital_catalog</code>；默认 inproc，stdio 失败降级；已接入 SchedulerAgent。</td>
+      </tr>
+      <tr>
+        <td><strong>院区 / HIS</strong></td>
+        <td><code>adapter/MockHospitalAdapter</code>、<code>HttpHospitalAdapter</code>、<code>adapter/sim/HospitalSimulatorController</code>、<code>his/HisSignature</code></td>
+        <td>Mock/HTTP 模式切换、HMAC 签名、requestId 幂等；HIS 队列快照/叫号、失败注入、患者端队列来源与过期提示。</td>
+      </tr>
+      <tr>
+        <td><strong>患者健康闭环</strong></td>
+        <td><code>FamilyMemberService</code>、<code>SelfMetricService</code>、<code>MedicationPlanService</code>、<code>CareService</code>、<code>DoctorBriefService</code></td>
+        <td>家庭成员 <code>X-Member-Id</code> 隔离；自测指标；用药计划与核对；医患随访/消息/摘要；一次性分享码、二维码与作废。</td>
+      </tr>
+      <tr>
+        <td><strong>医生 / 管理端</strong></td>
+        <td><code>DoctorPatientService</code>、<code>AdminScopeService</code>、<code>AdminHisService</code>、<code>BookingService</code></td>
+        <td>医生 30 天接诊窗口 + 审计；今日队列/完成就诊/写记录；管理端院区数据权限；预约改约与乐观锁 40905；HIS 凭据/推送/审计管理。</td>
+      </tr>
+      <tr>
+        <td><strong>隐私与离线</strong></td>
+        <td><code>frontend/src/lib/privacy/*</code>、<code>frontend/public/sw.js</code>、<code>src/components/OfflineBanner.tsx</code></td>
+        <td>病历原文优先留本机 IndexedDB；出站脱敏；Service Worker 不缓存 <code>/api/</code>；离线消息保留与联网重发；摘要二维码、5 行速览、本地备份。</td>
+      </tr>
+    </tbody>
+  </table>
 
-  <h2 id="rubric" class="sec">区块 ①：官方评分对照表（6 大维度 · 100% 权重逐项落位）</h2>
-  <p class="sub">依据《官方赛道文档存档》§4 评审细则（16 项/19 细则全覆盖，分值加总 = 100%）。支持按维度筛选、按评委角色高亮或输入文件名检索。</p>
-
-  <div class="toolbar">
-    <button class="pill active" onclick="filterByDim('all', this)">全部 (100%)</button>
-    <button class="pill" onclick="filterByDim('ai', this)">AI 技术深度 35%</button>
-    <button class="pill" onclick="filterByDim('innov', this)">创新性 25%</button>
-    <button class="pill" onclick="filterByDim('eng', this)">前端工程 10%</button>
-    <button class="pill" onclick="filterByDim('util', this)">实用性 10%</button>
-    <button class="pill" onclick="filterByDim('ux', this)">用户体验 10%</button>
-    <button class="pill" onclick="filterByDim('soc', this)">社会与商业 10%</button>
-    <input class="search" id="searchBox" type="search" placeholder="筛选关键字 / 文件名（如 stdio-server）" oninput="filterBySearch(this.value)" />
-  </div>
-
-  <div class="tbl-wrap">
-    <table id="rubricTable">
-      <thead>
-        <tr>
-          <th style="width:14%">考察点</th>
-          <th style="width:6%">权重</th>
-          <th style="width:24%">官方评分标准</th>
-          <th style="width:26%">精确代码落点</th>
-          <th style="width:30%">可核验事实与设计边界</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="dim-row" data-dim="ai"><td colspan="5">维度一：AI 技术深度（35%）</td></tr>
-        <tr data-dim="ai" data-roles="ai enterprise">
-          <td><strong>1. 大模型集成质量</strong></td><td class="wt">8%</td>
-          <td>选型合理、Prompt 精巧、输出稳定可控</td>
-          <td><code>frontend/server/llm/client.ts</code><br/><code>frontend/server/agents/llm-impl.ts</code></td>
-          <td>Vercel AI SDK（<code>generateObject</code>/<code>generateText</code>/<code>streamText</code>）统一出口，支持 DeepSeek / OpenAI / Qwen / Moonshot / Ollama 五家 OpenAI 兼容协议；已用 <code>deepseek / deepseek-flash</code> 实测跑通（<code>verify:llm</code> 4/4，最新 7929ms，2026-12-10 基线），<code>RETRIEVAL_TIMEOUT_MS</code> 30s 预算 + <code>rewrite</code> 8s / <code>synthesize</code> 15s（走 <code>askTextStream</code> 真流式）分调用 <code>withGuard</code>，坏输出/无 Key 自动返回 <code>null</code> 并走规则路径。</td>
-        </tr>
-        <tr data-dim="ai" data-roles="ai teacher">
-          <td><strong>2. Agent/工作流设计</strong></td><td class="wt">8%</td>
-          <td>规划、工具调用、自主决策与复杂工作流</td>
-          <td><code>frontend/server/agents/supervisor.ts</code><br/><code>frontend/server/agents/triage.ts</code><br/><code>frontend/server/agents/scheduler.ts</code><br/><code>frontend/server/routes/chat.ts</code></td>
-          <td>自研五智能体状态机（Supervisor → Triage / Retrieval / Scheduler → Reviewer）：<code>routeByRules</code> 与 LLM 计划校验双轨、分诊阶段 <code>Reviewer + Scheduler</code> 并行、Reviewer 低分 1 轮闭环重试、3 轮滑窗 + 超出压缩进 <code>memory.summary</code>（≤240 字，换话题清空）与门控后分句渐进流式（<code>emitAnswerStreamed</code>）、<code>MAX_CLARIFY_ROUNDS=3</code> 追问上限；Scheduler 经 <code>mcp/client.ts</code> 的 <code>callHospitalTool()</code> 调用院方工具。</td>
-        </tr>
-        <tr data-dim="ai" data-roles="teacher ai">
-          <td><strong>3. RAG 技术应用</strong></td><td class="wt">6%</td>
-          <td>RAG 架构、检索策略合理、生成质量显著提升</td>
-          <td><code>frontend/server/rag/kb.ts</code><br/><code>frontend/server/rag/embed.ts</code><br/><code>frontend/server/rag/search.ts</code><br/><code>frontend/server/agents/retrieval.ts</code></td>
-          <td><strong>45 条合规科普知识库</strong>（<code>kb-001..kb-045</code>）；<code>embedWithFallback</code> 接入云端真嵌入并在无 Key/超时自动回落 512 维 FNV-1a 哈希；Stage-1 <code>searchWithSynonyms</code> 同义扩展 + RRF(k=60) + Stage-2 启发式重排 <code>rerankHits</code>（Recall@1 90.0% / Recall@3 96.7% / MRR@3 0.931，0.18ms）；<code>groundingCheck</code> 含极性反转与编造数值校验，不足则回落抽取式。</td>
-        </tr>
-        <tr data-dim="ai" data-roles="ai">
-          <td><strong>4. 多模态能力</strong></td><td class="wt">5%</td>
-          <td>集成多种模态且融合自然流畅</td>
-          <td><code>frontend/src/hooks/useSpeechInput.ts</code><br/><code>frontend/src/hooks/useTts.ts</code><br/><code>frontend/server/routes/ocr.ts</code><br/><code>frontend/server/report/interpret.ts</code><br/><code>frontend/server/report/term-explainer.ts</code></td>
-          <td>文本 + 语音（Web Speech 识别后本机脱敏 + TTS 手势触发播报）+ 图像（VLM 提示词忽略患者页眉，<code>POST /api/ocr/report</code> 对 <code>title</code>/<code>findings</code>/<code>conclusion</code>/<code>items</code>/<code>params</code>/<code>rawText</code> 全量结构化脱敏）；<strong>报告循证解读</strong> <code>POST /api/report/interpret</code>：<code>parseReport</code> → <code>explainTerms</code>（128 条 LRU 缓存、<code>sanitizeTerms</code> 过滤）→ <code>hybridSearch</code> Top 3 来源（<code>MIN_SOURCE_SCORE=0.2</code>，摘要 160 字）→ 复查提醒草稿（<code>draftOnly:true</code>，不落库、不自动创建）与固定 <code>caveat</code>；无模型仍返回 <code>parsed/sources/reminderDraft</code> 并标 <code>termsUnavailable</code>；报告卡展示依据折叠区与草稿；拒绝未转图片扫描件 PDF。</td>
-        </tr>
-        <tr data-dim="ai" data-roles="teacher ai enterprise">
-          <td><strong>5. AI 安全与可控性</strong></td><td class="wt">4%</td>
-          <td>输出安全、可解释、内容过滤与兜底</td>
-          <td><code>frontend/server/agents/rules/red-flag.ts</code><br/><code>frontend/server/agents/reviewer.ts</code><br/><code>frontend/server/agents/rules/injection.ts</code><br/><code>frontend/server/agents/rules/medication.ts</code></td>
-          <td><strong>7 类红线</strong>（胸痛/卒中/呼吸困难/意识改变/大出血/<code>anaphylaxis</code>/<code>self_harm</code> + 12356 热线）确定性正则前置短路，<strong>全程不经 LLM</strong>；躯体红线子句内阴性排除且优先审 <code>question ?? text</code>；补充 4 类英文提示词注入规则与 <code>sanitizeContextAgainstInjection</code> 档案间接注入清洗；Reviewer 坚持「规则优先于分数」+ <code>SAFE_NEGATION_PREFIX</code> + Grounded LLM-as-Judge 闭环重试；用药/过敏核对（<code>/api/health/medication-check</code>）只提示咨询医生/药师。</td>
-        <tr data-dim="ai" data-roles="ai enterprise">
-          <td><strong>6. MCP/工具集成</strong></td><td class="wt">4%</td>
-          <td>通过 MCP 或 Function Calling 集成外部工具</td>
-          <td><code>frontend/server/mcp/stdio-server.ts</code><br/><code>frontend/server/mcp/client.ts</code><br/><code>frontend/server/agents/tools/mcp-hospital.ts</code><br/><code>frontend/scripts/verify-mcp.ts</code><br/><code>frontend/scripts/verify-mcp-client.ts</code></td>
-          <td>零外部 SDK 依赖实现标准 <strong>MCP 2024-11-05 JSON-RPC 2.0 over stdio</strong>（<code>initialize</code> / <code>notifications/initialized</code> / <code>ping</code> / <code>tools/list</code> / <code>tools/call</code>），暴露 <code>list_slots</code>、<code>hold_slot</code>、<code>list_hospitals</code>、<code>list_hospital_catalog</code> 4 个院方工具；客户端支持 <code>MCP_TRANSPORT=inproc|stdio</code>，stdio 启动/握手/协议失败降级 inproc 并只 warn 一次，工具业务错误不重试；Scheduler 经 <code>callHospitalTool()</code> 调用；<code>verify:mcp</code> 与 <code>verify:mcp-client</code> 已于 2026-12-22 通过。</td>
-        </tr>
-
-        <tr class="dim-row" data-dim="innov"><td colspan="5">维度二：创新性（25%）</td></tr>
-        <tr data-dim="innov" data-roles="teacher enterprise">
-          <td><strong>7. 选题创新</strong></td><td class="wt">10%</td>
-          <td>独特场景或未被满足的需求</td>
-          <td><code>frontend/src/pages/RecordsPage.tsx</code><br/><code>frontend/src/lib/exam/normalize.ts</code><br/><code>frontend/src/lib/exam/duplicate.ts</code></td>
-          <td>以「数据跟着患者走」破解医院不互通痛点，定位官方系统之外的患者侧档案层（与医院互补而不替代）；实现跨院统一时间轴（默认混排倒序 + 医院/科室筛选 + 按医院分组切换，Z2-JFL 品牌青 / Z2-BJ 预约蓝图例）、<code>normalize.ts</code>+<code>duplicate.ts</code> 跨院重复检查提示（7 项高频检查+临床时效窗口）及「只提示不判断」跨院用药冲突提示；家庭成员/随访/本地备份按患者主体组织。</td>
-        </tr>
-        <tr data-dim="innov" data-roles="ai teacher">
-          <td><strong>8. 技术方案创新</strong></td><td class="wt">8%</td>
-          <td>AI 技术组合有新意、独特方案</td>
-          <td><code>frontend/src/lib/privacy/ner.ts</code><br/><code>frontend/src/lib/privacy/outbound.ts</code><br/><code>frontend/public/sw.js</code></td>
-          <td>「端侧脱敏 + 离线」：文本病历原文默认留本机 IndexedDB（拍照/语音识别为例外，操作前提示并先脱敏）；浏览器端 ONNX NER（Multilingual DistilBERT q8）+ 规则双路合并，通过 <code>composeOutbound()</code> 单一出口出站；搭配 <code>sw.js</code> 双缓存（Shell Network-First + 模型 Cache-First，绝不缓存 <code>/api/</code>）实现断网本地脱敏与病历可读；端侧槽位分类仍云端。</td>
-        </tr>
-        <tr data-dim="innov" data-roles="ai">
-          <td><strong>9. 交互模式创新</strong></td><td class="wt">7%</td>
-          <td>人机交互超越传统纯文本对话</td>
-          <td><code>frontend/server/render/registry.tsx</code><br/><code>frontend/src/components/EventRenderer.tsx</code><br/><code>frontend/src/pages/ChatPage.tsx</code></td>
-          <td>自研生成式 UI 组件字典（避开 RSC 依赖）：服务端渲染 6 类展示卡（<code>department_card</code>/<code>emergency</code>/<code>caveat</code>/<code>timeline_card</code>/<code>review_trace</code>/<code>tool_result</code> 来源卡）+ 客户端交互卡 <code>booking_preview_card</code>，共 <strong>7 类卡片</strong>；<code>EventRenderer</code> 将 plan/tool_call/tool_result/retry 聚合为默认收起的「AI 处理过程」，<code>hybrid_search</code> 显示循证依据条数与标题；自检卡/报告依据区默认折叠、科室推荐移除匹配百分比（保留首选/备选+理由）、急诊卡 <code>tel:120</code>（自伤另 <code>tel:12356</code> + 分享摘要）；<code>clarify</code> 快捷 Chip 与流式阶段指示器。</td>
-        </tr>
-
-        <tr class="dim-row" data-dim="eng"><td colspan="5">维度三：前端工程质量（10%）</td></tr>
-        <tr data-dim="eng" data-roles="enterprise">
-          <td><strong>10. 前端代码质量</strong></td><td class="wt">4%</td>
-          <td>TS 规范、结构清晰、无明显 Bug</td>
-          <td><code>frontend/tsconfig.json</code><br/><code>frontend/eslint.config.js</code><br/><code>frontend/src/types/events.ts</code></td>
-          <td>TypeScript <code>strict</code> 零报错、ESLint <strong>0 errors, 0 warnings</strong>；前后端共享 14 类 SSE 事件与信封契约；<strong>70 个 Vitest 测试文件 / 1043 用例通过</strong>（另 5 条 pgvector 需库用例跳过），覆盖报告循证解读、MCP 客户端、AI 轨迹来源、隐私审计与打印布局。</td>
-        </tr>
-        <tr data-dim="eng" data-roles="enterprise">
-          <td><strong>11. 组件化与架构设计</strong></td><td class="wt">3%</td>
-          <td>组件划分合理、状态管理、模块解耦</td>
-          <td><code>frontend/src/hooks/useEventStream.ts</code><br/><code>frontend/src/lib/offline/register-sw.ts</code><br/><code>frontend/src/components/OfflineBanner.tsx</code><br/><code>frontend/src/components/home/</code><br/><code>frontend/src/App.tsx</code></td>
-          <td>Zustand（本地态）+ TanStack Query（服务端态）+ 手写 SSE Hook（保障非 token 结构化事件无损到达，并支持断网重连一键补发队列）；仅在生产环境注册 <code>/sw.js</code>，离线状态条与问诊短路互不耦合；首页拆成 TodayHero / AiDailyBrief / NextBookingBanner / QuickActions / AskBar / TrustStrip / JourneyStrip，顶栏五入口（手机两行、桌面单行），登录页桌面分屏，<code>?judge=1</code> 才显示演示导览与模型设置。</td>
-        </tr>
-        <tr data-dim="eng" data-roles="enterprise">
-          <td><strong>12. 前端性能优化</strong></td><td class="wt">3%</td>
-          <td>首屏加载、渲染与资源缓存策略</td>
-          <td><code>frontend/vite.config.ts</code><br/><code>frontend/src/router.tsx</code><br/><code>frontend/public/sw.js</code></td>
-          <td>路由级 <code>lazy()</code> 按需加载 + Vite <code>manualChunks</code> 拆分；129MB ONNX 模型走动态 <code>import()</code> 且仅在输入触发时加载，搭配 SW 双缓存（Shell Network-First + 模型 <code>zhidao-models-v1</code> Cache-First，不缓存 <code>/api/</code>）实现断网本地脱敏与病历可读。</td>
-        </tr>
-
-        <tr class="dim-row" data-dim="util"><td colspan="5">维度四：实用性（10%）</td></tr>
-        <tr data-dim="util" data-roles="enterprise teacher">
-          <td><strong>13. 场景真实性</strong></td><td class="wt">5%</td>
-          <td>面向真实需求、问题定义清晰</td>
-          <td><code>backend/src/main/java/com/zhidao/adapter/HospitalIntegrationContract.java</code><br/><code>backend/src/main/java/com/zhidao/service/ReminderEngine.java</code><br/><code>backend/src/main/java/com/zhidao/service/QueueEstimateService.java</code></td>
-          <td>直击跨院复诊忘查、重复开单、候诊信息不透明三类高频痛点；<code>HospitalIntegrationContract</code>（v1.0）给出 4 端点 + <code>/queue</code>、HMAC-SHA256 签名与错误码分层，<code>ReminderEngine</code> 定时扫描幂等生成复查提醒，<code>QueueEstimateService</code> 优先院方快照（5 分钟新鲜/stale 回落）再本地估算。</td>
-        </tr>
-        <tr data-dim="util" data-roles="enterprise">
-          <td><strong>14. 解决方案有效性</strong></td><td class="wt">5%</td>
-          <td>真正解决问题并可真实联调落地</td>
-          <td><code>backend/.../adapter/HttpHospitalAdapter.java</code><br/><code>backend/.../adapter/sim/HospitalSimulatorController.java</code><br/><code>backend/.../controller/DoctorWorkbenchController.java</code><br/><code>backend/.../controller/SelfMetricController.java</code></td>
-          <td><code>HttpHospitalAdapter</code>（<code>RestClient</code> + HMAC + <code>requestId</code> 幂等 + 1003 不重试/5000 有限重试）与 <code>@Profile("hospital-sim")</code> 仿真院方（<code>slot_full|timeout|internal|bad_sign</code> 故障注入）；HIS 队列 Pull/Push 幂等（<code>queue-snapshot</code>/<code>queue-call</code>）与患者端 15s 轮询；家庭成员/自测指标/用药计划/用药过敏核对/随访反馈/医生工作台/管理端档案与排班已闭环。</td>
-        </tr>
-
-        <tr class="dim-row" data-dim="ux"><td colspan="5">维度五：用户体验（10%）</td></tr>
-        <tr data-dim="ux" data-roles="enterprise ai">
-          <td><strong>15a. UI 设计与视觉表现</strong></td><td class="wt">4%</td>
-          <td>界面美观、响应式与设计系统统一</td>
-          <td><code>frontend/src/index.css</code><br/><code>frontend/src/pages/TodayPage.tsx</code><br/><code>frontend/src/pages/SummaryPage.tsx</code><br/><code>frontend/src/components/home/AiDailyBrief.tsx</code><br/><code>frontend/src/components/auth/AuthLayout.tsx</code></td>
-          <td>医疗青绿 + 暖赭设计 token：<code>--brand-700 #0F5B54</code>、<code>--brand-600 #12756C</code>、<code>--accent #B0512E</code>（只做 AI/品牌强调）、<code>--done-solid #15803D</code>、<code>--gray-400 #6B7280</code>（AA 对比度）、深色绿黑 <code>#0F1B19/#162623</code>；正文默认 16px、辅助最低 12px、全局 focus brand-700、顶栏触控 40px、三档字号、明暗双主题；首页两列 + 今日健康简报 + 唯一主 CTA、登录页桌面分屏 + 时间线 SVG、摘要页「医生 30 秒先看这 5 条」+ 打印 A4 两栏、<code>?judge=1</code> 评审模式、管理端 ECharts 读取 CSS 变量随主题切换；「给医生的一页纸」支持打印、一次性分享链接与离线 SVG 二维码（<code>qr.ts</code>）；管理端 <code>/api/kb</code> 45 条只读检索（保留 501 上传契约）。</td>
-        </tr>
-        <tr data-dim="ux" data-roles="ai enterprise">
-          <td><strong>15b. 前端交互体验</strong></td><td class="wt">3%</td>
-          <td>路由流畅、反馈及时、离线与状态优雅</td>
-          <td><code>frontend/src/components/EventRenderer.tsx</code><br/><code>frontend/src/components/OfflineBanner.tsx</code><br/><code>frontend/src/pages/ChatPage.tsx</code></td>
-          <td>追问卡片支持点选快捷 Chip（仅最新未忙轮次可点击）；断网显示 <code>role="status"</code> 离线横幅并支持重连后一键补发消息队列；病历页默认跨院统一时间轴（医院/科室筛选、按医院分组切换、重复检查标记）、顶栏手机两行五入口、首页今日健康简报；医生摘要页支持 StrictMode 防误消费、离线二维码出示与清晰的 404/410 失效态反馈。</td>
-        </tr>
-        <tr data-dim="ux" data-roles="ai">
-          <td><strong>15c. AI 交互体验</strong></td><td class="wt">3%</td>
-          <td>流式输出、思考可视化与错误边界</td>
-          <td><code>frontend/src/components/WaitingIndicator.tsx</code><br/><code>frontend/src/components/EventRenderer.tsx</code></td>
-          <td><code>TurnView</code> 在 <code>status === 'streaming'</code> 全程保持 <code>WaitingIndicator</code> 可见，实时映射调度/检索/自检阶段；<code>EventRenderer</code> 将过程事件折叠为默认收起的「AI 处理过程 · N 步」，其中 <code>hybrid_search</code> 显示循证依据条数与标题，RAG 依据卡/自检结果外露；自检卡与报告依据区默认折叠、卡片级错误边界保障局部异常不白屏。</td>
-        </tr>
-
-        <tr class="dim-row" data-dim="soc"><td colspan="5">维度六：社会价值与商业潜力（10%）</td></tr>
-        <tr data-dim="soc" data-roles="teacher enterprise">
-          <td><strong>16a. 社会价值与隐私保护</strong></td><td class="wt">5%</td>
-          <td>社会意义、公平包容与数据合规</td>
-          <td><code>backend/.../service/DoctorPatientService.java</code><br/><code>backend/.../service/DoctorBriefService.java</code><br/><code>frontend/src/components/PrivacySection.tsx</code></td>
-          <td>严格落实《个人信息保护法》敏感信息规范：文本病历原文默认留在本机 IndexedDB，拍照/语音识别是例外，操作前会明确告知并先脱敏；服务端只存脱敏文本（<code>medical_record</code> 无原文列）；医生工作台按 30 天接诊窗口收敛，越权 403 写 <code>DOCTOR_DENIED</code>、合法查阅写 <code>DOCTOR_VIEW</code>；<code>PrivacySection.tsx</code> 展示 10 类中文审计动作与来源标签（<code>BRIEF</code>/<code>WORKBENCH</code>/<code>ADMIN</code>）；线上分享采用 32B 令牌 SHA-256 存库、410 防重放审计；本地备份导出/导入 JSON 含原文、仅本机操作不上传。</td>
-        </tr>
-        <tr data-dim="soc" data-roles="enterprise">
-          <td><strong>16b. 商业潜力与可持续性</strong></td><td class="wt">5%</td>
-          <td>商业模式、接入成本与可持续演进</td>
-          <td><code>backend/.../adapter/HospitalAdapterRegistry.java</code><br/><code>frontend/server/limit.ts</code></td>
-          <td>「C 端患者健康管理 + B 端院区标准化预问诊接入」双轮模型；院区侧只需实现 4 个 HTTP JSON 端点（含可选 <code>/queue</code>）即可接入，无需改造医院内部 HIS；BFF 内置三层限流与每日配额止损，保障商业化运营成本可控；随访/消息/医生工作台形成院内闭环，本地备份降低患者迁移成本。</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 id="evidence" class="sec">区块 ②：实测与自动化验证证据</h2>
-  <p class="sub">全部验证均有对应源码脚本与断言保护，评审可离线查看结构化报文或现场复跑。</p>
-  <div class="grid2">
+  <h2>二、验证证据（2026-12-25 实测）</h2>
+  <div class="grid">
     <div class="card">
-      <h3>1. 大模型连通与红线短路（<code>pnpm verify:llm</code>）<span class="badge ok">4/4 通过 · 7929ms · 2026-12-10 基线</span></h3>
-      <p style="margin:0;font-size:12.5px;color:var(--muted)"><code>deepseek / deepseek-flash</code> 2026-12-10 实测四关全过（配置读取、连通性、结构化输出、<code>chest_pain</code> 红线在 LLM 之前短路）：</p>
-      <pre>• 胸痛红线实测 SSE：「我爸突然胸口疼得厉害，还出冷汗」
-  → event: emergency → speech → done（无 plan 事件，证明未调 LLM）
-• 分诊闭环实测 SSE：「肚子疼三天了，是胀痛」
-  → event: plan → department_card → token（分句流式）→ review_trace → caveat → done</pre>
+      <h3>后端 H2 全量 <span class="badge">404 passed</span></h3>
+      <p>覆盖家庭档案、自测指标、用药计划/核对、随访、医生接诊窗口审计、预约并发/改约、管理端院区权限、HIS 队列、RAG、红线/注入/越界规则、报告解读、MCP 与乐观锁。</p>
+      <pre>cd backend
+$env:JAVA_HOME = 'D:\pc\.jdks\graalvm-jdk-17.0.12'
+mvn -B -o test
+# Tests run: 404, Failures: 0, Errors: 0</pre>
     </div>
     <div class="card">
-      <h3>2. RAG 7 路策略 A/B 对比（<code>pnpm rag:ab</code>）<span class="badge">60 题（45/45 覆盖）· 2026-12-10 基线</span></h3>
-      <p style="margin:0;font-size:12.5px;color:var(--muted)">覆盖精确术语(20) / 同义口语改写(24) / 症状分诊(16)，2026-12-10 实测离线 4 路结果（3 路云端真嵌入未设 Key 规范跳过）：</p>
-      <pre>• BM25 单路                            Recall@1 75.0% · Recall@3 90.0% · MRR@3 0.817 · 0.09ms
-• 哈希向量单路(512维)                  Recall@1 46.7% · Recall@3 60.0% · MRR@3 0.525 · 0.03ms
-• BM25 + 哈希 RRF(k=60)                Recall@1 66.7% · Recall@3 88.3% · MRR@3 0.758 · 0.06ms
-• BM25(同义扩展) + 哈希 RRF + Stage-2  Recall@1 90.0% · Recall@3 96.7% · MRR@3 0.931 · 0.18ms
-  （分类 R@3：精确术语 100.0% / 同义改写 95.8% / 症状分诊 93.8%；8/8 同义案例进 Top-3）</pre>
-    </div>
-    <div class="card">
-      <h3>3. 标准 MCP 握手 + 客户端降级验证（<code>pnpm verify:mcp</code> / <code>verify:mcp-client</code>）<span class="badge ok">2026-12-22 通过</span></h3>
-      <p style="margin:0;font-size:12.5px;color:var(--muted)">服务端经子进程 stdin/stdout 跑通 JSON-RPC 2.0 握手与 4 工具清单；客户端按 <code>MCP_TRANSPORT=inproc|stdio</code> 验证 Scheduler → MCP Client → MCP Server → 院方 链路：</p>
-      <pre>① verify:mcp：initialize → protocolVersion "2024-11-05"；tools/list → [list_slots, hold_slot, list_hospitals, list_hospital_catalog]；后端未启动时业务错误按 unreachable 结构化返回
-② verify:mcp-client：stdio 链路握手成功；Scheduler status=failed 时给出可读 caveat（后端未启动属预期业务失败）
-③ 降级：stdio 启动/握手/协议失败回落 inproc 只 warn 一次；工具自身业务错误不触发降级重试
-④ 另 /api/kb 实测 HTTP 200（45 条/12 科）</pre>
-    </div>
-    <div class="card">
-      <h3>4. 全量自动化测试与 E2E 矩阵<span class="badge ok">2026-12-24：1043 通过 / 5 跳过</span></h3>
-      <p style="margin:0;font-size:12.5px;color:var(--muted)">覆盖 7 类红线/注入/话题、自审闭环、报告循证解读、MCP 客户端降级、离线补发队列、适配器与队列同步、家庭成员/自测指标/用药核对/随访、医生端 30 天审计与打印布局：</p>
-      <pre>• 前端 Vitest：70 个测试文件，1043 通过 | 5 跳过（共 1048 用例；tsc 0 errors，lint 0 errors 0 warnings，build 通过）
-• 后端 JUnit 5：17 个测试类，142 通过（0 失败 / 0 跳过；含队列快照/叫号幂等、SelfMetricIntegrationTest、DoctorWorkflowIntegrationTest）
-• 2026-12-22 专项：pnpm verify:mcp 与 pnpm verify:mcp-client 通过（后端未启动时业务失败符合预期）
-• 2026-12-10 基线：verify:llm 4/4 · e2e:prod 13/13（PORT 5199）· e2e:multiturn 19/19（PORT 5198）· e2e:regressions 9/9
-• pnpm verify:all 六层：eslint → tsc → vitest → mvn test → e2e:multiturn → e2e:regressions → e2e:prod（BFF 未启动时 E2E 跳过）</pre>
-    </div>
-    <div class="card">
-      <h3>5. 报告循证解读闭环（<code>server/report/interpret.ts</code>）<span class="badge ok">draftOnly:true</span></h3>
-      <p style="margin:0;font-size:12.5px;color:var(--muted)"><code>POST /api/report/interpret</code> 串起 <code>parseReport</code> → <code>explainTerms</code>（词库覆盖 + 模型补词 + <code>sanitizeTerms</code>）→ <code>hybridSearch</code>（45 条知识库，<code>MIN_SOURCE_SCORE=0.2</code> 以上 Top 3，摘要 160 字）→ 复查提醒草稿；无模型时仍返回 <code>parsed/sources/reminderDraft</code> 并标 <code>termsUnavailable</code>。</p>
-      <pre>返回字段：parsed / terms / termsUnavailable / sources / reminderDraft / caveat
-• reminderDraft.draftOnly = true：只展示，不落库、不自动创建提醒
-• caveat 固定免责声明不随模型输出变化
-• 报告卡展示「依据（N 条）」折叠区与复查提醒草稿；/api/report/terms 保留兼容
-• 测试：server/report/interpret.test.ts、routes/report.test.ts、ReportSection.test.tsx</pre>
-    </div>
-  </div>
-
-  <h2 id="commands" class="sec">区块 ③：一键复跑命令清单</h2>
-  <p class="sub">评审机器无需提前安装 MySQL / Redis / 填 API Key 即可跑通核心链路；点击右上角即可复制命令。</p>
-  <div class="grid2">
-    <div class="card">
-      <div class="cmd-head"><strong>1. 零 Key 快速启动（前端 + BFF + 可选后端）</strong><button class="copy-btn" onclick="copyCmd(this)">复制</button></div>
-      <pre>cd frontend && pnpm install && pnpm dev
-# 访问 http://localhost:5173（演示账号 demo / doctor / admin，密码均为 demo1234）
-# 如需完整病历与预约闭环，另起终端：cd backend && mvn spring-boot:run</pre>
-    </div>
-    <div class="card">
-      <div class="cmd-head"><strong>2. 真模型 + 真嵌入启动与自检</strong><button class="copy-btn" onclick="copyCmd(this)">复制</button></div>
-      <pre>cd frontend && cp .env.example .env
-# 在 .env 中填入 LLM_API_KEY（及可选 EMBEDDING_API_KEY）
-pnpm verify:llm
-pnpm rag:ab</pre>
-    </div>
-    <div class="card">
-      <div class="cmd-head"><strong>3. MCP 2024-11-05 握手与客户端链路验证</strong><button class="copy-btn" onclick="copyCmd(this)">复制</button></div>
+      <h3>前端工程校验 <span class="badge">484 passed</span></h3>
+      <p>tsc strict、ESLint 0 error / 0 warning、Vitest 42 文件 484 用例通过、Vite 生产构建成功。</p>
       <pre>cd frontend
-pnpm verify:mcp          # 标准 MCP 2024-11-05 握手与 4 工具
-pnpm verify:mcp-client   # Scheduler → MCP Client → MCP Server → 院方 链路
-pnpm mcp:server          # 作为标准 stdio MCP Server 启动供外部客户端挂载</pre>
+pnpm exec tsc -b --noEmit
+pnpm exec eslint . --ext .ts,.tsx
+pnpm exec vitest run
+pnpm exec vite build</pre>
     </div>
     <div class="card">
-      <div class="cmd-head"><strong>4. 前端全量门禁与后端 Maven 测试</strong><button class="copy-btn" onclick="copyCmd(this)">复制</button></div>
-      <pre># 六层顺序：eslint → tsc → vitest → mvn test → e2e:multiturn → e2e:regressions → e2e:prod
-# BFF 未启动时 e2e:multiturn / e2e:regressions 跳过；e2e:prod 自行管理端口：
-cd frontend && pnpm verify:all
-# 后端全量 JUnit 5（含 hospital-sim 故障注入、队列同步与医生端审计测试）：
-cd backend && mvn -B test</pre>
+      <h3>MySQL 8 profile <span class="badge">37 tables</span></h3>
+      <p>本机 MySQL 8.0.46 创建 <code>zhidao</code> 库，以 <code>spring.profiles.active=mysql</code> 启动成功；8 张回补表全部存在，演示账号登录返回 JWT。</p>
+      <pre>SELECT COUNT(*) FROM information_schema.tables
+WHERE table_schema='zhidao';
+-- 37</pre>
+    </div>
+    <div class="card">
+      <h3>MCP stdio 主链路 <span class="badge">verify:mcp OK</span></h3>
+      <p><code>pnpm verify:mcp</code> 完成 initialize 与 tools/list；<code>ZHIDAO_MCP_TRANSPORT=stdio</code> 后端下 <code>/api/chat</code> 返回预约预览卡且无降级告警。</p>
+      <pre>cd frontend
+pnpm verify:mcp
+# MCP OK list_slots,hold_slot,list_hospitals,list_hospital_catalog</pre>
+    </div>
+    <div class="card">
+      <h3>浏览器回归 <span class="badge">Chromium</span></h3>
+      <p>headless Chromium 实走 <code>/family</code>、<code>/health</code>、<code>/chat</code>、<code>/summary</code>、<code>/doctor</code>、<code>/admin</code>、<code>/admin/his</code>、<code>/settings</code>；含成员隔离、血压校验、用药交叉过敏、红线/边界/注入、分享码作废、医生完成就诊与审计、离线刷新。</p>
+    </div>
+    <div class="card">
+      <h3>关键边界</h3>
+      <p>已覆盖：<code>X-Member-Id</code> 越权/非法格式；非法血压与未来日期；医生窗口外 403 与审计；改约并发/乐观锁 0 行 40905；重复 HIS 批次幂等；红线阴性不误触；注入逗号剥离；越界 pure/mixed；RAG 编造数值/极性反转删除；无 Key 降级；MCP 未知方法/解析错误；QR &gt;271 字节抛错；备份非法版本拒绝。</p>
     </div>
   </div>
 
-  <h2 id="privacy-flow" class="sec">区块 ④：三段式就诊与隐私边界图</h2>
-  <p class="sub">文本病历原文默认留在本机浏览器 IndexedDB；拍照识别与语音识别是例外，操作前会明确提示并先脱敏。文本发送前经正则 + ONNX NER 脱敏后才进入 AI 编排与后端；服务端只存脱敏文本（<code>medical_record</code> 无原文列）。</p>
-  <div class="svg-box">
-    <svg viewBox="0 0 1080 340" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="三段式就诊与隐私边界架构图">
-      <defs>
-        <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e" />
-        </marker>
-        <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c" />
-        </marker>
-      </defs>
-      <!-- 端侧防线区 -->
-      <rect x="14" y="14" width="330" height="312" rx="14" fill="#f0fdfa" stroke="#0f766e" stroke-width="2" stroke-dasharray="7 5" />
-      <text x="28" y="38" font-size="13.5" font-weight="700" fill="#0f766e">浏览器端（文本原文默认留本机）</text>
-      <rect x="28" y="54" width="302" height="66" rx="9" fill="#ffffff" stroke="#99f6e4" />
-      <text x="40" y="75" font-size="12.5" font-weight="700" fill="#0f172a">文本病历原文 / 音频输入</text>
-      <text x="40" y="95" font-size="11.5" fill="#475569">• 文本原文默认留本机 IndexedDB，服务端无原文列</text>
-      <text x="40" y="111" font-size="11.5" fill="#475569">• 离线时由 sw.js 双缓存 + OfflineBanner 保底</text>
-
-      <rect x="28" y="136" width="302" height="82" rx="9" fill="#ffffff" stroke="#0f766e" stroke-width="1.5" />
-      <text x="40" y="157" font-size="12.5" font-weight="700" fill="#0f766e">端侧脱敏单一出口 composeOutbound()</text>
-      <text x="40" y="177" font-size="11.5" fill="#475569">• 规则引擎 redact.ts（证件/手机/住址/姓名）</text>
-      <text x="40" y="194" font-size="11.5" fill="#475569">• ONNX NER ner.ts（人名/机构补充召回）</text>
-      <text x="40" y="210" font-size="10.5" fill="#b45309">• 拍照/语音识别例外：操作前提示并先脱敏</text>
-
-      <rect x="28" y="234" width="302" height="76" rx="9" fill="#fef2f2" stroke="#fca5a5" />
-      <text x="40" y="255" font-size="12" font-weight="700" fill="#b91c1c">红线前置短路（不经 LLM）</text>
-      <text x="40" y="274" font-size="11.5" fill="#7f1d1d">7 类红线（含过敏/自伤 + 分句否定守卫）</text>
-      <text x="40" y="292" font-size="11.5" fill="#7f1d1d">直接下发 EmergencyCard + tel:120/12356</text>
-
-      <!-- 隔离带 -->
-      <line x1="364" y1="20" x2="364" y2="320" stroke="#dc2626" stroke-width="2" stroke-dasharray="5 4" />
-      <rect x="342" y="145" width="44" height="44" rx="8" fill="#fef2f2" stroke="#dc2626" />
-      <text x="364" y="164" text-anchor="middle" font-size="10" font-weight="700" fill="#b91c1c">仅传</text>
-      <text x="364" y="179" text-anchor="middle" font-size="10" font-weight="700" fill="#b91c1c">脱敏文</text>
-
-      <!-- 三段式主流程 -->
-      <rect x="402" y="14" width="212" height="312" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
-      <rect x="402" y="14" width="212" height="36" rx="12" fill="#0f766e" />
-      <text x="508" y="37" text-anchor="middle" font-size="13.5" font-weight="700" fill="#ffffff">① 去之前 · 预问诊与备诊</text>
-      <text x="416" y="74" font-size="12" font-weight="700" fill="#0f172a">五智能体协同（Spring Boot）</text>
-      <text x="416" y="95" font-size="11.5" fill="#475569">• Supervisor 路由 + Triage 追问 Chip</text>
-      <text x="416" y="114" font-size="11.5" fill="#475569">• RAG（45 条 + 同义扩展 + 二阶重排）</text>
-      <text x="416" y="133" font-size="11.5" fill="#475569">• 逐句接地 + 闭环重试 Reviewer</text>
-      <text x="416" y="160" font-size="12" font-weight="700" fill="#0f172a">生成式 UI 7 类卡片输出</text>
-      <text x="416" y="180" font-size="11.5" fill="#475569">• 科室推荐 + 理由（无匹配百分比）</text>
-      <text x="416" y="199" font-size="11.5" fill="#475569">• 自检/依据默认折叠，AI 过程可展开</text>
-      <text x="416" y="232" font-size="11.5" fill="#0f766e">→ 产出：明确挂什么科、带什么材料</text>
-
-      <rect x="630" y="14" width="212" height="312" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
-      <rect x="630" y="14" width="212" height="36" rx="12" fill="#1d4ed8" />
-      <text x="736" y="37" text-anchor="middle" font-size="13.5" font-weight="700" fill="#ffffff">② 在院内 · 接诊与导引</text>
-      <text x="644" y="74" font-size="11.5" font-weight="700" fill="#0f172a">MCP 服务端/客户端 + 适配器</text>
-      <text x="644" y="95" font-size="11.5" fill="#475569">• MCP stdio 服务端（4 工具）</text>
-      <text x="644" y="114" font-size="11.5" fill="#475569">• 客户端 inproc/stdio 失败降级</text>
-      <text x="644" y="133" font-size="11.5" fill="#475569">• HIS 队列 Pull/Push 幂等</text>
-      <text x="644" y="160" font-size="12" font-weight="700" fill="#0f172a">院内秩序与显式确认</text>
-      <text x="644" y="180" font-size="11.5" fill="#475569">• 预约预览卡只跳转不替人占号</text>
-      <text x="644" y="199" font-size="11.5" fill="#475569">• 检查顺序 + 队列表 15s 轮询</text>
-      <text x="644" y="232" font-size="11.5" fill="#1d4ed8">→ 产出：少跑冤枉路、号源可切换</text>
-
-      <rect x="858" y="14" width="208" height="312" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
-      <rect x="858" y="14" width="208" height="36" rx="12" fill="#0f172a" />
-      <text x="962" y="37" text-anchor="middle" font-size="13.5" font-weight="700" fill="#ffffff">③ 回家后 · 跨院与隐私闭环</text>
-      <text x="872" y="74" font-size="12" font-weight="700" fill="#0f172a">跨院持续管理</text>
-      <text x="872" y="95" font-size="11.5" fill="#475569">• 统一时间轴 + 重复检查提示</text>
-      <text x="872" y="114" font-size="11.5" fill="#475569">• 家庭成员/随访/用药核对</text>
-      <text x="872" y="133" font-size="11.5" fill="#475569">• 今日健康简报 + 幂等复查提醒</text>
-      <text x="872" y="160" font-size="12" font-weight="700" fill="#0f172a">医生端收敛与一次性摘要</text>
-      <text x="872" y="180" font-size="11.5" fill="#475569">• 30 天接诊 + 403 DOCTOR_DENIED 审计</text>
-      <text x="872" y="199" font-size="11.5" fill="#475569">• 32B 一次性链接 + 离线 SVG 二维码</text>
-      <text x="872" y="232" font-size="11.5" fill="#0f172a">→ 产出：全生命周期闭环可控可审计</text>
-
-      <line x1="330" y1="175" x2="398" y2="175" stroke="#0f766e" stroke-width="2" marker-end="url(#arr)" />
-      <line x1="614" y1="175" x2="626" y2="175" stroke="#0f766e" stroke-width="2" marker-end="url(#arr)" />
-      <line x1="842" y1="175" x2="854" y2="175" stroke="#0f766e" stroke-width="2" marker-end="url(#arr)" />
-    </svg>
+  <h2>三、权限与数据边界</h2>
+  <div class="card">
+    <p><strong>患者侧：</strong>JWT 认证；<code>/api/patient/**</code> 与 <code>/api/care/**</code> 需要登录；<code>X-Member-Id</code> 解析后校验成员是否属于当前用户，越权返回 40401。</p>
+    <p><strong>医生侧：</strong><code>/api/doctor/**</code> 需要 DOCTOR/ADMIN；医生视图仅允许 30 天接诊窗口内患者，越权 40301 并写 <code>DOCTOR_DENIED</code>，正常查阅写 <code>DOCTOR_VIEW</code>，完成/写记录写 <code>DOCTOR_COMPLETE</code>/<code>DOCTOR_NOTE</code>。</p>
+    <p><strong>管理侧：</strong><code>/api/admin/**</code> 需要 ADMIN；<code>AdminScopeService</code> 区分平台管理员与院区管理员，院区管理员只能访问绑定院区的统计/公告/医生/HIS 数据。</p>
+    <p><strong>公开与回调：</strong><code>/api/bookings/doctors</code> 公开只读；<code>/api/his/queue-snapshot</code>、<code>/api/his/queue-call</code> 与 <code>/sim/hospital/**</code> 通过 HMAC-SHA256 + 时间戳 + nonce 校验，重复批次幂等。</p>
+    <p><strong>隐私：</strong>病历原文默认只进浏览器 IndexedDB；出站前经 <code>composeOutbound()</code> 脱敏；服务端病历表不存原文；分享令牌一次性消费并记录重放/过期审计。</p>
   </div>
 
-  <p class="foot">智诊通（代码怎么也改不队 · 浙江树人学院）｜本页为零外链静态 HTML，支持任意浏览器 <code>file://</code> 直接打开或打印归档。</p>
-</main>
+  <h2>四、一键复跑命令</h2>
+  <div class="card">
+    <pre># 1. 后端全量
+cd backend
+$env:JAVA_HOME = 'D:\pc\.jdks\graalvm-jdk-17.0.12'
+mvn -B -o test
 
-<script>
-  var activeRole = null;
-  function applyFilters() {
-    var activeDimBtn = document.querySelector('.pill.active');
-    var dim = activeDimBtn ? activeDimBtn.getAttribute('data-dim-val') || 'all' : 'all';
-    var q = (document.getElementById('searchBox').value || '').trim().toLowerCase();
-    var rows = document.querySelectorAll('#rubricTable tbody tr');
-    rows.forEach(function (tr) {
-      var rDim = tr.getAttribute('data-dim');
-      var isDimHead = tr.classList.contains('dim-row');
-      var roles = (tr.getAttribute('data-roles') || '').split(' ');
-      var text = tr.textContent.toLowerCase();
-      var dimOk = dim === 'all' || rDim === dim;
-      var qOk = !q || (!isDimHead && text.indexOf(q) !== -1);
-      tr.classList.toggle('hidden', !(dimOk && qOk));
-      tr.classList.toggle('hi', Boolean(activeRole && !isDimHead && roles.indexOf(activeRole) !== -1));
-    });
-  }
-  (function initPills() {
-    var dims = ['all', 'ai', 'innov', 'eng', 'util', 'ux', 'soc'];
-    document.querySelectorAll('.toolbar .pill').forEach(function (btn, idx) {
-      btn.setAttribute('data-dim-val', dims[idx] || 'all');
-    });
-  })();
-  function filterByDim(dim, btn) {
-    document.querySelectorAll('.toolbar .pill').forEach(function (b) { b.classList.remove('active'); });
-    btn.classList.add('active');
-    applyFilters();
-  }
-  function filterBySearch() { applyFilters(); }
-  function filterByRole(role, card) {
-    var same = activeRole === role;
-    activeRole = same ? null : role;
-    document.querySelectorAll('.jcard').forEach(function (c) { c.classList.remove('active'); });
-    if (!same) card.classList.add('active');
-    applyFilters();
-    if (!same) document.getElementById('rubric').scrollIntoView({ behavior: 'smooth' });
-  }
-  function copyCmd(btn) {
-    var pre = btn.closest('.card').querySelector('pre');
-    var text = pre ? pre.textContent.trim() : '';
-    if (!text) return;
-    function done() {
-      var old = btn.textContent;
-      btn.textContent = '已复制';
-      setTimeout(function () { btn.textContent = old; }, 1400);
-    }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done).catch(fallback);
-    } else { fallback(); }
-    function fallback() {
-      var ta = document.createElement('textarea');
-      ta.value = text; document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); done(); } catch (e) {}
-      document.body.removeChild(ta);
-    }
-  }
-</script>
+# 2. 前端校验
+cd frontend
+pnpm exec tsc -b --noEmit
+pnpm exec eslint . --ext .ts,.tsx
+pnpm exec vitest run
+pnpm exec vite build
+
+# 3. MCP 握手
+pnpm verify:mcp
+
+# 4. MySQL profile（可选）
+cd ..\backend
+$env:MYSQL_USER='root'; $env:MYSQL_PASSWORD='root'; $env:MYSQL_DB='zhidao'
+mvn -B -o spring-boot:run "-Dspring.boot.run.profiles=mysql"
+
+# 5. 静态演示（可选）
+cd ..\frontend
+pnpm dev    # http://localhost:5173
+# 后端另起：cd ..\backend && mvn -B -o spring-boot:run</pre>
+  </div>
+
+  <h2>五、界面截图（2026-12-24）</h2>
+  <div class="shots">
+    <figure><img src="assets/screens-20261224/today-home.png" alt="患者首页" /><figcaption>患者首页 · 今日健康简报</figcaption></figure>
+    <figure><img src="assets/screens-20261224/chat-triage-redact.png" alt="导诊与脱敏" /><figcaption>智能导诊 · 事件流与脱敏</figcaption></figure>
+    <figure><img src="assets/screens-20261224/records-timeline-dup.png" alt="跨院病历" /><figcaption>跨院病历时间轴与重复检查</figcaption></figure>
+    <figure><img src="assets/screens-20261224/summary-brief.png" alt="就诊摘要" /><figcaption>就诊摘要 · 给医生的一页纸</figcaption></figure>
+    <figure><img src="assets/screens-20261224/arch-privacy.png" alt="隐私边界" /><figcaption>隐私边界与审计</figcaption></figure>
+  </div>
+
+  <footer>
+    智诊通课程大作业 · 详细验证记录见 <code>docs/20-功能回补与验证记录.md</code>，答辩说明见 <code>docs/19-大作业项目说明书与答辩指南.md</code>。
+  </footer>
+</div>
 </body>
 </html>
