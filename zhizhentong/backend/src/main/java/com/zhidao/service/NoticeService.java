@@ -5,7 +5,13 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.zhidao.common.BizException;
 import com.zhidao.common.PageResult;
 import com.zhidao.dto.NoticeRequest;
+import com.zhidao.entity.BookingOrder;
+import com.zhidao.entity.Hospital;
+import com.zhidao.entity.MedicalRecord;
 import com.zhidao.entity.SysNotice;
+import com.zhidao.mapper.BookingOrderMapper;
+import com.zhidao.mapper.HospitalMapper;
+import com.zhidao.mapper.MedicalRecordMapper;
 import com.zhidao.mapper.SysNoticeMapper;
 import com.zhidao.vo.NoticeView;
 import lombok.RequiredArgsConstructor;
@@ -15,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -37,6 +44,9 @@ public class NoticeService {
     private static final long MAX_PAGE_SIZE = 100;
 
     private final SysNoticeMapper noticeMapper;
+    private final HospitalMapper hospitalMapper;
+    private final BookingOrderMapper bookingMapper;
+    private final MedicalRecordMapper recordMapper;
 
     /* ============================ 管理端 ============================ */
 
@@ -48,15 +58,18 @@ public class NoticeService {
      * 最后补 id 倒序做 tie-breaker，避免同一天发布的两条公告
      * 在每次刷新时互换位置。
      */
-    public PageResult<NoticeView> page(long page, long size) {
+    public PageResult<NoticeView> page(long page, long size, AdminScope scope) {
         long safePage = Math.max(1, page);
         long safeSize = Math.min(MAX_PAGE_SIZE, Math.max(1, size));
 
-        Page<SysNotice> result = noticeMapper.selectPage(new Page<>(safePage, safeSize),
-                new LambdaQueryWrapper<SysNotice>()
-                        .orderByDesc(SysNotice::getPinned)
-                        .orderByDesc(SysNotice::getPublishedAt)
-                        .orderByDesc(SysNotice::getId));
+        LambdaQueryWrapper<SysNotice> qw = new LambdaQueryWrapper<SysNotice>()
+                .orderByDesc(SysNotice::getPinned)
+                .orderByDesc(SysNotice::getPublishedAt)
+                .orderByDesc(SysNotice::getId);
+        if (!scope.platform()) {
+            qw.in(SysNotice::getHospitalCode, scope.hospitalCodes());
+        }
+        Page<SysNotice> result = noticeMapper.selectPage(new Page<>(safePage, safeSize), qw);
 
         List<NoticeView> records = result.getRecords().stream()
                 .map(this::toView)
@@ -65,8 +78,11 @@ public class NoticeService {
     }
 
     @Transactional
-    public Long create(NoticeRequest req) {
+    public Long create(NoticeRequest req, AdminScope scope) {
+        String hospitalCode = normalizeHospital(req.hospitalCode());
+        requireCanManage(hospitalCode, scope);
         SysNotice n = new SysNotice();
+        n.setHospitalCode(hospitalCode);
         n.setTitle(req.title().trim());
         n.setContent(req.content().trim());
         n.setLevel(normalizeLevel(req.level()));
@@ -84,8 +100,12 @@ public class NoticeService {
     }
 
     @Transactional
-    public void update(long id, NoticeRequest req) {
+    public void update(long id, NoticeRequest req, AdminScope scope) {
         SysNotice n = requireNotice(id);
+        requireCanManage(n.getHospitalCode(), scope);
+        String hospitalCode = normalizeHospital(req.hospitalCode());
+        requireCanManage(hospitalCode, scope);
+        n.setHospitalCode(hospitalCode);
         n.setTitle(req.title().trim());
         n.setContent(req.content().trim());
         n.setLevel(normalizeLevel(req.level()));
@@ -103,8 +123,9 @@ public class NoticeService {
     }
 
     @Transactional
-    public void delete(long id) {
-        requireNotice(id);
+    public void delete(long id, AdminScope scope) {
+        SysNotice n = requireNotice(id);
+        requireCanManage(n.getHospitalCode(), scope);
         noticeMapper.deleteById(id);
         log.info("管理端删除公告 id={}", id);
     }
@@ -119,20 +140,78 @@ public class NoticeService {
      * "一次拉走全部公告正文"的入口。
      */
     public List<NoticeView> listPublished(int limit) {
+        return queryPublished(limit, null);
+    }
+
+    /**
+     * 患者端可见公告：全院公告 + 患者有就诊/预约关系的院区的公告。
+     * 没有任何院区关系时只看全院公告，避免把别家医院的停诊通知推给患者。
+     */
+    public List<NoticeView> listPublishedForUser(long userId, int limit) {
+        Set<String> hospitals = new HashSet<>();
+        bookingMapper.selectList(new LambdaQueryWrapper<BookingOrder>()
+                        .select(BookingOrder::getHospitalCode)
+                        .eq(BookingOrder::getUserId, userId))
+                .stream()
+                .map(BookingOrder::getHospitalCode)
+                .filter(StringUtils::hasText)
+                .forEach(hospitals::add);
+        recordMapper.selectList(new LambdaQueryWrapper<MedicalRecord>()
+                        .select(MedicalRecord::getHospitalCode)
+                        .eq(MedicalRecord::getUserId, userId))
+                .stream()
+                .map(MedicalRecord::getHospitalCode)
+                .filter(StringUtils::hasText)
+                .forEach(hospitals::add);
+        return queryPublished(limit, hospitals);
+    }
+
+    private List<NoticeView> queryPublished(int limit, Set<String> hospitals) {
         int safeLimit = Math.min(50, Math.max(1, limit));
-        return noticeMapper.selectList(new LambdaQueryWrapper<SysNotice>()
-                        .eq(SysNotice::getStatus, SysNotice.STATUS_PUBLISHED)
-                        .le(SysNotice::getPublishedAt, LocalDateTime.now())
-                        .orderByDesc(SysNotice::getPinned)
-                        .orderByDesc(SysNotice::getPublishedAt)
-                        .orderByDesc(SysNotice::getId)
-                        .last("LIMIT " + safeLimit))
+        LambdaQueryWrapper<SysNotice> qw = new LambdaQueryWrapper<SysNotice>()
+                .eq(SysNotice::getStatus, SysNotice.STATUS_PUBLISHED)
+                .le(SysNotice::getPublishedAt, LocalDateTime.now())
+                .orderByDesc(SysNotice::getPinned)
+                .orderByDesc(SysNotice::getPublishedAt)
+                .orderByDesc(SysNotice::getId);
+        if (hospitals == null) {
+            // 内部/兼容调用：只返回全院公告，不把院区公告混进来
+            qw.isNull(SysNotice::getHospitalCode);
+        } else if (hospitals.isEmpty()) {
+            qw.isNull(SysNotice::getHospitalCode);
+        } else {
+            qw.and(w -> w.isNull(SysNotice::getHospitalCode)
+                    .or().in(SysNotice::getHospitalCode, hospitals));
+        }
+        return noticeMapper.selectList(qw.last("LIMIT " + safeLimit))
                 .stream()
                 .map(this::toView)
                 .toList();
     }
 
     /* ============================ 内部 ============================ */
+
+    private String normalizeHospital(String hospitalCode) {
+        if (!StringUtils.hasText(hospitalCode)) {
+            return null;
+        }
+        return hospitalCode.trim();
+    }
+
+    private void requireCanManage(String hospitalCode, AdminScope scope) {
+        if (hospitalCode == null) {
+            if (!scope.platform()) {
+                throw new BizException(40301, "院区管理员只能发布/维护本院区公告，不能发布全院公告");
+            }
+            return;
+        }
+        scope.requireAllowed(hospitalCode);
+        Long exists = hospitalMapper.selectCount(new LambdaQueryWrapper<Hospital>()
+                .eq(Hospital::getHospitalCode, hospitalCode));
+        if (exists == null || exists == 0) {
+            throw new BizException(40001, "院区编码不存在：" + hospitalCode);
+        }
+    }
 
     private SysNotice requireNotice(long id) {
         SysNotice n = noticeMapper.selectById(id);
@@ -160,6 +239,7 @@ public class NoticeService {
 
     private NoticeView toView(SysNotice n) {
         return new NoticeView(n.getId(), n.getTitle(), n.getContent(), n.getLevel(),
-                n.getPinned(), n.getStatus(), n.getPublishedAt(), n.getCreatedAt());
+                n.getPinned(), n.getStatus(), n.getPublishedAt(), n.getCreatedAt(),
+                n.getHospitalCode());
     }
 }

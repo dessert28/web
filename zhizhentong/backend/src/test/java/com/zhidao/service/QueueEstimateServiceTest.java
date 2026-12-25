@@ -1,5 +1,6 @@
 package com.zhidao.service;
 
+import com.zhidao.adapter.HospitalAdapterRegistry;
 import com.zhidao.entity.BookingOrder;
 import com.zhidao.mapper.BookingOrderMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -37,6 +39,9 @@ class QueueEstimateServiceTest {
     @Autowired
     private BookingOrderMapper bookingMapper;
 
+    @Autowired
+    private HospitalAdapterRegistry adapters;
+
     private LocalDateTime today1030() {
         return LocalDateTime.now().withHour(10).withMinute(30).withSecond(0).withNano(0);
     }
@@ -62,6 +67,26 @@ class QueueEstimateServiceTest {
     void clean() {
         bookingMapper.delete(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BookingOrder>()
                 .eq(BookingOrder::getHospitalCode, "QUEUE-TEST"));
+    }
+
+    @Test
+    @DisplayName("院方适配器返回队列快照时优先使用 HIS 数据")
+    void prefersHisQueueSource() {
+        LocalDate date = LocalDate.now().plusDays(5);
+        LocalDateTime visit = date.atTime(9, 0);
+        var booked = adapters.of("Z2-JFL").book("内分泌科", visit);
+        assertThat(booked.ok()).isTrue();
+        BookingOrder me = mkOrder(0, visit, LocalDateTime.now(), "CREATED");
+        me.setHospitalCode("Z2-JFL");
+        me.setDepartment("内分泌科");
+        me.setExternalOrderNo(booked.externalNo());
+        bookingMapper.insert(me);
+
+        var est = queueService.estimate(me, 20, LocalDateTime.now());
+        assertThat(est.source()).isEqualTo("HIS");
+        assertThat(est.queueNo()).isNotBlank();
+        assertThat(est.state()).isEqualTo("WAITING");
+        adapters.of("Z2-JFL").cancel(booked.externalNo());
     }
 
     /* ============================ 能算对 ============================ */

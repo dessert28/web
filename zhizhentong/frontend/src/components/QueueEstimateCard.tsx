@@ -61,14 +61,20 @@ export function QueueEstimateCard({ orderId }: QueueEstimateCardProps) {
   useEffect(() => {
     void load();
     /*
-     * 每 3 分钟刷新。
-     *
-     * 为什么比导航（2 分钟）更慢：排队的"前面还有几人"只在
-     * 有人下单/取消时变，频率远低于"当前该去哪个步骤"。
-     * 更密只是无谓请求。
+     * 院方实时队列 15 秒刷新一次；本地估算 3 分钟一次即可。
+     * 页面隐藏时由浏览器节流/切回可见时重新拉一次。
      */
-    const timer = setInterval(() => void load(), 180_000);
+    const interval = info?.estimate.source === 'HIS' ? 15_000 : 180_000;
+    const timer = setInterval(() => void load(), interval);
     return () => clearInterval(timer);
+  }, [load, info?.estimate.source]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
   }, [load]);
 
   if (loading) {
@@ -86,15 +92,49 @@ export function QueueEstimateCard({ orderId }: QueueEstimateCardProps) {
   const e = info.estimate;
   const meta = CONFIDENCE_META[e.confidence] ?? CONFIDENCE_META.MEDIUM!;
   const unreliable = e.confidence === 'LOW' || !e.reasonable;
+  const isHis = e.source === 'HIS';
+  const isCalled = e.state === 'CALLED';
+  const isMissed = e.state === 'MISSED';
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-surface">
-      <div className="flex items-center gap-2 border-b border-gray-100 px-3 py-2">
-        <span className="text-xs font-medium text-gray-700">排队情况</span>
-        <span className={`text-xs ${meta.tone}`}>· {meta.label}</span>
+    <section aria-label="排队情况" className="rounded-xl border border-gray-200 bg-surface">
+      <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 px-3 py-2">
+        <h2 className="text-xs font-medium text-gray-700">排队情况</h2>
+        <span className={`text-xs ${meta.tone}`}>
+          · {isHis ? '院方实时' : meta.label}
+        </span>
+        {isHis && e.stale ? (
+          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-2xs text-amber-800">
+            数据可能已过期
+          </span>
+        ) : null}
+        {e.queueNo ? (
+          <span className="ml-auto rounded bg-brand-50 px-1.5 py-0.5 text-2xs text-brand-700">
+            排队号 {e.queueNo}
+          </span>
+        ) : null}
       </div>
 
       <div className="px-3 py-2.5">
+        {isHis && (isCalled || isMissed) ? (
+          <p
+            className={
+              'mb-2 rounded-lg px-2.5 py-1.5 text-sm font-medium ' +
+              (isCalled ? 'bg-done-soft text-done' : 'bg-amber-50 text-amber-800')
+            }
+          >
+            {isCalled ? '已叫号，请立即前往诊室' : '已过号，请到分诊台咨询'}
+          </p>
+        ) : null}
+        {isHis ? (
+          <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600">
+            {e.currentCalledNo ? <span>当前叫号：{e.currentCalledNo}</span> : null}
+            {e.room ? <span>诊室：{e.room}</span> : null}
+            {e.updatedAt ? (
+              <span className="text-gray-400">更新：{e.updatedAt.slice(5, 16).replace('T', ' ')}</span>
+            ) : null}
+          </div>
+        ) : null}
         {unreliable ? (
           /* 不可靠时不给大数字 —— 一个精确的假数字比不给数字更危险 */
           <p className="text-sm leading-relaxed text-amber-800">{e.reason}</p>
@@ -131,7 +171,7 @@ export function QueueEstimateCard({ orderId }: QueueEstimateCardProps) {
         {/* 免责说明常驻，不可关闭 —— 见文件头第 1 点 */}
         <p className="mt-1.5 text-xs leading-relaxed text-gray-400">{e.disclaimer}</p>
       </div>
-    </div>
+    </section>
   );
 }
 

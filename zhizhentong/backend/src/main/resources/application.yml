@@ -81,6 +81,21 @@ zhidao:
   hospital:
     mock:
       enabled: true
+    # mock：本地演示适配器；http：走 HTTP JSON 契约（可指向 /sim/hospital 仿真端）
+    mode: ${ZHIDAO_HOSPITAL_MODE:mock}
+    http:
+      base-url: ${ZHIDAO_HOSPITAL_BASE_URL:http://localhost:8080/sim/hospital}
+      app-key: ${ZHIDAO_HOSPITAL_APP_KEY:zhidao-demo}
+      app-secret: ${ZHIDAO_HOSPITAL_APP_SECRET:zhidao-sim-secret}
+    sim:
+      timeout-delay-ms: ${ZHIDAO_HOSPITAL_SIM_TIMEOUT_MS:5000}
+  # 文本向量化：未配置 EMBEDDING_API_KEY 时自动回退本地 FNV-1a 512 维哈希
+  embedding:
+    api-key: ${EMBEDDING_API_KEY:}
+    base-url: ${EMBEDDING_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+    model: ${EMBEDDING_MODEL:text-embedding-v3}
+    dim: ${EMBEDDING_DIM:512}
+    timeout-ms: ${EMBEDDING_TIMEOUT_MS:8000}
   # ---------------- AI 接入层（大作业分支新增） ----------------
   # 课设考核点名 Spring AI Alibaba；实际模型走 OpenAI 兼容通道。
   # 五 Agent 编排 / RAG 检索 / SSE 推流全部在 Java 侧（docs/18），Node BFF 已下线。

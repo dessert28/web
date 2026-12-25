@@ -4,10 +4,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhidao.common.ApiResult;
 import com.zhidao.observability.RateLimitFilter;
 import com.zhidao.security.JwtAuthenticationFilter;
+import com.zhidao.service.AdminScopeService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -50,6 +53,11 @@ public class SecurityConfig {
         this.objectMapper = objectMapper;
     }
 
+    private boolean hasAuthority(Authentication authentication, String authority) {
+        return authentication != null && authentication.isAuthenticated() && authentication.getAuthorities().stream()
+                .anyMatch(granted -> authority.equals(granted.getAuthority()));
+    }
+
     @Bean
     public PasswordEncoder passwordEncoder() {
         // BCrypt 自带盐，同一密码每次哈希都不同 —— 种子数据里的哈希只是它的一种
@@ -58,7 +66,7 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http, JwtAuthenticationFilter jwtFilter,
-                                           RateLimitFilter rateLimitFilter)
+                                           RateLimitFilter rateLimitFilter, AdminScopeService adminScope)
             throws Exception {
         http
                 .csrf(AbstractHttpConfigurer::disable)
@@ -216,31 +224,24 @@ public class SecurityConfig {
                          * Spring Security 按声明顺序取第一条匹配，
                          * 后面的规则对已经命中的请求不再生效。
                          */
-                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/api/admin/scope",
+                                "/api/admin/stats/overview", "/api/admin/stats/bookings-trend",
+                                "/api/admin/stats/departments", "/api/admin/stats/medicines",
+                                "/api/admin/hospitals/**", "/api/admin/places/**",
+                                "/api/admin/departments/**", "/api/admin/doctors/**",
+                                "/api/admin/doctor-schedules/**", "/api/admin/notices/**",
+                                "/api/admin/his/**")
+                        .hasRole("ADMIN")
+                        .requestMatchers("/api/admin/**")
+                        .access((authn, context) -> new AuthorizationDecision(
+                                hasAuthority(authn.get(), "ROLE_ADMIN") && adminScope.current().platform()))
                         .requestMatchers("/api/doctor/patients/**", "/api/doctor/consultations/**",
                                 "/api/doctor/queue/**", "/api/doctor/care/**")
-                        .hasAnyRole("DOCTOR", "ADMIN")
-                        /*
-                         * 预留接口：院方知识库运营（上传 / 列表 / 重建索引）。
-                         *
-                         * 用 hasRole("ADMIN") 而不是 authenticated()：
-                         * 知识库是**院方发布给患者看的内容**，写权限等同于「对所有患者说话」，
-                         * 不能开放给任何一个登录用户。
-                         *
-                         * 这里的表达式依赖 JwtAuthenticationFilter 的行为：
-                         * 它把 JWT 里的 role 声明拼成 "ROLE_" + role 放进 authorities，
-                         * 所以 hasRole("ADMIN") 实际匹配的是 ROLE_ADMIN。
-                         *
-                         * 现状：种子账号只有 PATIENT，故普通登录用户是 403、
-                         * 未登录是 401，真正返回 501 需要等实现阶段补一个管理员账号。
-                         * 不要为了「方便看到 501」把这条放宽成 authenticated()。
-                         *
-                         * 注：上面的 /api/admin/** 已经覆盖了这个前缀，
-                         * 这条保留是为了单独说明知识库的权限意图 ——
-                         * 将来若把 /api/admin/** 拆细，不至于把知识库漏掉。
-                         */
-                        .requestMatchers("/api/admin/knowledge/**")
-                        .hasRole("ADMIN")
+                        .access((authn, context) -> {
+                            Authentication authentication = authn.get();
+                            return new AuthorizationDecision(hasAuthority(authentication, "ROLE_DOCTOR")
+                                    || (hasAuthority(authentication, "ROLE_ADMIN") && adminScope.current().platform()));
+                        })
                         /*
                          * 协议接口放行：注册页在未登录状态就要展示协议，
                          * 要求先登录会形成循环依赖。协议文本是公开的运营内容。

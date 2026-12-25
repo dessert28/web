@@ -170,4 +170,33 @@ public class MockHospitalAdapter implements HospitalAdapter {
         orders.remove(externalOrderNo);
         return BookingResult.ok(externalOrderNo);
     }
+
+    @Override
+    public java.util.Optional<QueueInfo> queryQueue(String externalOrderNo) {
+        if (externalOrderNo == null || externalOrderNo.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        LocalDateTime visitTime = orders.get(externalOrderNo);
+        if (visitTime == null) {
+            return java.util.Optional.empty();
+        }
+        String digits = externalOrderNo.replaceAll("\\D", "");
+        String tail = digits.length() >= 3 ? digits.substring(digits.length() - 3)
+                : String.format("%03d", Math.abs(externalOrderNo.hashCode()) % 1000);
+        String queueNo = "A" + tail;
+        long ahead = orders.entrySet().stream()
+                .filter(e -> e.getValue().equals(visitTime))
+                .filter(e -> e.getKey().compareTo(externalOrderNo) < 0)
+                .count();
+        int minute;
+        try {
+            minute = Integer.parseInt(tail);
+        } catch (NumberFormatException e) {
+            minute = 1;
+        }
+        String called = "A" + String.format("%03d", Math.max(0, minute - (int) ahead));
+        return java.util.Optional.of(new QueueInfo(
+                externalOrderNo, queueNo, queueNo, "WAITING", called,
+                (int) ahead, (int) ahead * 5, displayName + " 诊区", LocalDateTime.now()));
+    }
 }

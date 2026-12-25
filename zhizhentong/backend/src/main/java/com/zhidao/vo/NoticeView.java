@@ -25,6 +25,8 @@ public record NoticeView(
         Boolean pinned,
         String status,
         LocalDateTime publishedAt,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        /** NULL=全院公告；非空=院区公告 */
+        String hospitalCode
 ) {
 }

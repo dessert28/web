@@ -1,6 +1,7 @@
 package com.zhidao.vo;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 管理端用户列表项。
@@ -19,6 +20,8 @@ public record AdminUserView(
         String displayName,
         String role,
         Boolean enabled,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        /** 仅 ADMIN 有值；空列表 = 平台管理员（全部院区） */
+        List<String> hospitalCodes
 ) {
 }

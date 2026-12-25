@@ -22,6 +22,7 @@ import org.springframework.util.StringUtils;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -48,6 +49,7 @@ public class DepartmentService {
     private final DepartmentMapper departmentMapper;
     private final DoctorMapper doctorMapper;
     private final HospitalMapper hospitalMapper;
+    private final AdminScopeService scopeService;
 
     /* ============================ 公开目录 ============================ */
 
@@ -146,10 +148,9 @@ public class DepartmentService {
         long safePage = Math.max(1, page);
         long safeSize = Math.min(MAX_PAGE_SIZE, Math.max(1, size));
 
-        LambdaQueryWrapper<Department> qw = new LambdaQueryWrapper<>();
-        if (StringUtils.hasText(hospitalCode)) {
-            qw.eq(Department::getHospitalCode, hospitalCode.trim());
-        }
+        Set<String> codes = scopeService.current().effectiveFilter(hospitalCode);
+        LambdaQueryWrapper<Department> qw = new LambdaQueryWrapper<Department>()
+                .in(codes != null, Department::getHospitalCode, codes);
         if (StringUtils.hasText(keyword)) {
             qw.like(Department::getName, keyword.trim());
         }
@@ -191,6 +192,7 @@ public class DepartmentService {
     @Transactional
     public Long create(DepartmentRequest req) {
         String hospitalCode = requireHospital(req.hospitalCode());
+        scopeService.current().requireAllowed(hospitalCode);
         String name = req.name() == null ? "" : req.name().trim();
         if (name.isEmpty()) {
             throw new BizException(40000, "科室名称不能为空");
@@ -228,6 +230,9 @@ public class DepartmentService {
             throw new BizException(40400, "科室不存在");
         }
         String hospitalCode = requireHospital(req.hospitalCode());
+        AdminScope scope = scopeService.current();
+        scope.requireAllowed(d.getHospitalCode());
+        scope.requireAllowed(hospitalCode);
         String name = req.name() == null ? "" : req.name().trim();
         if (name.isEmpty()) {
             throw new BizException(40000, "科室名称不能为空");
@@ -265,6 +270,7 @@ public class DepartmentService {
         if (d == null) {
             throw new BizException(40400, "科室不存在");
         }
+        scopeService.current().requireAllowed(d.getHospitalCode());
         departmentMapper.deleteById(id);
         log.info("管理端删除科室 id={}", id);
     }

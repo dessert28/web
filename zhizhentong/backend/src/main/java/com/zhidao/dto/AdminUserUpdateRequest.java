@@ -2,6 +2,8 @@ package com.zhidao.dto;
 
 import jakarta.validation.constraints.Size;
 
+import java.util.List;
+
 /**
  * 管理端修改用户。
  *
@@ -19,6 +21,9 @@ public record AdminUserUpdateRequest(
         Boolean enabled,
 
         @Size(max = 64, message = "展示名最长 64 位")
-        String displayName
+        String displayName,
+
+        /** 仅对 ADMIN 生效：传 null 表示不改；空列表 = 平台管理员（全部院区） */
+        List<String> hospitalCodes
 ) {
 }

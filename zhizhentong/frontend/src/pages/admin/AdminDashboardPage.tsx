@@ -112,13 +112,13 @@ export default function AdminDashboardPage() {
     setRefreshing(true);
 
     void (async () => {
-      const [ov, tr, dp, ro, md] = await Promise.all([
+      const [ov, tr, dp, md] = await Promise.all([
         getAdminOverview(scope || undefined),
         getBookingTrend(14, scope || undefined),
         getDepartmentStats(scope || undefined),
-        getRoleStats(),
         getMedicineStats(scope || undefined),
       ]);
+      const ro = ov.ok && ov.data.userCount != null ? await getRoleStats() : null;
       if (!alive) return;
 
       // 切院区前先清掉上一轮的错误：否则新数据已经成功，红条还挂在那里
@@ -137,8 +137,8 @@ export default function AdminDashboardPage() {
       if (dp.ok) setDepartments(dp.data);
       else setDepartmentError(failureMessage(dp.failure));
 
-      if (ro.ok) setRoles(ro.data);
-      else setRoleError(failureMessage(ro.failure));
+      if (ro?.ok) setRoles(ro.data);
+      else if (ro) setRoleError(failureMessage(ro.failure));
 
       // 药品请求独立容错：失败只影响下方药品数据卡片
       if (md.ok) setMedicineStats(md.data);
@@ -358,9 +358,7 @@ export default function AdminDashboardPage() {
           ) : null}
         </div>
         <p className="mt-2 text-2xs leading-relaxed text-gray-400">
-          {scope
-            ? '预约、病历、院内地点、药品按该院区统计；用户与公告没有院区归属，仍为全院口径。'
-            : '当前是全院汇总，下面每个数字都是各院区相加的结果。'}
+          {scope ? '预约、病历、地点、公告和药品按所选院区统计。' : '汇总当前账号可管理的院区。'}
         </p>
       </Card>
 
@@ -371,7 +369,9 @@ export default function AdminDashboardPage() {
       ) : null}
 
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4 md:gap-3">
-        <Stat label="用户总数" value={overview ? overview.userCount : '—'} hint={patientHint} />
+        {overview?.userCount != null ? (
+          <Stat label="用户总数" value={overview.userCount} hint={patientHint} />
+        ) : null}
         <Stat
           label="院区数"
           value={overview ? overview.hospitalCount : '—'}
@@ -485,7 +485,7 @@ export default function AdminDashboardPage() {
         )}
       </Card>
 
-      <Card className="mt-3">
+      {overview?.userCount != null ? <Card className="mt-3">
         <SectionTitle>用户角色分布</SectionTitle>
         {scope ? (
           <p className="mb-1 text-2xs text-gray-400">
@@ -520,7 +520,7 @@ export default function AdminDashboardPage() {
             </div>
           </div>
         )}
-      </Card>
+      </Card> : null}
     </AdminShell>
   );
 }

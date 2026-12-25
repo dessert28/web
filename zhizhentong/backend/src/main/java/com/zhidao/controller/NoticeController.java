@@ -1,6 +1,7 @@
 package com.zhidao.controller;
 
 import com.zhidao.common.ApiResult;
+import com.zhidao.security.CurrentUser;
 import com.zhidao.service.NoticeService;
 import com.zhidao.vo.NoticeView;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,6 @@ public class NoticeController {
 
     @GetMapping
     public ApiResult<List<NoticeView>> list(@RequestParam(defaultValue = "3") int limit) {
-        return ApiResult.ok(noticeService.listPublished(limit));
+        return ApiResult.ok(noticeService.listPublishedForUser(CurrentUser.id(), limit));
     }
 }

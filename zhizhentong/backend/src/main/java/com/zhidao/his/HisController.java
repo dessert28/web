@@ -101,6 +101,74 @@ public class HisController {
         return ResponseEntity.ok(ApiResult.ok(data));
     }
 
+    /* ============================ 推送队列/叫号 ============================ */
+
+    /** 院方推送队列快照；queueNo/currentCalledNo/room 等为最近状态。 */
+    @PostMapping("/queue-snapshot")
+    public ResponseEntity<?> pushQueueSnapshot(
+            @RequestHeader(value = "X-App-Key", required = false) String appKey,
+            @RequestHeader(value = "X-Timestamp", required = false) String timestamp,
+            @RequestHeader(value = "X-Nonce", required = false) String nonce,
+            @RequestHeader(value = "X-Signature", required = false) String signature,
+            @RequestBody(required = false) String rawBody) {
+
+        var auth = ingest.authenticate(appKey, signature, timestamp, nonce,
+                "POST", "/api/his/queue-snapshot", rawBody == null ? "" : rawBody);
+        if (!auth.ok()) return unauthorized(auth.reason());
+        QueueSnapshotBody body;
+        try {
+            body = parse(rawBody, QueueSnapshotBody.class);
+        } catch (RuntimeException e) {
+            return badRequest("请求体解析失败：" + e.getMessage());
+        }
+        if (body.batchId() == null || body.batchId().isBlank()) {
+            return badRequest("缺少 batchId（幂等必需）");
+        }
+        String hospitalCode = auth.credential().getHospitalCode();
+        var r = ingest.pushQueueSnapshot(hospitalCode, body.batchId(), body.items());
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("hospitalCode", hospitalCode);
+        data.put("batchId", body.batchId());
+        data.put("duplicated", r.duplicated());
+        data.put("applied", r.applied());
+        data.put("message", r.message());
+        if (!r.ok()) return ResponseEntity.badRequest().body(ApiResult.fail(40000, r.message()));
+        return ResponseEntity.ok(ApiResult.ok(data));
+    }
+
+    /** 院方推送叫号/过号事件；eventId 作为幂等键。 */
+    @PostMapping("/queue-call")
+    public ResponseEntity<?> pushQueueCall(
+            @RequestHeader(value = "X-App-Key", required = false) String appKey,
+            @RequestHeader(value = "X-Timestamp", required = false) String timestamp,
+            @RequestHeader(value = "X-Nonce", required = false) String nonce,
+            @RequestHeader(value = "X-Signature", required = false) String signature,
+            @RequestBody(required = false) String rawBody) {
+
+        var auth = ingest.authenticate(appKey, signature, timestamp, nonce,
+                "POST", "/api/his/queue-call", rawBody == null ? "" : rawBody);
+        if (!auth.ok()) return unauthorized(auth.reason());
+        QueueCallBody body;
+        try {
+            body = parse(rawBody, QueueCallBody.class);
+        } catch (RuntimeException e) {
+            return badRequest("请求体解析失败：" + e.getMessage());
+        }
+        if (body.eventId() == null || body.eventId().isBlank()) {
+            return badRequest("缺少 eventId（幂等必需）");
+        }
+        String hospitalCode = auth.credential().getHospitalCode();
+        var r = ingest.pushQueueCall(hospitalCode, body.eventId(), body.items());
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("hospitalCode", hospitalCode);
+        data.put("eventId", body.eventId());
+        data.put("duplicated", r.duplicated());
+        data.put("applied", r.applied());
+        data.put("message", r.message());
+        if (!r.ok()) return ResponseEntity.badRequest().body(ApiResult.fail(40000, r.message()));
+        return ResponseEntity.ok(ApiResult.ok(data));
+    }
+
     /* ============================ 签名自检 ============================ */
 
     /**
@@ -148,6 +216,20 @@ public class HisController {
     /* ============================ 辅助 ============================ */
 
     /** 推送请求体。用 record 而不是嵌套 Map，字段名有编译期约束 */
+    public record QueueSnapshotBody(
+            String batchId,
+            String hospitalCode,
+            List<HisIngestService.QueueItem> items
+    ) {
+    }
+
+    public record QueueCallBody(
+            String eventId,
+            String hospitalCode,
+            List<HisIngestService.QueueCallItem> items
+    ) {
+    }
+
     public record PlacePushBody(
             String batchId,
             /* 院方可以带上自己的院区编码，但我们只用来核对，不用来写入 */
@@ -157,12 +239,16 @@ public class HisController {
     }
 
     private PlacePushBody parse(String rawBody) {
+        return parse(rawBody, PlacePushBody.class);
+    }
+
+    private <T> T parse(String rawBody, Class<T> type) {
         if (rawBody == null || rawBody.isBlank()) {
             throw new IllegalArgumentException("body 为空");
         }
         try {
             return new com.fasterxml.jackson.databind.ObjectMapper()
-                    .readerFor(PlacePushBody.class)
+                    .readerFor(type)
                     .readValue(rawBody.getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw new IllegalArgumentException(e.getMessage());

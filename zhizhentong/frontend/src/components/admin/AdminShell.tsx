@@ -18,11 +18,11 @@
  * 后端：每个 /api/admin/** 端点都标了 hasRole("ADMIN")。
  * ------------------------------------------------------------------ */
 
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Card } from '../ui/Card';
 import { buttonClass } from '../ui/Button';
-import { currentRole } from '../../lib/api';
+import { currentRole, getAdminScope, type AdminScope } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import Logo from '../ui/Logo';
 import {
@@ -49,7 +49,13 @@ import {
  */
 const NAV_GROUPS: Array<{
   label: string;
-  items: Array<{ to: string; label: string; icon: ReactNode; exact?: boolean }>;
+  items: Array<{
+    to: string;
+    label: string;
+    icon: ReactNode;
+    exact?: boolean;
+    platformOnly?: boolean;
+  }>;
 }> = [
   {
     label: '总览',
@@ -58,8 +64,8 @@ const NAV_GROUPS: Array<{
   {
     label: '用户与组织',
     items: [
-      { to: '/admin/users', label: '用户', icon: <UserIcon size={16} /> },
-      { to: '/admin/roles', label: '角色与权限', icon: <LockIcon size={16} /> },
+      { to: '/admin/users', label: '用户', icon: <UserIcon size={16} />, platformOnly: true },
+      { to: '/admin/roles', label: '角色与权限', icon: <LockIcon size={16} />, platformOnly: true },
       { to: '/admin/hospitals', label: '院区与地点', icon: <PinIcon size={16} /> },
       { to: '/admin/departments', label: '科室管理', icon: <SheetIcon size={16} /> },
       { to: '/admin/doctors', label: '医生与排班', icon: <HeartIcon size={16} /> },
@@ -69,12 +75,13 @@ const NAV_GROUPS: Array<{
     label: '内容与服务',
     items: [
       { to: '/admin/notices', label: '公告', icon: <ReportIcon size={16} /> },
-      { to: '/admin/knowledge', label: '导诊服务管理', icon: <RecordsIcon size={16} /> },
-      { to: '/admin/guidance-rules', label: '导诊规则配置', icon: <SlidersIcon size={16} /> },
-      { to: '/admin/weekly-reports', label: '周报管理', icon: <SheetIcon size={16} /> },
-      { to: '/admin/resources', label: '院内资源', icon: <ReportIcon size={16} /> },
-      { to: '/admin/chatroom', label: '聊天室', icon: <ChatIcon size={16} /> },
-      { to: '/admin/medicines', label: '药品与统计', icon: <SlidersIcon size={16} /> },
+      { to: '/admin/his', label: 'HIS 接入', icon: <RecordsIcon size={16} /> },
+      { to: '/admin/knowledge', label: '导诊服务管理', icon: <RecordsIcon size={16} />, platformOnly: true },
+      { to: '/admin/guidance-rules', label: '导诊规则配置', icon: <SlidersIcon size={16} />, platformOnly: true },
+      { to: '/admin/weekly-reports', label: '周报管理', icon: <SheetIcon size={16} />, platformOnly: true },
+      { to: '/admin/resources', label: '院内资源', icon: <ReportIcon size={16} />, platformOnly: true },
+      { to: '/admin/chatroom', label: '聊天室', icon: <ChatIcon size={16} />, platformOnly: true },
+      { to: '/admin/medicines', label: '药品与统计', icon: <SlidersIcon size={16} />, platformOnly: true },
     ],
   },
 ];
@@ -105,6 +112,26 @@ export interface AdminShellProps {
 export function AdminShell({ title, subtitle, action, children }: AdminShellProps) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const [scope, setScope] = useState<AdminScope | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const r = await getAdminScope();
+      if (alive && r.ok) setScope(r.data);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const navGroups =
+    scope && !scope.platform
+      ? NAV_GROUPS.map((group) => ({
+          ...group,
+          items: group.items.filter((item) => !item.platformOnly),
+        }))
+      : NAV_GROUPS;
 
   if (currentRole() !== 'ADMIN') {
     return (
@@ -145,7 +172,7 @@ export function AdminShell({ title, subtitle, action, children }: AdminShellProp
         </Link>
 
         <nav aria-label="管理后台导航" className="flex-1 space-y-4 overflow-y-auto">
-          {NAV_GROUPS.map((group) => (
+          {navGroups.map((group) => (
             <div key={group.label}>
               <div className="mb-1 px-2.5 text-2xs font-medium tracking-wide text-gray-400">
                 {group.label}
@@ -179,8 +206,14 @@ export function AdminShell({ title, subtitle, action, children }: AdminShellProp
 
         <div className="mt-3 border-t border-gray-100 pt-3">
           <div className="rounded-xl bg-gray-50/80 px-3 py-2.5 text-2xs leading-relaxed text-gray-500">
-            <div className="font-medium text-gray-600">院方管理员</div>
-            <div className="mt-0.5">平台级角色 · 权限以后端为准</div>
+            <div className="font-medium text-gray-600">
+              {scope && !scope.platform ? '院区管理员' : '院方管理员'}
+            </div>
+            <div className="mt-0.5">
+              {scope && !scope.platform
+                ? `仅限 ${scope.hospitalCodes.join(' / ') || '未绑定院区'} · 权限以后端为准`
+                : '平台级角色 · 权限以后端为准'}
+            </div>
           </div>
         </div>
       </aside>
@@ -200,7 +233,7 @@ export function AdminShell({ title, subtitle, action, children }: AdminShellProp
             className="overflow-x-auto px-3 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             <div className="flex gap-1 rounded-xl bg-gray-100/80 p-1">
-              {NAV_GROUPS.flatMap((g) => g.items).map((item) => {
+              {navGroups.flatMap((g) => g.items).map((item) => {
                 const active = isActive(pathname, item.to, item.exact);
                 return (
                   <Link

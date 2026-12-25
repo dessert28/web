@@ -29,6 +29,7 @@ import {
   createAdminUser,
   deleteAdminUser,
   failureMessage,
+  listAdminHospitals,
   listAdminUsers,
   roleLabel,
   updateAdminUser,
@@ -68,8 +69,21 @@ export default function AdminUsersPage() {
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [newRole, setNewRole] = useState('PATIENT');
+  const [hospitalCodes, setHospitalCodes] = useState<string[]>([]);
+  const [hospitals, setHospitals] = useState<{ hospitalCode: string; name: string }[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const r = await listAdminHospitals({ size: 50 });
+      if (alive && r.ok) setHospitals(r.data.records);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -136,6 +150,7 @@ export default function AdminUsersPage() {
       displayName: displayName.trim() || undefined,
       password,
       role: newRole,
+      ...(newRole === 'ADMIN' ? { hospitalCodes } : {}),
     });
     setSubmitting(false);
 
@@ -209,6 +224,33 @@ export default function AdminUsersPage() {
               </select>
             </AdminField>
           </div>
+
+          {newRole === 'ADMIN' ? (
+            <div className="mt-2.5">
+              <div className="text-xs font-medium text-gray-700">院区范围（不选 = 平台管理员，可管理全部院区）</div>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {hospitals.map((h) => {
+                  const checked = hospitalCodes.includes(h.hospitalCode);
+                  return (
+                    <label key={h.hospitalCode} className="flex items-center gap-1.5 text-xs text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setHospitalCodes((prev) =>
+                            e.target.checked
+                              ? [...prev, h.hospitalCode]
+                              : prev.filter((c) => c !== h.hospitalCode),
+                          )
+                        }
+                      />
+                      {h.name}（{h.hospitalCode}）
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
 
           {formError ? (
             <Callout tone="critical" dense className="mt-2.5">
@@ -318,6 +360,13 @@ export default function AdminUsersPage() {
                           <option value={u.role}>{roleLabel(u.role)}</option>
                         ) : null}
                       </select>
+                      {u.role === 'ADMIN' ? (
+                        <div className="mt-0.5 text-2xs text-gray-400">
+                          {u.hospitalCodes && u.hospitalCodes.length > 0
+                            ? `院区：${u.hospitalCodes.join(' / ')}`
+                            : '平台管理员（全部院区）'}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-3 py-2 md:py-2.5">
                       <button

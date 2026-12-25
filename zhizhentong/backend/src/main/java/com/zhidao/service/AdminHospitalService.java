@@ -61,6 +61,7 @@ public class AdminHospitalService {
 
     private final HospitalMapper hospitalMapper;
     private final HospitalPlaceMapper placeMapper;
+    private final AdminScopeService scopeService;
 
     /* ============================ 院区 ============================ */
 
@@ -69,6 +70,10 @@ public class AdminHospitalService {
         long safeSize = Math.min(MAX_PAGE_SIZE, Math.max(1, size));
 
         LambdaQueryWrapper<Hospital> qw = new LambdaQueryWrapper<>();
+        AdminScope scope = scopeService.current();
+        if (!scope.platform()) {
+            qw.in(Hospital::getHospitalCode, scope.hospitalCodes());
+        }
         if (StringUtils.hasText(keyword)) {
             String kw = keyword.trim();
             // 括号由 and(...) 提供，否则 OR 会绕过其他过滤条件
@@ -91,6 +96,7 @@ public class AdminHospitalService {
 
     @Transactional
     public void create(AdminHospitalRequest req) {
+        scopeService.assertPlatform();
         String code = req.hospitalCode() == null ? "" : req.hospitalCode().trim();
         if (code.isEmpty()) {
             throw new BizException(40001, "院区编码不能为空");
@@ -126,6 +132,7 @@ public class AdminHospitalService {
      */
     @Transactional
     public void update(String code, AdminHospitalRequest req) {
+        scopeService.current().requireAllowed(code);
         Hospital h = requireHospital(code);
         applyEditableFields(h, req);
         hospitalMapper.updateById(h);
@@ -141,6 +148,7 @@ public class AdminHospitalService {
      */
     @Transactional
     public void delete(String code) {
+        scopeService.assertPlatform();
         Hospital h = requireHospital(code);
         placeMapper.delete(new LambdaQueryWrapper<HospitalPlace>()
                 .eq(HospitalPlace::getHospitalCode, code));
@@ -151,6 +159,7 @@ public class AdminHospitalService {
     /* ============================ 院内地点 ============================ */
 
     public List<AdminPlaceView> listPlaces(String code) {
+        scopeService.current().requireAllowed(code);
         requireHospital(code);
         return placeMapper.selectList(new LambdaQueryWrapper<HospitalPlace>()
                         .eq(HospitalPlace::getHospitalCode, code)
@@ -167,6 +176,7 @@ public class AdminHospitalService {
 
     @Transactional
     public Long addPlace(String code, AdminPlaceRequest req) {
+        scopeService.current().requireAllowed(code);
         requireHospital(code);
 
         String type = req.placeType().trim().toUpperCase();
@@ -209,6 +219,7 @@ public class AdminHospitalService {
         if (p == null) {
             throw new BizException(40401, "院内地点不存在");
         }
+        scopeService.current().requireAllowed(p.getHospitalCode());
         placeMapper.deleteById(id);
         log.info("管理端删除院内地点 id={} hospital={}", id, p.getHospitalCode());
     }
