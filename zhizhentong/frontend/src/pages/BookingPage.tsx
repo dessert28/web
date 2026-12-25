@@ -36,18 +36,15 @@ import { SectionTitle } from '../components/ui/SectionTitle';
 import {
   createBooking,
   ensureLogin,
+  getBookingDoctors,
   getSlots,
   loadHospitalCatalog,
   type BackendFailure,
+  type BookingDoctor,
   type HospitalCatalogEntry,
   type SlotItem,
 } from '../lib/api';
-import {
-  listDirectoryDoctors,
-  listDoctorSlots,
-  type DirectoryDoctor,
-  type DoctorSlot,
-} from '../lib/api-org';
+import { listDoctorSlots, type DoctorSlot } from '../lib/api-org';
 
 /** 往后可选的日期天数。14 天是多数医院的放号周期 */
 const DAYS = 14;
@@ -125,8 +122,8 @@ export default function BookingPage() {
    * 目录接口失败或该科室暂无医生时 doctors 为空，整个医生选择区不渲染 ——
    * 页面行为与原来完全一致，不让附属能力影响挂号主链路。
    */
-  const [doctors, setDoctors] = useState<DirectoryDoctor[]>([]);
-  const [selectedDoctor, setSelectedDoctor] = useState<DirectoryDoctor | null>(null);
+  const [doctors, setDoctors] = useState<BookingDoctor[]>([]);
+  const [selectedDoctor, setSelectedDoctor] = useState<BookingDoctor | null>(null);
   const [doctorSlots, setDoctorSlots] = useState<DoctorSlot[]>([]);
   const [loadingDoctorSlots, setLoadingDoctorSlots] = useState(false);
   const [doctorSlotsReloadKey, setDoctorSlotsReloadKey] = useState(0);
@@ -266,16 +263,9 @@ export default function BookingPage() {
     }
     void (async () => {
       try {
-        const r = await listDirectoryDoctors({ hospitalCode });
+        const r = await getBookingDoctors(hospitalCode, department);
         if (cancelled) return;
-        if (!r.ok) {
-          setDoctors([]);
-          return;
-        }
-        // 用科室名匹配：BookingPage 的科室是目录字符串，没有 departmentId
-        const matched = r.data.filter(
-          (d) => d.enabled !== false && d.departmentName === department,
-        );
+        const matched = r.ok ? r.data : [];
         setDoctors(matched);
         setSelectedDoctor((prev) => {
           const prevId = prev?.id;

@@ -37,6 +37,14 @@ const ACTION_LABEL: Record<string, { text: string; tone: 'view' | 'warn' | 'ok' 
   VIEW_REPORT_LIST: { text: '查看了你的报告列表', tone: 'view' },
   ARCHIVED: { text: '已存入该院病案', tone: 'ok' },
   DENIED: { text: '尝试调阅但被拒绝', tone: 'warn' },
+  DOCTOR_VIEW: { text: '医生在你的接诊窗口内查阅了病历', tone: 'view' },
+  DOCTOR_DENIED: { text: '医生尝试查阅但不在 30 天接诊窗口内，已拒绝', tone: 'warn' },
+  DOCTOR_COMPLETE: { text: '医生标记本次就诊已完成', tone: 'ok' },
+  DOCTOR_NOTE: { text: '医生写入了接诊记录', tone: 'ok' },
+  BRIEF_VIEW_OK: { text: '医生通过一次性分享码查看了就诊摘要', tone: 'view' },
+  BRIEF_VIEW_EXPIRED: { text: '一次性分享码已过期或被撤销', tone: 'warn' },
+  BRIEF_VIEW_REPLAY: { text: '一次性分享码被重复使用，已拒绝', tone: 'warn' },
+  BRIEF_VIEW_INVALID: { text: '无效分享码的访问尝试', tone: 'warn' },
 };
 
 export function PrivacySection() {

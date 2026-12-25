@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -43,6 +44,9 @@ class DoctorBriefTest {
 
     @Autowired
     private ChatMessageMapper chatMessageMapper;
+
+    @Autowired
+    private com.zhidao.mapper.AccessAuditMapper auditMapper;
 
     private String patientToken;
 
@@ -116,14 +120,14 @@ class DoctorBriefTest {
                 .eq(DoctorBriefToken::getTokenHash, rawToken));
         assertThat(rawMatches).isZero();
 
-        // 二次查阅（即使带上患者 JWT 也必须作废）：返回 HTTP 410 + 41001
+        // 二次查阅（即使带上患者 JWT 也必须作废）：返回 HTTP 410 + 41002（已使用）
         MvcResult secondGet = mvc.perform(get("/api/doctor/brief/" + rawToken)
                         .header("Authorization", "Bearer " + patientToken))
                 .andExpect(status().isGone())
                 .andReturn();
 
         String secondBody = secondGet.getResponse().getContentAsString(StandardCharsets.UTF_8);
-        assertThat(json.readTree(secondBody).path("code").asInt()).isEqualTo(41001);
+        assertThat(json.readTree(secondBody).path("code").asInt()).isEqualTo(41002);
         JsonNode secondData = json.readTree(secondBody).path("data");
         assertThat(secondData.isMissingNode() || secondData.isNull()).isTrue();
     }
@@ -195,6 +199,48 @@ class DoctorBriefTest {
         assertThat(data.path("suggestions"))
                 .extracting(JsonNode::asText)
                 .containsExactly("本摘要由患者授权生成，仅作就诊参考，不构成医疗诊断");
+    }
+
+    @Test
+    @DisplayName("有效令牌列表只返回未使用/未撤销/未过期；撤销后调阅返回 410（41001）")
+    void listAndRevokeTokens() throws Exception {
+        String issueBody = mvc.perform(post("/api/patient/brief-token")
+                        .header("Authorization", "Bearer " + patientToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        String rawToken = json.readTree(issueBody).path("data").path("token").asText();
+
+        String listBody = mvc.perform(get("/api/patient/brief-tokens")
+                        .header("Authorization", "Bearer " + patientToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode list = json.readTree(listBody).path("data");
+        assertThat(list.size()).isGreaterThanOrEqualTo(1);
+        long tokenId = list.get(0).path("id").asLong();
+
+        // 撤销后，未使用令牌被消费返回 410/41001
+        mvc.perform(delete("/api/patient/brief-tokens/" + tokenId)
+                        .header("Authorization", "Bearer " + patientToken))
+                .andExpect(status().isOk());
+        MvcResult revoked = mvc.perform(get("/api/doctor/brief/" + rawToken))
+                .andExpect(status().isGone())
+                .andReturn();
+        assertThat(json.readTree(revoked.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .path("code").asInt()).isEqualTo(41001);
+
+        // 撤销后不再出现在有效列表
+        String afterList = mvc.perform(get("/api/patient/brief-tokens")
+                        .header("Authorization", "Bearer " + patientToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(json.readTree(afterList).path("data").toString()).doesNotContain("\"id\":" + tokenId + ",");
+
+        // 无效 token 写 BRIEF_VIEW_INVALID 审计
+        mvc.perform(get("/api/doctor/brief/no-such-token"))
+                .andExpect(status().isNotFound());
+        assertThat(auditMapper.selectCount(new LambdaQueryWrapper<com.zhidao.entity.AccessAudit>()
+                .eq(com.zhidao.entity.AccessAudit::getAction,
+                        com.zhidao.entity.AccessAudit.ACTION_BRIEF_VIEW_INVALID))).isGreaterThanOrEqualTo(1);
     }
 
     @Test

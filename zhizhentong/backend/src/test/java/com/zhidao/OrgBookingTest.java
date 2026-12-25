@@ -328,8 +328,9 @@ class OrgBookingTest {
                 .andReturn();
         JsonNode oldBody = bodyOf(oldRes);
         assertThat(oldBody.path("code").asInt()).isZero();
-        assertThat(oldBody.path("data").path("doctorId").isMissingNode()
-                || oldBody.path("data").path("doctorId").isNull()).isTrue();
+        // 不传 doctorId 时自动归属该院区该科室启用医生（id 最小）
+        assertThat(oldBody.path("data").path("doctorId").asLong()).isPositive();
+        assertThat(oldBody.path("data").path("doctorName").asText()).isNotBlank();
 
         mvc.perform(delete("/api/admin/doctors/" + doctorId)
                         .header("Authorization", "Bearer " + adminToken))

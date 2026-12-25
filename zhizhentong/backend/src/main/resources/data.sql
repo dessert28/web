@@ -549,7 +549,7 @@ INSERT INTO department (id, hospital_code, name, description, location, sort_ord
 -- 医生资料（演示姓名，不含真实医生信息）
 DELETE FROM doctor;
 INSERT INTO doctor (id, user_id, hospital_code, department_id, name, title, specialty, intro, enabled) VALUES
-  (1, NULL, 'Z2-JFL', 1, '王医生（演示）', '主任医师', '高血压、冠心病、心力衰竭', '从事心血管内科临床工作多年，擅长慢病长期管理。', TRUE),
+  (1, (SELECT id FROM sys_user WHERE username = 'doctor'), 'Z2-JFL', 1, '王医生（演示）', '主任医师', '高血压、冠心病、心力衰竭', '从事心血管内科临床工作多年，擅长慢病长期管理。', TRUE),
   (2, NULL, 'Z2-JFL', 2, '赵医生（演示）', '副主任医师', '头痛、头晕、脑血管病', '擅长神经系统常见病与急症识别。', TRUE),
   (3, NULL, 'Z2-JFL', 3, '陈医生（演示）', '主任医师', '糖尿病、甲状腺疾病', '擅长糖尿病个体化治疗与并发症筛查。', TRUE),
   (4, NULL, 'Z2-JFL', 4, '周医生（演示）', '副主任医师', '胃肠疾病、内镜诊疗', '擅长慢性胃炎、消化道溃疡诊治。', TRUE),

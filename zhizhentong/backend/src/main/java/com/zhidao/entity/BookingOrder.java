@@ -69,6 +69,9 @@ public class BookingOrder {
     /** 医生姓名快照。医生资料后续改名，历史预约仍显示当时的名字 */
     private String doctorName;
 
+    /** 实际扣减的医生排班号源。按科室挂号时为空。 */
+    private Long doctorScheduleId;
+
     /**
      * 患者自助签到的时间。
      *

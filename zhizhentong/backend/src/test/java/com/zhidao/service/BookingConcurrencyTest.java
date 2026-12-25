@@ -5,13 +5,17 @@ import com.zhidao.adapter.HospitalAdapter;
 import com.zhidao.adapter.HospitalAdapterRegistry;
 import com.zhidao.common.BizException;
 import com.zhidao.dto.BookingRequest;
+import com.zhidao.dto.RescheduleRequest;
 import com.zhidao.entity.BookingOrder;
+import com.zhidao.entity.DoctorSchedule;
 import com.zhidao.mapper.BookingOrderMapper;
+import com.zhidao.mapper.DoctorScheduleMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -76,6 +80,9 @@ class BookingConcurrencyTest {
 
     @Autowired
     private BookingOrderMapper bookingMapper;
+
+    @Autowired
+    private DoctorScheduleMapper scheduleMapper;
 
     @Autowired
     private HospitalAdapterRegistry adapters;
@@ -299,6 +306,101 @@ class BookingConcurrencyTest {
                                 new BookingRequest(HospitalAdapterRegistry.DEMO_CODE, DEPT, visitTime, null)))
                 .as("余量耗尽后再约必须被拒")
                 .isInstanceOf(BizException.class);
+    }
+
+    @Test
+    @DisplayName("改约：换到另一个可用时段，更新本地单时间与院方单号，旧单被取消")
+    void rescheduleMovesBooking() {
+        BookingOrder created = bookingService.create(1L,
+                new BookingRequest(HospitalAdapterRegistry.DEMO_CODE, DEPT, visitTime, null));
+        assertThat(created.getDoctorId()).as("不传 doctorId 时自动归属本科室启用医生").isNotNull();
+        assertThat(created.getVersion()).isZero();
+
+        LocalDateTime target = neighbourTime;
+        if (remainingAt(target) <= 0) {
+            target = bookingService.querySlots(HospitalAdapterRegistry.DEMO_CODE, DEPT, visitTime.toLocalDate())
+                    .stream().map(HospitalAdapter.Slot::visitTime)
+                    .filter(t -> !t.equals(visitTime))
+                    .findFirst().orElseThrow(() -> new AssertionError("前置条件：应有另一个可约时段"));
+        }
+        String oldExternal = created.getExternalOrderNo();
+        BookingOrder moved = bookingService.reschedule(1L, created.getId(),
+                new RescheduleRequest(target, null));
+        assertThat(moved.getVisitTime()).isEqualTo(target);
+        assertThat(moved.getExternalOrderNo()).isNotEqualTo(oldExternal);
+        assertThat(moved.getStatus()).isEqualTo(BookingOrder.STATUS_CREATED);
+    }
+
+    @Test
+    @Transactional
+    void rescheduleTransfersDoctorScheduleCapacity() {
+        String hospital = HospitalAdapterRegistry.DEMO_CODE;
+        BookingOrder departmentOrder = bookingService.create(1L,
+                new BookingRequest(hospital, DEPT, visitTime, null));
+        long doctorId = departmentOrder.getDoctorId();
+        bookingService.changeStatus(1L, departmentOrder.getId(), BookingOrder.STATUS_CANCELLED);
+        LocalDateTime oldTime = visitTime.plusDays(14);
+        LocalDateTime newTime = oldTime.plusDays(1);
+        DoctorSchedule oldSchedule = insertSchedule(doctorId, oldTime);
+        DoctorSchedule newSchedule = insertSchedule(doctorId, newTime);
+
+        BookingOrder order = bookingService.create(1L,
+                new BookingRequest(hospital, DEPT, oldTime, null, doctorId));
+        assertThat(scheduleMapper.selectById(oldSchedule.getId()).getRemainingSlots()).isZero();
+        assertThat(bookingService.rescheduleAlternatives(1L, order.getId(), newTime.toLocalDate()))
+                .extracting(HospitalAdapter.Slot::visitTime)
+                .contains(newTime);
+        assertThat(bookingService.rescheduleAlternatives(1L, order.getId(), newTime.plusDays(1).toLocalDate()))
+                .isEmpty();
+
+        BookingOrder moved = bookingService.reschedule(1L, order.getId(), new RescheduleRequest(newTime, null));
+        assertThat(moved.getDoctorScheduleId()).isEqualTo(newSchedule.getId());
+        assertThat(scheduleMapper.selectById(oldSchedule.getId()).getRemainingSlots()).isEqualTo(1);
+        assertThat(scheduleMapper.selectById(newSchedule.getId()).getRemainingSlots()).isZero();
+
+        bookingService.changeStatus(1L, moved.getId(), BookingOrder.STATUS_CANCELLED);
+        assertThat(scheduleMapper.selectById(newSchedule.getId()).getRemainingSlots()).isEqualTo(1);
+    }
+
+    private DoctorSchedule insertSchedule(long doctorId, LocalDateTime visitTime) {
+        DoctorSchedule schedule = new DoctorSchedule();
+        schedule.setDoctorId(doctorId);
+        schedule.setWorkDate(visitTime.toLocalDate());
+        schedule.setPeriod(visitTime.getHour() < 12 ? "AM" : "PM");
+        schedule.setTotalSlots(1);
+        schedule.setRemainingSlots(1);
+        schedule.setEnabled(true);
+        scheduleMapper.insert(schedule);
+        return schedule;
+    }
+
+    @Test
+    @DisplayName("乐观锁：同一版本并发更新只成功一次，后到者 updateById 影响 0 行（服务层转 40905）")
+    void optimisticLockRejectsStaleUpdate() {
+        BookingOrder created = bookingService.create(1L,
+                new BookingRequest(HospitalAdapterRegistry.DEMO_CODE, DEPT, visitTime, null));
+        BookingOrder copy1 = bookingMapper.selectById(created.getId());
+        BookingOrder copy2 = bookingMapper.selectById(created.getId());
+        assertThat(copy1.getVersion()).isZero();
+        assertThat(copy2.getVersion()).isZero();
+
+        copy1.setRemark("先改");
+        assertThat(bookingMapper.updateById(copy1)).isEqualTo(1);
+        assertThat(copy1.getVersion()).isEqualTo(1);
+
+        copy2.setRemark("后改");
+        assertThat(bookingMapper.updateById(copy2)).as("@Version 条件不匹配，影响 0 行").isZero();
+        BookingOrder latest = bookingMapper.selectById(created.getId());
+        assertThat(latest.getRemark()).isEqualTo("先改");
+        assertThat(latest.getVersion()).isEqualTo(1);
+
+        // 已取消/已完成的单不能改约
+        bookingService.changeStatus(1L, created.getId(), BookingOrder.STATUS_CANCELLED);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        bookingService.reschedule(1L, created.getId(),
+                                new RescheduleRequest(neighbourTime, null)))
+                .isInstanceOf(BizException.class)
+                .extracting("code").isEqualTo(40901);
     }
 
     @Test

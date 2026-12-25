@@ -1132,6 +1132,36 @@ export function createBooking(input: {
   });
 }
 
+/** 挂号页可选医生（公开接口，按院区+科室过滤启用医生） */
+export interface BookingDoctor {
+  id: number;
+  name: string;
+  title?: string | null;
+  specialty?: string | null;
+  hospitalCode: string;
+  department: string;
+}
+
+export function getBookingDoctors(hospitalCode: string, department: string) {
+  const q = new URLSearchParams({ hospitalCode, department });
+  return request<BookingDoctor[]>(`/api/bookings/doctors?${q.toString()}`);
+}
+
+export function getRescheduleAlternatives(id: number, date: string) {
+  return request<SlotItem[]>(`/api/bookings/${id}/alternatives?${new URLSearchParams({ date })}`);
+}
+
+/** 患者改约：换就诊时间，可选同院区同科室的医生 */
+export function rescheduleBooking(
+  id: number,
+  input: { visitTime: string; doctorId?: number },
+) {
+  return request<BookingOrder>(`/api/bookings/${id}/reschedule`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
 /* ============================ 展示辅助 ============================ */
 
 /** 院区目录的一项，来自 `GET /api/bookings/hospitals/catalog` */
@@ -1594,10 +1624,65 @@ export interface PatientBriefToken {
   sharePath: string;
 }
 
-export function issuePatientBriefToken() {
+export interface PatientBriefTokenItem {
+  id: number;
+  bookingId?: number | null;
+  expiresAt: string;
+  createdAt: string | null;
+}
+
+export function issuePatientBriefToken(bookingId?: number) {
   return request<PatientBriefToken>('/api/patient/brief-token', {
     method: 'POST',
+    ...(bookingId != null ? { body: JSON.stringify({ bookingId }) } : {}),
   });
+}
+
+export function getPatientBriefTokens() {
+  return request<PatientBriefTokenItem[]>('/api/patient/brief-tokens');
+}
+
+export function revokePatientBriefToken(id: number) {
+  return request<null>(`/api/patient/brief-tokens/${id}`, { method: 'DELETE' });
+}
+
+/** 医生今日门诊队列项 */
+export interface DoctorQueueItem {
+  bookingId: number;
+  userId: number;
+  patientName: string | null;
+  hospitalCode: string;
+  department: string;
+  visitTime: string;
+  status: string;
+  checkinAt: string | null;
+}
+
+export function getDoctorQueue(date?: string) {
+  const q = date ? `?date=${encodeURIComponent(date)}` : '';
+  return request<DoctorQueueItem[]>(`/api/doctor/queue${q}`);
+}
+
+export function completeDoctorVisit(bookingId: number) {
+  return request<BookingOrder>(`/api/doctor/queue/${bookingId}/complete`, {
+    method: 'POST',
+  });
+}
+
+export function addDoctorNote(
+  bookingId: number,
+  input: { diagnosisBrief: string; note?: string | null },
+) {
+  return request<MedicalRecord>(`/api/doctor/queue/${bookingId}/notes`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function getDoctorRecordDetail(patientId: number, recordId: number) {
+  return request<MedicalRecord>(
+    `/api/doctor/patients/${patientId}/records/${recordId}`,
+  );
 }
 
 export interface DoctorBrief {

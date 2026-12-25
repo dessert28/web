@@ -3,13 +3,7 @@ package com.zhidao.vo;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
-/**
- * 医生端查看患者完整病历列表时的记录视图。
- *
- * <p>与 {@link DoctorPatientView.RecordItem} 的区别：详情摘要只给医生
- * 看病列表所需的最小字段；这里用于「查看全部病历」，包含脱敏后的
- * 原文/备注（{@code ocrText}）以及来源、文件信息，便于医生完整浏览。
- */
+/** 医生工作台内的单份脱敏报告/病历详情。 */
 public record DoctorRecordView(
         /** 病历记录 id */
         Long id,

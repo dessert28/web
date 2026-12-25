@@ -69,6 +69,7 @@ CREATE TABLE `booking_order` (
   `remark` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `doctor_id` bigint DEFAULT NULL COMMENT '排班医生 id；为空表示按科室挂号',
   `doctor_name` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '医生姓名快照',
+  `doctor_schedule_id` bigint DEFAULT NULL COMMENT '实际占用的医生排班 id',
   `checkin_at` datetime DEFAULT NULL COMMENT '本地签到时间；不代表院方侧已报到',
   `version` int NOT NULL DEFAULT '0' COMMENT '乐观锁版本',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -81,7 +82,7 @@ CREATE TABLE `booking_order` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 /*!40000 ALTER TABLE `booking_order` DISABLE KEYS */;
-INSERT INTO `booking_order` VALUES (1,1,NULL,'Z2-JFL','内分泌科','2026-11-15 08:30:00','CONFIRMED','Z2-JFL-1001','空腹抽血，需禁食',NULL,NULL,NULL,0,'2026-12-24 15:36:07','2026-12-24 15:36:07',0),(2,1,NULL,'Z2-JFL','心血管内科','2026-11-22 14:00:00','CREATED',NULL,NULL,NULL,NULL,NULL,0,'2026-12-24 15:36:07','2026-12-24 15:36:07',0);
+INSERT INTO `booking_order` (`id`,`user_id`,`member_id`,`hospital_code`,`department`,`visit_time`,`status`,`external_order_no`,`remark`,`doctor_id`,`doctor_name`,`checkin_at`,`version`,`created_at`,`updated_at`,`deleted`) VALUES (1,1,NULL,'Z2-JFL','内分泌科','2026-11-15 08:30:00','CONFIRMED','Z2-JFL-1001','空腹抽血，需禁食',NULL,NULL,NULL,0,'2026-12-24 15:36:07','2026-12-24 15:36:07',0),(2,1,NULL,'Z2-JFL','心血管内科','2026-11-22 14:00:00','CREATED',NULL,NULL,NULL,NULL,NULL,0,'2026-12-24 15:36:07','2026-12-24 15:36:07',0);
 /*!40000 ALTER TABLE `booking_order` ENABLE KEYS */;
 DROP TABLE IF EXISTS `booking_queue_state`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

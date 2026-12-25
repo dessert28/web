@@ -5,6 +5,7 @@ import com.zhidao.adapter.HospitalAdapter;
 import com.zhidao.adapter.HospitalAdapterRegistry;
 import com.zhidao.common.BizException;
 import com.zhidao.dto.BookingRequest;
+import com.zhidao.dto.RescheduleRequest;
 import com.zhidao.entity.BookingOrder;
 import com.zhidao.entity.Department;
 import com.zhidao.entity.Doctor;
@@ -238,11 +239,18 @@ public class BookingService {
      * @throws BizException 40400 预约单不存在或无权访问
      */
     public BookingOrder get(long userId, long id) {
-        BookingOrder o = bookingMapper.selectById(id);
+        return get(userId, id, false);
+    }
+
+    private BookingOrder get(long userId, long id, boolean lockOrder) {
         Long memberId = memberService.resolveCurrent(userId);
-        // 不是自己的一律当不存在：报"无权访问"等于确认这个 id 存在
-        if (o == null || !o.getUserId().equals(userId)
-                || !java.util.Objects.equals(o.getMemberId(), memberId)) {
+        BookingOrder o = bookingMapper.selectOne(new LambdaQueryWrapper<BookingOrder>()
+                .eq(BookingOrder::getId, id)
+                .eq(BookingOrder::getUserId, userId)
+                .isNull(memberId == null, BookingOrder::getMemberId)
+                .eq(memberId != null, BookingOrder::getMemberId, memberId)
+                .last(lockOrder, "FOR UPDATE"));
+        if (o == null) {
             throw new BizException(40400, "预约单不存在");
         }
         return o;
@@ -309,7 +317,7 @@ public class BookingService {
          * 具体的排班余量在锁内重查 —— 锁外读到的数字可能在等待期间已被别人改掉。
          */
         Doctor doctor = null;
-        String doctorPeriod = null;
+        Doctor autoDoctor = null;
         if (req.doctorId() != null) {
             doctor = doctorMapper.selectById(req.doctorId());
             if (doctor == null || !Boolean.TRUE.equals(doctor.getEnabled())) {
@@ -322,8 +330,9 @@ public class BookingService {
             if (doctorDept == null || !req.department().equals(doctorDept.getName())) {
                 throw new BizException(40000, "所选医生不属于该科室");
             }
-            // 与排班推导的 08:30 / 14:00 对应：12 点前算上午，否则算下午
-            doctorPeriod = req.visitTime().getHour() < 12 ? "AM" : "PM";
+        } else {
+            // 不传医生时自动归属：该院区该科室启用医生里 id 最小的第一位
+            autoDoctor = autoAssignDoctor(req.hospitalCode(), req.department());
         }
 
         String key = lockKey(req.hospitalCode(), req.department(), req.visitTime());
@@ -398,23 +407,9 @@ public class BookingService {
              * 指定医生：锁内重查该医生当天该时段的排班。
              * 锁外读到的 remaining 只用于展示，真正下单必须以锁内这份为准。
              */
-            DoctorSchedule schedule = null;
-            if (doctor != null) {
-                List<DoctorSchedule> rows = scheduleMapper.selectList(
-                        new LambdaQueryWrapper<DoctorSchedule>()
-                                .eq(DoctorSchedule::getDoctorId, doctor.getId())
-                                .eq(DoctorSchedule::getWorkDate, req.visitTime().toLocalDate())
-                                .eq(DoctorSchedule::getPeriod, doctorPeriod)
-                                .eq(DoctorSchedule::getEnabled, true)
-                                .orderByAsc(DoctorSchedule::getId));
-                if (rows.isEmpty()) {
-                    // 医生排班不存在与号源已满分开：前者可能是排班被撤，后者是约满
-                    throw new BizException(40000, "该医生当天该时段没有排班");
-                }
-                schedule = rows.get(0);
-                if (schedule.getRemainingSlots() == null || schedule.getRemainingSlots() <= 0) {
-                    throw new BizException(40900, "该医生该时段号源已满");
-                }
+            DoctorSchedule schedule = doctor == null ? null : requireSchedule(doctor.getId(), req.visitTime());
+            if (schedule != null && (schedule.getRemainingSlots() == null || schedule.getRemainingSlots() <= 0)) {
+                throw new BizException(40900, "该医生该时段号源已满");
             }
 
             HospitalAdapter.BookingResult result = adapter.book(req.department(), req.visitTime());
@@ -447,10 +442,12 @@ public class BookingService {
             order.setStatus(BookingOrder.STATUS_CREATED);
             order.setExternalOrderNo(result.externalNo());
             order.setRemark(req.remark());
-            if (doctor != null) {
+            order.setDoctorScheduleId(schedule == null ? null : schedule.getId());
+            Doctor chosen = doctor != null ? doctor : autoDoctor;
+            if (chosen != null) {
                 // 落库医生 id 与姓名快照：医生以后改名/删除，历史预约仍能显示当时的姓名
-                order.setDoctorId(doctor.getId());
-                order.setDoctorName(doctor.getName());
+                order.setDoctorId(chosen.getId());
+                order.setDoctorName(chosen.getName());
             }
             bookingMapper.insert(order);
 
@@ -495,6 +492,227 @@ public class BookingService {
         return slotLocks.size();
     }
 
+    /** 不传 doctorId 时按院区+科室自动归属启用医生（按 id 升序取第一）。 */
+    private Doctor autoAssignDoctor(String hospitalCode, String department) {
+        Department dept = departmentMapper.selectOne(new LambdaQueryWrapper<Department>()
+                .eq(Department::getHospitalCode, hospitalCode)
+                .eq(Department::getName, department)
+                .last("LIMIT 1"));
+        if (dept == null) return null;
+        return doctorMapper.selectOne(new LambdaQueryWrapper<Doctor>()
+                .eq(Doctor::getHospitalCode, hospitalCode)
+                .eq(Doctor::getDepartmentId, dept.getId())
+                .eq(Doctor::getEnabled, true)
+                .orderByAsc(Doctor::getId)
+                .last("LIMIT 1"));
+    }
+
+    /** 某院区某科室启用的接诊医生列表（挂号页选择医生用）。 */
+    public List<Map<String, Object>> listDoctors(String hospitalCode, String department) {
+        Department dept = departmentMapper.selectOne(new LambdaQueryWrapper<Department>()
+                .eq(Department::getHospitalCode, hospitalCode)
+                .eq(Department::getName, department)
+                .last("LIMIT 1"));
+        if (dept == null) return List.of();
+        return doctorMapper.selectList(new LambdaQueryWrapper<Doctor>()
+                        .eq(Doctor::getHospitalCode, hospitalCode)
+                        .eq(Doctor::getDepartmentId, dept.getId())
+                        .eq(Doctor::getEnabled, true)
+                        .orderByAsc(Doctor::getId))
+                .stream()
+                .map(d -> {
+                    Map<String, Object> m = new java.util.LinkedHashMap<>();
+                    m.put("id", d.getId());
+                    m.put("name", d.getName());
+                    m.put("title", d.getTitle());
+                    m.put("specialty", d.getSpecialty());
+                    m.put("hospitalCode", d.getHospitalCode());
+                    m.put("department", dept.getName());
+                    return m;
+                })
+                .toList();
+    }
+
+    private void requireReschedulable(BookingOrder order) {
+        if (!BookingOrder.STATUS_CREATED.equals(order.getStatus())
+                && !BookingOrder.STATUS_CONFIRMED.equals(order.getStatus())) {
+            throw new BizException(40901, "当前预约状态不能改约");
+        }
+        if (order.getCheckinAt() != null) {
+            throw new BizException(40901, "已签到，不能改约");
+        }
+    }
+
+    public List<HospitalAdapter.Slot> rescheduleAlternatives(long userId, long id, LocalDate date) {
+        BookingOrder order = get(userId, id);
+        requireReschedulable(order);
+        List<HospitalAdapter.Slot> slots = querySlots(order.getHospitalCode(), order.getDepartment(), date)
+                .stream()
+                .filter(slot -> slot.remaining() > 0 && !slot.visitTime().equals(order.getVisitTime()))
+                .toList();
+        if (order.getDoctorScheduleId() == null || slots.isEmpty()) {
+            return slots;
+        }
+        List<DoctorSchedule> schedules = availableSchedules(order.getDoctorId(), date);
+        return slots.stream()
+                .filter(slot -> schedules.stream().anyMatch(schedule ->
+                        schedule.getPeriod().equals(period(slot.visitTime()))
+                                && (schedule.getId().equals(order.getDoctorScheduleId())
+                                || schedule.getRemainingSlots() > 0)))
+                .toList();
+    }
+
+    /**
+     * 改约：换就诊时间（可选换同院区同科室医生）。
+     * 占用新号后先在事务内确认本地更新可写，再取消院方旧号。
+     * 取消失败时退回新号并回滚本地事务。
+     */
+    @Transactional
+    public BookingOrder reschedule(long userId, long id, RescheduleRequest req) {
+        BookingOrder order = get(userId, id, true);
+        requireReschedulable(order);
+        LocalDateTime newVisitTime = req.visitTime();
+        if (!newVisitTime.isAfter(LocalDateTime.now())) {
+            throw new BizException(40001, "新的就诊时间必须在将来");
+        }
+
+        Doctor newDoctor = null;
+        if (req.doctorId() != null) {
+            newDoctor = doctorMapper.selectById(req.doctorId());
+            if (newDoctor == null || !Boolean.TRUE.equals(newDoctor.getEnabled())) {
+                throw new BizException(40000, "医生不存在或已停诊");
+            }
+            if (!order.getHospitalCode().equals(newDoctor.getHospitalCode())) {
+                throw new BizException(40000, "所选医生不属于该院区");
+            }
+            Department doctorDept = departmentMapper.selectById(newDoctor.getDepartmentId());
+            if (doctorDept == null || !order.getDepartment().equals(doctorDept.getName())) {
+                throw new BizException(40000, "所选医生不属于该科室");
+            }
+        }
+        Long targetDoctorId = newDoctor != null ? newDoctor.getId() : order.getDoctorId();
+        String targetDoctorName = newDoctor != null ? newDoctor.getName() : order.getDoctorName();
+        boolean sameTime = newVisitTime.equals(order.getVisitTime());
+        boolean sameDoctor = java.util.Objects.equals(targetDoctorId, order.getDoctorId());
+        if (sameTime && sameDoctor) {
+            return order;
+        }
+        Long oldScheduleId = order.getDoctorScheduleId();
+        DoctorSchedule targetSchedule = newDoctor != null || oldScheduleId != null
+                ? requireSchedule(targetDoctorId, newVisitTime)
+                : null;
+        Long targetScheduleId = targetSchedule == null ? null : targetSchedule.getId();
+        boolean scheduleChanged = !java.util.Objects.equals(oldScheduleId, targetScheduleId);
+        if (sameTime) {
+            if (scheduleChanged) {
+                moveSchedule(oldScheduleId, targetScheduleId);
+                order.setDoctorScheduleId(targetScheduleId);
+            }
+            order.setDoctorId(targetDoctorId);
+            order.setDoctorName(targetDoctorName);
+            if (bookingMapper.updateById(order) == 0) {
+                throw new BizException(40905, "这张预约单刚刚被其他操作修改过，请刷新后重试。");
+            }
+            return order;
+        }
+
+        HospitalAdapter adapter = adapters.of(order.getHospitalCode());
+        String key = lockKey(order.getHospitalCode(), order.getDepartment(), newVisitTime);
+        ReentrantLock lock = slotLocks.computeIfAbsent(key, k -> new ReentrantLock());
+        boolean acquired;
+        try {
+            acquired = lock.tryLock(LOCK_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BizException(40903, "改约请求被中断，请稍后重试");
+        }
+        if (!acquired) {
+            throw new BizException(40903, "该时段正在被其他人预约，请稍后重试");
+        }
+        try {
+            var matched = querySlots(order.getHospitalCode(), order.getDepartment(),
+                    newVisitTime.toLocalDate())
+                    .stream()
+                    .filter(s -> s.visitTime().equals(newVisitTime))
+                    .findFirst();
+            if (matched.isEmpty()) {
+                throw new BizException(40900, "新的时段不在号源中，请刷新后重新选择");
+            }
+            if (matched.get().remaining() <= 0) {
+                throw new BizException(40900, "新的时段号源已满，请换一个时间");
+            }
+            if (scheduleChanged) {
+                moveSchedule(oldScheduleId, targetScheduleId);
+            }
+            HospitalAdapter.BookingResult booked = adapter.book(order.getDepartment(), newVisitTime);
+            if (!booked.ok()) {
+                throw new BizException(40900, "改约失败：" + booked.message());
+            }
+            LocalDateTime oldTime = order.getVisitTime();
+            String oldExternalNo = order.getExternalOrderNo();
+            order.setVisitTime(newVisitTime);
+            order.setExternalOrderNo(booked.externalNo());
+            order.setDoctorId(targetDoctorId);
+            order.setDoctorName(targetDoctorName);
+            order.setDoctorScheduleId(targetScheduleId);
+            try {
+                if (bookingMapper.updateById(order) == 0) {
+                    throw new BizException(40905, "预约单已被其他操作修改，请刷新后重试");
+                }
+                HospitalAdapter.BookingResult oldCancelled = adapter.cancel(oldExternalNo);
+                if (!oldCancelled.ok()) {
+                    throw new BizException(40902, "原预约取消失败，改约未完成：" + oldCancelled.message());
+                }
+            } catch (RuntimeException ex) {
+                try {
+                    if (!adapter.cancel(booked.externalNo()).ok()) {
+                        log.warn("改约补偿失败 order={} newExternal={}", id, booked.externalNo());
+                    }
+                } catch (RuntimeException failure) {
+                    ex.addSuppressed(failure);
+                    log.warn("改约补偿异常 order={} newExternal={}", id, booked.externalNo(), failure);
+                }
+                throw ex;
+            }
+            log.info("改约成功 order={} {} -> {}", id, oldTime, newVisitTime);
+            return order;
+        } finally {
+            lock.unlock();
+            if (!lock.isHeldByCurrentThread() && !lock.hasQueuedThreads()) {
+                slotLocks.remove(key, lock);
+            }
+        }
+    }
+
+    private DoctorSchedule requireSchedule(long doctorId, LocalDateTime time) {
+        return availableSchedules(doctorId, time.toLocalDate()).stream()
+                .filter(schedule -> period(time).equals(schedule.getPeriod()))
+                .findFirst()
+                .orElseThrow(() -> new BizException(40000, "该医生当天该时段没有排班"));
+    }
+
+    private List<DoctorSchedule> availableSchedules(long doctorId, LocalDate date) {
+        return scheduleMapper.selectList(
+                new LambdaQueryWrapper<DoctorSchedule>()
+                        .eq(DoctorSchedule::getDoctorId, doctorId)
+                        .eq(DoctorSchedule::getWorkDate, date)
+                        .eq(DoctorSchedule::getEnabled, true)
+                        .orderByAsc(DoctorSchedule::getId));
+    }
+
+    private String period(LocalDateTime time) {
+        return time.getHour() < 12 ? "AM" : "PM";
+    }
+
+    private void moveSchedule(Long oldScheduleId, Long targetScheduleId) {
+        if (targetScheduleId != null && scheduleMapper.decrementRemaining(targetScheduleId) == 0) {
+            throw new BizException(40900, "该医生该时段号源已满");
+        }
+        if (oldScheduleId != null) {
+            scheduleMapper.incrementRemaining(oldScheduleId);
+        }
+    }
+
     /**
      * 自助签到：记下"患者说他已经到医院了"这个时间点。
      *
@@ -523,7 +741,9 @@ public class BookingService {
         }
 
         order.setCheckinAt(LocalDateTime.now());
-        bookingMapper.updateById(order);
+        if (bookingMapper.updateById(order) == 0) {
+            throw new BizException(40905, "预约单已被其他操作修改，请刷新后重试");
+        }
         log.info("患者自助签到 order={} hospital={}", id, order.getHospitalCode());
         return order;
     }
@@ -544,7 +764,7 @@ public class BookingService {
      */
     @Transactional
     public BookingOrder changeStatus(long userId, long id, String target) {
-        BookingOrder order = get(userId, id);
+        BookingOrder order = get(userId, id, true);
         String current = order.getStatus();
 
         Set<String> allowed = TRANSITIONS.getOrDefault(current, Set.of());
@@ -553,8 +773,12 @@ public class BookingService {
                     "当前状态（" + label(current) + "）不能变成" + label(target));
         }
 
-        // 取消要回问院方：本地改状态但院方那边还占着号，是最坏的"看起来取消了" 
+        order.setStatus(target);
+        if (bookingMapper.updateById(order) == 0) {
+            throw new BizException(40905, "预约单已被其他操作修改，请刷新后重试");
+        }
         if (BookingOrder.STATUS_CANCELLED.equals(target)) {
+            moveSchedule(order.getDoctorScheduleId(), null);
             HospitalAdapter adapter = adapters.of(order.getHospitalCode());
             HospitalAdapter.BookingResult r = adapter.cancel(order.getExternalOrderNo());
             if (!r.ok()) {
@@ -562,8 +786,6 @@ public class BookingService {
             }
         }
 
-        order.setStatus(target);
-        bookingMapper.updateById(order);
         log.info("预约单 {} 状态 {} -> {}", id, current, target);
         return order;
     }
