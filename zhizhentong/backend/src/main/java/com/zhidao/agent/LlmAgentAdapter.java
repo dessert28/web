@@ -170,6 +170,54 @@ public class LlmAgentAdapter {
                 .build();
     }
 
+    /** 检索查询改写；无 Key/异常返回 null，由 RetrievalAgent 回退规则。 */
+    public String rewriteQuery(String query, int round) {
+        if (!available()) return null;
+        String raw = askText(LlmPrompts.RAG_REWRITE_SYSTEM,
+                LlmPrompts.ragRewritePrompt(query, round), 0.2);
+        if (raw == null) return null;
+        String s = raw.trim().replaceAll("^[\"「'`]+|[\"」'`]+$", "").trim();
+        if (s.isEmpty()) return null;
+        return s.length() > 120 ? s.substring(0, 120) : s;
+    }
+
+    /** 证据受限生成式作答；无 Key/失败返回 null，由 RetrievalAgent 回退抽取式。 */
+    public String synthesizeRagAnswer(String question, List<com.zhidao.agent.contract.RetrievalPayload.Source> sources,
+                                      String facts) {
+        if (!available() || sources == null || sources.isEmpty()) return null;
+        List<String> texts = sources.stream()
+                .map(s -> "[" + s.getDocId() + "] " + s.getTitle() + "：" + s.getSnippet())
+                .toList();
+        return askText(LlmPrompts.RAG_SYNTH_SYSTEM,
+                LlmPrompts.ragSynthPrompt(question, texts, facts), 0.2);
+    }
+
+    private String askText(String system, String prompt, double temperature) {
+        Optional<ChatClient> client = factory.create();
+        if (client.isEmpty()) return null;
+        Future<String> future = null;
+        try {
+            future = CALL_POOL.submit(() -> client.get().prompt()
+                    .system(system).user(prompt)
+                    .options(OpenAiChatOptions.builder()
+                            .model(config.model())
+                            .temperature(temperature)
+                            .build())
+                    .call().content());
+            String out = future.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            consecutiveFailures.set(0);
+            return out == null || out.isBlank() ? null : out.trim();
+        } catch (java.util.concurrent.TimeoutException e) {
+            if (future != null) future.cancel(true);
+            noteFailure();
+            return null;
+        } catch (Exception e) {
+            log.warn("[llm] 文本调用失败，降级: {}", e.getClass().getSimpleName());
+            noteFailure();
+            return null;
+        }
+    }
+
     private static double score(Object raw) {
         double v = raw instanceof Number n ? n.doubleValue() : 0;
         v = Math.max(0, Math.min(1, v));

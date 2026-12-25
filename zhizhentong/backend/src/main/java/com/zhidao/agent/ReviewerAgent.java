@@ -28,7 +28,21 @@ public class ReviewerAgent {
 
     public static final String GENERIC_CAVEAT =
             "本回答仅用于信息整理与就诊准备参考，不构成诊断或用药建议。具体诊疗请遵医嘱。";
+    public static final double LOW_SCORE_THRESHOLD = 0.6;
     private static final int LOW_SCORE_STREAK_LIMIT = 3;
+
+    /** 低分闭环判定：低于阈值 → retry；连续 3 次低分 → caveat 熔断。 */
+    public record ReviewGate(ReviewScores scores, double overall, boolean retry,
+                             boolean circuitBreak, boolean caveat, int nextStreak) {
+    }
+
+    public ReviewGate gate(ReviewScores scores, int priorStreak) {
+        double overall = overallScore(scores);
+        boolean retry = overall < LOW_SCORE_THRESHOLD;
+        int nextStreak = retry ? priorStreak + 1 : 0;
+        boolean circuitBreak = nextStreak >= LOW_SCORE_STREAK_LIMIT;
+        return new ReviewGate(scores, overall, retry && !circuitBreak, circuitBreak, circuitBreak, nextStreak);
+    }
 
     /** 会话硬事实（对照 SessionFacts） */
     public record Facts(List<String> allergies, List<String> chronicConditions,

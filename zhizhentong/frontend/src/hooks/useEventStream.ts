@@ -40,11 +40,16 @@ export interface Turn {
   status: 'streaming' | 'done' | 'error';
 }
 
+export const MAX_WINDOW = 6;
+export const MAX_SUMMARY_CHARS = 240;
+
 export interface SendOptions {
   text: string;
   facts?: Record<string, unknown>;
   knownSlots?: Record<string, unknown>;
   round?: number;
+  /** 超过窗口的历史会话压缩摘要 */
+  memorySummary?: string;
   /**
    * 附在用户问题前的上下文（如健康档案摘要）。
    *
@@ -297,6 +302,11 @@ export function useEventStream() {
     slots: {},
     round: 0,
   });
+  const memoryRef = useRef<{ summary: string; streak: number }>({ summary: '', streak: 0 });
+  const turnsRef = useRef<Turn[]>([]);
+  useEffect(() => {
+    turnsRef.current = turns;
+  }, [turns]);
 
   const send = useCallback(async (opts: SendOptions) => {
     const turnId = crypto.randomUUID();
@@ -355,7 +365,8 @@ export function useEventStream() {
           // 服务端才知道"这个槽位已经问过了"
           knownSlots: opts.knownSlots ?? sessionRef.current.slots,
           round: opts.round ?? sessionRef.current.round,
-          lowScoreStreak: opts.lowScoreStreak,
+          memorySummary: opts.memorySummary ?? compressHistoryEvicted(turnsRef.current),
+          lowScoreStreak: opts.lowScoreStreak ?? memoryRef.current.streak,
         }),
         signal: controller.signal,
       });
@@ -400,6 +411,12 @@ export function useEventStream() {
             patch((t) => ({ ...t, status: 'done' }));
             continue;
           }
+          if (evt.type === 'review_trace') {
+            const action = (evt as unknown as { action?: string }).action;
+            memoryRef.current.streak = action === 'retry'
+              ? memoryRef.current.streak + 1
+              : 0;
+          }
 
           patch((t) => ({
             ...t,
@@ -410,6 +427,10 @@ export function useEventStream() {
       }
 
       patch((t) => (t.status === 'streaming' ? { ...t, status: 'done' } : t));
+      memoryRef.current.summary = compressHistoryEvicted([
+        ...turnsRef.current,
+        { turnId, userText: opts.text, events: [], text: '', status: 'done' },
+      ]);
     } catch (err) {
       const aborted = err instanceof Error && err.name === 'AbortError';
       patch((t) => ({
@@ -461,6 +482,7 @@ export function useEventStream() {
 
     // 第 4 步：分诊状态归零 —— 不复位这里，"重来"只清了表面
     sessionRef.current = { slots: {}, round: 0 };
+    memoryRef.current = { summary: '', streak: 0 };
 
     const old = sessionIdRef.current;
     sessionIdRef.current = rotateSessionId();
@@ -468,4 +490,20 @@ export function useEventStream() {
   }, []);
 
   return { turns, busy, send, stop, reset };
+}
+
+/** 把超出最近 MAX_WINDOW 轮的对话压缩为 ≤240 字摘要，供下一轮上下文使用。 */
+export function compressHistoryEvicted(turns: Turn[], maxWindow = MAX_WINDOW): string {
+  if (!Array.isArray(turns) || turns.length <= maxWindow) return '';
+  const evicted = turns.slice(0, turns.length - maxWindow);
+  const parts: string[] = [];
+  for (const t of evicted) {
+    const q = (t.userText ?? '').trim();
+    const a = (t.text ?? '').trim();
+    if (!q && !a) continue;
+    parts.push(`${q ? `问：${q}` : ''}${a ? ` 答：${a}` : ''}`);
+  }
+  const joined = parts.join('；').replace(/\s+/g, ' ').trim();
+  if (joined.length <= MAX_SUMMARY_CHARS) return joined;
+  return `${joined.slice(0, MAX_SUMMARY_CHARS - 1)}…`;
 }
