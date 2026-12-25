@@ -6,11 +6,11 @@
 
 [![tests](https://img.shields.io/badge/frontend%20tests-798%20passed-brightgreen)]() [![tests](https://img.shields.io/badge/backend%20tests-119%20passed-brightgreen)]() [![tsc](https://img.shields.io/badge/tsc-strict-blue)]() [![eslint](https://img.shields.io/badge/eslint-0%20errors-brightgreen)]() [![node](https://img.shields.io/badge/node-%E2%89%A522.22-informational)]() [![doc](https://img.shields.io/badge/tech%20doc-PDF%2030%20pages-0f766e)](docs/智诊通-技术文档.pdf)
 
-> ⚠️ **本分支（`homework/spring-ai-adapter`）架构已变更**：Node BFF 已下线，
-> AI 编排 / RAG / 五 Agent / SSE / 端侧脱敏全部迁到 Spring Boot，
-> 下文描述的「浏览器 + Node BFF + Spring Boot」三段结构**不再适用**。
-> 当前架构与迁移记录见 [`docs/18-AI迁移到后端.md`](docs/18-AI迁移到后端.md)；
-> `master` 分支保留迁移前的比赛定稿版本，需要对照时看那里。
+> ⚠️ **当前架构（2026-12 功能回补后）**：Node BFF 已下线，**Spring Boot 3 + Spring AI + React 18 单体全栈**。
+> 五 Agent 编排、RAG（45 条知识库 + BM25/向量 RRF 混合检索 + 二阶重排）、SSE、规则安全与报告解读全部在 `backend/src/main/java/com/zhidao/agent/`；
+> 数据库 MySQL 8 全量 **37 张表**（29 基础表 + 8 张回补表：家庭档案/自测指标/用药计划/随访反馈/医患消息/队列状态/管理员院区绑定等）。
+> 新增：家庭成员 `X-Member-Id` 隔离、自测指标、用药计划与用药核对、医患随访与摘要、医生 30 天接诊窗口与审计、管理端院区数据权限、HIS 队列/HTTP 适配器、报告循证解读、MCP stdio 工具服务、离线缓存与摘要二维码/本地备份。
+> 迁移记录见 [`docs/18-AI迁移到后端.md`](docs/18-AI迁移到后端.md)，本次回补与验证见 [`docs/20-功能回补与验证记录.md`](docs/20-功能回补与验证记录.md)。
 
 ---
 
