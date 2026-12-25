@@ -5,6 +5,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.zhidao.entity.BookingOrder;
+import com.zhidao.entity.Doctor;
+import com.zhidao.entity.SysUser;
+import com.zhidao.mapper.BookingOrderMapper;
+import com.zhidao.mapper.DoctorMapper;
+import com.zhidao.mapper.SysUserMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -41,6 +48,15 @@ class DoctorManageTest {
     @Autowired
     private ObjectMapper json;
 
+    @Autowired
+    private SysUserMapper userMapper;
+
+    @Autowired
+    private DoctorMapper doctorMapper;
+
+    @Autowired
+    private BookingOrderMapper bookingMapper;
+
     private String doctorToken;
     private String patientToken;
 
@@ -48,6 +64,23 @@ class DoctorManageTest {
     void login() throws Exception {
         doctorToken = loginAs("doctor", "demo1234");
         patientToken = loginAs("demo", "demo1234");
+
+        // 30 天接诊窗口：把 doctor 账号绑定到 doctor#1，并给患者 1 造一条窗口内预约
+        SysUser doctorUser = userMapper.selectOne(new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getUsername, "doctor"));
+        Doctor doctor = new Doctor();
+        doctor.setId(1L);
+        doctor.setUserId(doctorUser.getId());
+        doctorMapper.updateById(doctor);
+        BookingOrder windowBooking = new BookingOrder();
+        windowBooking.setUserId(1L);
+        windowBooking.setDoctorId(1L);
+        windowBooking.setHospitalCode("Z2-JFL");
+        windowBooking.setDepartment("心血管内科");
+        windowBooking.setVisitTime(java.time.LocalDateTime.now().minusDays(2));
+        windowBooking.setStatus(BookingOrder.STATUS_CONFIRMED);
+        windowBooking.setVersion(0);
+        bookingMapper.insert(windowBooking);
     }
 
     private String loginAs(String username, String password) throws Exception {

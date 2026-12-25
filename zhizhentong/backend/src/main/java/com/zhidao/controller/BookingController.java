@@ -5,6 +5,7 @@ import com.zhidao.adapter.HospitalAdapterRegistry;
 import com.zhidao.adapter.HospitalIntegrationContract;
 import com.zhidao.common.ApiResult;
 import com.zhidao.dto.BookingRequest;
+import com.zhidao.dto.RescheduleRequest;
 import com.zhidao.entity.BookingOrder;
 import com.zhidao.security.CurrentUser;
 import com.zhidao.service.BookingService;
@@ -97,6 +98,13 @@ public class BookingController {
     @GetMapping("/integration-smoke-tests")
     public ApiResult<List<Map<String, Object>>> integrationSmokeTests() {
         return ApiResult.ok(HospitalIntegrationContract.smokeTests());
+    }
+
+    /** 某院区某科室的启用医生列表（公开，挂号页选择医生用）。 */
+    @GetMapping("/doctors")
+    public ApiResult<List<Map<String, Object>>> doctors(@RequestParam String hospitalCode,
+                                                         @RequestParam String department) {
+        return ApiResult.ok(bookingService.listDoctors(hospitalCode, department));
     }
 
     @GetMapping("/slots")
@@ -203,6 +211,12 @@ public class BookingController {
     @PostMapping("/{id}/checkin")
     public ApiResult<BookingOrder> checkin(@PathVariable long id) {
         return ApiResult.ok(bookingService.checkIn(CurrentUser.id(), id));
+    }
+
+    @PostMapping("/{id}/reschedule")
+    public ApiResult<BookingOrder> reschedule(@PathVariable long id,
+                                              @Valid @RequestBody RescheduleRequest req) {
+        return ApiResult.ok(bookingService.reschedule(CurrentUser.id(), id, req));
     }
 
     /**

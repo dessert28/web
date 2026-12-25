@@ -2,8 +2,11 @@ package com.zhidao.controller;
 
 import com.zhidao.common.ApiResult;
 import com.zhidao.common.PageResult;
+import com.zhidao.observability.ClientIp;
 import com.zhidao.service.DoctorPatientService;
 import com.zhidao.vo.DoctorPatientView;
+import com.zhidao.vo.DoctorRecordView;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -42,7 +45,20 @@ public class DoctorWorkbenchController {
      * 那里必须用 {@code CurrentUser.id()}，不能接受用户 id 参数。
      */
     @GetMapping("/{userId}")
-    public ApiResult<DoctorPatientView> detail(@PathVariable long userId) {
-        return ApiResult.ok(doctorPatientService.detail(userId));
+    public ApiResult<DoctorPatientView> detail(@PathVariable long userId,
+                                               HttpServletRequest request) {
+        return ApiResult.ok(doctorPatientService.detail(userId, clientIp(request)));
+    }
+
+    /** 单份病历详情（30 天窗口内，写 DOCTOR_VIEW 审计）。 */
+    @GetMapping("/{userId}/records/{recordId}")
+    public ApiResult<DoctorRecordView> recordDetail(@PathVariable long userId,
+                                                    @PathVariable long recordId,
+                                                    HttpServletRequest request) {
+        return ApiResult.ok(doctorPatientService.recordDetail(userId, recordId, clientIp(request)));
+    }
+
+    private static String clientIp(HttpServletRequest req) {
+        return ClientIp.of(req, false);
     }
 }

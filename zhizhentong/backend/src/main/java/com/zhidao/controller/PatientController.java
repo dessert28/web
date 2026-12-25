@@ -5,10 +5,13 @@ import com.zhidao.entity.MedicalRecord;
 import com.zhidao.entity.PatientProfile;
 import com.zhidao.dto.NewRecordRequest;
 import com.zhidao.dto.ProfileUpdateRequest;
+import com.zhidao.observability.ClientIp;
 import com.zhidao.security.CurrentUser;
 import com.zhidao.service.DoctorBriefService;
 import com.zhidao.service.PatientService;
+import com.zhidao.vo.BriefTokenItem;
 import com.zhidao.vo.BriefTokenView;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -90,11 +93,33 @@ public class PatientController {
         return ApiResult.ok(patientService.addRecord(CurrentUser.id(), req));
     }
 
+    public record BriefTokenIssueRequest(Long bookingId) {
+    }
+
     /**
      * 签发医生端一次性看诊摘要分享令牌（24 小时有效、首次查阅即作废）。
+     * 可选关联预约单：有效期取 min(now+24h, visitTime+24h)。
      */
     @PostMapping("/brief-token")
-    public ApiResult<BriefTokenView> issueBriefToken() {
-        return ApiResult.ok(doctorBriefService.issueToken(CurrentUser.id()));
+    public ApiResult<BriefTokenView> issueBriefToken(
+            @RequestBody(required = false) BriefTokenIssueRequest body,
+            HttpServletRequest request) {
+        long userId = CurrentUser.id();
+        Long bookingId = body == null ? null : body.bookingId();
+        return ApiResult.ok(doctorBriefService.issueTokenForCurrent(
+                userId, bookingId, ClientIp.of(request, false)));
+    }
+
+    /** 当前成员有效（未使用/未撤销/未过期）的分享令牌列表。 */
+    @GetMapping("/brief-tokens")
+    public ApiResult<List<BriefTokenItem>> listBriefTokens() {
+        return ApiResult.ok(doctorBriefService.listTokens(CurrentUser.id()));
+    }
+
+    /** 撤销当前成员的一条分享令牌。 */
+    @DeleteMapping("/brief-tokens/{id}")
+    public ApiResult<Void> revokeBriefToken(@PathVariable long id) {
+        doctorBriefService.revokeToken(CurrentUser.id(), id);
+        return ApiResult.ok();
     }
 }

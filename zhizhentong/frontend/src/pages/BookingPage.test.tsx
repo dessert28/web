@@ -53,6 +53,7 @@ beforeEach(() => {
     ok: true,
     data: CATALOG,
   } as never);
+  vi.spyOn(api, 'getBookingDoctors').mockResolvedValue({ ok: true, data: [] });
   vi.spyOn(api, 'getSlots').mockResolvedValue({
     ok: true,
     data: [
@@ -155,5 +156,39 @@ describe('挂号页：手动进来（没有参数）', () => {
 
     expect(screen.getByRole('button', { name: '内分泌科' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '心血管内科' })).toBeTruthy();
+  });
+
+  it('调用公开的 /api/bookings/doctors 列出科室启用医生，并可指定医生下单', async () => {
+    vi.spyOn(api, 'getBookingDoctors').mockResolvedValue({
+      ok: true,
+      data: [
+        {
+          id: 11,
+          name: '李医生',
+          title: '主任医师',
+          specialty: '高血压',
+          hospitalCode: 'Z2-JFL',
+          department: '心血管内科',
+        },
+      ],
+    });
+    vi.spyOn(api, 'createBooking').mockResolvedValue({
+      ok: true,
+      data: {
+        id: 1,
+        hospitalCode: 'Z2-JFL',
+        department: '心血管内科',
+        visitTime: '2026-11-18T08:30:00',
+        status: 'CREATED',
+        externalOrderNo: null,
+        remark: null,
+      },
+    });
+    renderAt('?department=心血管内科&hospital=Z2-JFL&date=2026-11-18&slot=2026-11-18T08:30:00');
+
+    const doctorBtn = await screen.findByRole('button', { name: /李医生/ });
+    fireEvent.click(doctorBtn);
+    expect(await screen.findByText('李医生 的号源')).toBeTruthy();
+    expect(api.getBookingDoctors).toHaveBeenCalledWith('Z2-JFL', '心血管内科');
   });
 });

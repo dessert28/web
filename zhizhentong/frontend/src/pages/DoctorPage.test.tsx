@@ -92,6 +92,45 @@ beforeEach(() => {
   vi.spyOn(api, 'currentRole').mockReturnValue('DOCTOR' as never);
   vi.spyOn(api, 'listDoctorPatients').mockResolvedValue(listOk([makeRow()]));
   vi.spyOn(api, 'getDoctorPatientDetail').mockResolvedValue(detailOk(makeDetail()));
+  vi.spyOn(api, 'getDoctorQueue').mockResolvedValue({ ok: true, data: [] });
+  vi.spyOn(api, 'completeDoctorVisit').mockResolvedValue({
+    ok: true,
+    data: {
+      id: 201,
+      hospitalCode: 'Z2-JFL',
+      department: '心血管内科',
+      visitTime: '2026-12-25T10:00:00',
+      status: 'COMPLETED',
+      externalOrderNo: null,
+      remark: null,
+    },
+  });
+  vi.spyOn(api, 'addDoctorNote').mockResolvedValue({
+    ok: true,
+    data: {
+      id: 301,
+      hospitalCode: 'Z2-JFL',
+      visitDate: '2026-12-25',
+      department: '心血管内科',
+      diagnosisBrief: '高血压随访',
+      ocrText: '继续监测血压',
+      fileName: '医生接诊记录',
+      source: 'DOCTOR',
+    },
+  });
+  vi.spyOn(api, 'getDoctorRecordDetail').mockResolvedValue({
+    ok: true,
+    data: {
+      id: 101,
+      hospitalCode: 'Z2-JFL',
+      visitDate: '2026-11-01',
+      department: '心血管内科',
+      diagnosisBrief: '高血压复诊',
+      ocrText: '血压 150/95',
+      fileName: 'record.pdf',
+      source: 'UPLOAD',
+    },
+  });
 });
 
 afterEach(() => {
@@ -168,6 +207,59 @@ describe('医生工作台：取数时序', () => {
       const last = vi.mocked(api.listDoctorPatients).mock.calls.at(-1)?.[0];
       expect(last?.page).toBe(2);
     });
+  });
+});
+
+describe('医生工作台：今日队列与接诊写回', () => {
+  it('展示今日队列，完成就诊后刷新队列，写接诊记录提交诊断摘要', async () => {
+    vi.mocked(api.getDoctorQueue).mockResolvedValue({
+      ok: true,
+      data: [
+        {
+          bookingId: 201,
+          userId: 1,
+          patientName: '张三',
+          hospitalCode: 'Z2-JFL',
+          department: '心血管内科',
+          visitTime: '2026-12-25T10:00:00',
+          status: 'CONFIRMED',
+          checkinAt: null,
+        },
+      ],
+    });
+    renderPage();
+
+    expect(await screen.findByText('今日门诊队列')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: '完成就诊' }));
+    await waitFor(() => {
+      expect(api.completeDoctorVisit).toHaveBeenCalledWith(201);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '写接诊记录' }));
+    fireEvent.change(screen.getByLabelText('接诊诊断摘要'), {
+      target: { value: '高血压随访' },
+    });
+    fireEvent.change(screen.getByLabelText('接诊记录正文'), {
+      target: { value: '继续监测血压' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存接诊记录' }));
+    await waitFor(() => {
+      expect(api.addDoctorNote).toHaveBeenCalledWith(201, {
+        diagnosisBrief: '高血压随访',
+        note: '继续监测血压',
+      });
+    });
+  });
+
+  it('病历列表点「查看详情」读取单份病历并展示正文', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /张三/ }));
+    fireEvent.click((await screen.findAllByRole('button', { name: '查看详情' }))[0]!);
+
+    await waitFor(() => {
+      expect(api.getDoctorRecordDetail).toHaveBeenCalledWith(1, 101);
+    });
+    expect(await screen.findAllByText('血压 150/95')).toBeTruthy();
   });
 });
 

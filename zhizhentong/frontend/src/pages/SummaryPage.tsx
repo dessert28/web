@@ -28,14 +28,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ensureLogin,
   failureMessage,
+  getPatientBriefTokens,
   getProfile,
   getRecords,
   hospitalName,
   issuePatientBriefToken,
   loadHospitalCatalog,
+  revokePatientBriefToken,
   type BackendFailure,
   type MedicalRecord,
   type PatientBriefToken,
+  type PatientBriefTokenItem,
   type PatientProfile,
 } from '../lib/api';
 import { buildTrends } from '../lib/health/markers';
@@ -62,7 +65,35 @@ export default function SummaryPage() {
   const [shareInfo, setShareInfo] = useState<PatientBriefToken | null>(null);
   const [shareUrlCopied, setShareUrlCopied] = useState(false);
   const [shareTokenCopied, setShareTokenCopied] = useState(false);
+  const [tokens, setTokens] = useState<PatientBriefTokenItem[]>([]);
+  const [tokenError, setTokenError] = useState<string | null>(null);
+  const [tokenBusy, setTokenBusy] = useState<number | null>(null);
   const printRef = useRef<HTMLDivElement>(null);
+
+  const loadTokens = useCallback(async () => {
+    const r = await getPatientBriefTokens();
+    if (!r.ok) {
+      setTokenError(failureMessage(r.failure));
+      return;
+    }
+    setTokenError(null);
+    setTokens(r.data);
+  }, []);
+
+  useEffect(() => {
+    void loadTokens();
+  }, [loadTokens]);
+
+  const revokeToken = async (id: number) => {
+    setTokenBusy(id);
+    const r = await revokePatientBriefToken(id);
+    setTokenBusy(null);
+    if (!r.ok) {
+      setTokenError(failureMessage(r.failure));
+      return;
+    }
+    await loadTokens();
+  };
 
   /*
    * 屏幕上"就诊记录"只露最近 6 条，但**打印必须全出**。
@@ -189,6 +220,7 @@ export default function SummaryPage() {
       return;
     }
     setShareInfo(r.data);
+    await loadTokens();
   };
 
   const fullShareUrl = shareInfo
@@ -289,6 +321,42 @@ export default function SummaryPage() {
         {shareError ? (
           <div className="mb-3 rounded-xl border border-critical-line bg-critical-soft px-3.5 py-2.5 text-xs text-critical print:hidden">
             生成分享码失败：{shareError}
+          </div>
+        ) : null}
+
+        {tokenError ? (
+          <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800 print:hidden">
+            分享记录读取失败：{tokenError}
+          </div>
+        ) : null}
+
+        {tokens.length > 0 ? (
+          <div className="mb-3 rounded-2xl border border-gray-200 bg-surface p-3.5 print:hidden">
+            <div className="text-sm font-semibold text-gray-900">有效的一次性分享码</div>
+            <p className="mt-0.5 text-2xs text-gray-500">
+              未使用且未过期的分享码；可随时作废，作废后医生无法再打开。
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {tokens.map((t) => (
+                <li
+                  key={t.id}
+                  className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50/60 px-2.5 py-2 text-xs"
+                >
+                  <span className="text-gray-700">#{t.id}</span>
+                  <span className="text-2xs text-gray-500">
+                    有效期至 {t.expiresAt.slice(0, 16).replace('T', ' ')}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={tokenBusy === t.id}
+                    onClick={() => void revokeToken(t.id)}
+                    className="ml-auto shrink-0 rounded-md border border-gray-300 bg-surface px-2.5 py-1 text-xs text-gray-700 hover:border-critical-line hover:text-critical disabled:opacity-50"
+                  >
+                    {tokenBusy === t.id ? '作废中…' : '作废'}
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         ) : null}
 

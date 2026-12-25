@@ -52,6 +52,7 @@ import {
   hospitalName,
   loadHospitalCatalog,
   logout,
+  rescheduleBooking,
   shortDate,
   updateProfile,
   type BackendFailure,
@@ -106,6 +107,11 @@ export default function MinePage() {
   const [submittingBookingId, setSubmittingBookingId] = useState<number | null>(null);
   const [evaluationErrors, setEvaluationErrors] = useState<Record<number, string>>({});
   const [evaluationNotice, setEvaluationNotice] = useState<string | null>(null);
+  const [reschedulingId, setReschedulingId] = useState<number | null>(null);
+  const [rescheduleTime, setRescheduleTime] = useState('');
+  const [rescheduleBusy, setRescheduleBusy] = useState(false);
+  const [rescheduleError, setRescheduleError] = useState<string | null>(null);
+  const [rescheduleNotice, setRescheduleNotice] = useState<string | null>(null);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [profileEditing, setProfileEditing] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
@@ -144,6 +150,30 @@ export default function MinePage() {
       evaluations: evaluationsRes.ok ? evaluationsRes.data : [],
     });
   }, []);
+
+  const submitReschedule = async (bookingId: number) => {
+    setRescheduleError(null);
+    setRescheduleNotice(null);
+    if (!rescheduleTime) {
+      setRescheduleError('请选择新的就诊时间');
+      return;
+    }
+    const visitTime = rescheduleTime.length === 16 ? `${rescheduleTime}:00` : rescheduleTime;
+    setRescheduleBusy(true);
+    const r = await rescheduleBooking(bookingId, { visitTime });
+    setRescheduleBusy(false);
+    if (!r.ok) {
+      setRescheduleError(failureMessage(r.failure));
+      return;
+    }
+    setVisit((v) => ({
+      ...v,
+      bookings: v.bookings.map((b) => (b.id === bookingId ? r.data : b)),
+    }));
+    setReschedulingId(null);
+    setRescheduleTime('');
+    setRescheduleNotice('改约成功，请按新的时间到院。');
+  };
 
   const submitEvaluation = async (bookingId: number) => {
     const draft = drafts[bookingId] ?? { rating: 0, content: '' };
@@ -559,13 +589,20 @@ export default function MinePage() {
                     </Callout>
                   </div>
                 ) : null}
-                {visit.error ? (
-                  <div className="border-b border-gray-100 p-3">
-                    <Callout tone="neutral" dense title="部分数据没取到">
-                      {visit.error}
-                    </Callout>
-                  </div>
-                ) : null}
+                 {visit.error ? (
+                   <div className="border-b border-gray-100 p-3">
+                     <Callout tone="neutral" dense title="部分数据没取到">
+                       {visit.error}
+                     </Callout>
+                   </div>
+                 ) : null}
+                 {rescheduleNotice ? (
+                   <div className="border-b border-gray-100 p-3">
+                     <Callout tone="neutral" dense>
+                       {rescheduleNotice}
+                     </Callout>
+                   </div>
+                 ) : null}
                 {visit.bookings.map((b) => {
                   const evaluation = visit.evaluations.find((e) => e.bookingId === b.id);
                   const canEvaluate = b.status !== 'CANCELLED' && !evaluation;
@@ -597,6 +634,63 @@ export default function MinePage() {
                           {(b.visitTime ?? '').slice(0, 16).replace('T', ' ')}
                         </span>
                       </div>
+
+                      {b.status === 'CREATED' || b.status === 'CONFIRMED' ? (
+                        <div className="mt-2">
+                          {reschedulingId === b.id ? (
+                            <div className="rounded-xl border border-gray-200 bg-gray-50/60 p-2.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <label className="text-2xs text-gray-600">
+                                  新的就诊时间
+                                  <input
+                                    type="datetime-local"
+                                    aria-label="新的就诊时间"
+                                    value={rescheduleTime}
+                                    onChange={(e) => setRescheduleTime(e.target.value)}
+                                    className="ml-1 h-8 rounded-lg border border-gray-200 bg-surface px-2 text-xs text-gray-900 outline-none focus:border-brand-400"
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  disabled={rescheduleBusy}
+                                  onClick={() => void submitReschedule(b.id)}
+                                  className="h-8 rounded-lg bg-action px-3 text-xs font-medium text-white disabled:opacity-50"
+                                >
+                                  {rescheduleBusy ? '提交中…' : '确认改约'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={rescheduleBusy}
+                                  onClick={() => {
+                                    setReschedulingId(null);
+                                    setRescheduleError(null);
+                                  }}
+                                  className="h-8 rounded-lg border border-gray-300 bg-surface px-3 text-xs text-gray-700"
+                                >
+                                  取消
+                                </button>
+                              </div>
+                              {rescheduleError ? (
+                                <p className="mt-1.5 text-2xs text-critical">{rescheduleError}</p>
+                              ) : null}
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReschedulingId(b.id);
+                                setRescheduleError(null);
+                                setRescheduleNotice(null);
+                                const start = (b.visitTime ?? '').slice(0, 16);
+                                setRescheduleTime(start);
+                              }}
+                              className="h-7 rounded-lg border border-gray-300 bg-surface px-2.5 text-xs text-gray-700 hover:border-brand-300"
+                            >
+                              改约
+                            </button>
+                          )}
+                        </div>
+                      ) : null}
 
                       {evaluation ? (
                         <div className="mt-2 rounded-xl border border-brand-200 bg-brand-50/60 px-3 py-2">

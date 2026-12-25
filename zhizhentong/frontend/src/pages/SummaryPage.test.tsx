@@ -22,6 +22,8 @@ beforeEach(() => {
     },
   });
   vi.spyOn(api, 'loadHospitalCatalog').mockResolvedValue({ ok: true, data: [] });
+  vi.spyOn(api, 'getPatientBriefTokens').mockResolvedValue({ ok: true, data: [] });
+  vi.spyOn(api, 'revokePatientBriefToken').mockResolvedValue({ ok: true, data: null });
   vi.spyOn(api, 'issuePatientBriefToken').mockResolvedValue({
     ok: true,
     data: {
@@ -59,5 +61,37 @@ describe('SummaryPage', () => {
 
     const linkInput = screen.getByLabelText('医生分享链接') as HTMLInputElement;
     expect(linkInput.value).toBe(`${window.location.origin}/doctor/brief?token=tok-abc-123`);
+  });
+
+  it('列出有效的一次性分享码，点击作废后调用删除接口并刷新列表', async () => {
+    vi.spyOn(api, 'getPatientBriefTokens')
+      .mockResolvedValueOnce({
+        ok: true,
+        data: [
+          {
+            id: 9,
+            bookingId: null,
+            expiresAt: '2026-12-26T12:00:00',
+            createdAt: '2026-12-25T12:00:00',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ ok: true, data: [] });
+
+    render(
+      <MemoryRouter>
+        <SummaryPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('有效的一次性分享码')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '作废' }));
+
+    await waitFor(() => {
+      expect(api.revokePatientBriefToken).toHaveBeenCalledWith(9);
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('有效的一次性分享码')).toBeNull();
+    });
   });
 });

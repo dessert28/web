@@ -5,6 +5,7 @@ import com.zhidao.adapter.HospitalAdapter;
 import com.zhidao.adapter.HospitalAdapterRegistry;
 import com.zhidao.common.BizException;
 import com.zhidao.dto.BookingRequest;
+import com.zhidao.dto.RescheduleRequest;
 import com.zhidao.entity.BookingOrder;
 import com.zhidao.mapper.BookingOrderMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -299,6 +300,58 @@ class BookingConcurrencyTest {
                                 new BookingRequest(HospitalAdapterRegistry.DEMO_CODE, DEPT, visitTime, null)))
                 .as("余量耗尽后再约必须被拒")
                 .isInstanceOf(BizException.class);
+    }
+
+    @Test
+    @DisplayName("改约：换到另一个可用时段，更新本地单时间与院方单号，旧单被取消")
+    void rescheduleMovesBooking() {
+        BookingOrder created = bookingService.create(1L,
+                new BookingRequest(HospitalAdapterRegistry.DEMO_CODE, DEPT, visitTime, null));
+        assertThat(created.getDoctorId()).as("不传 doctorId 时自动归属本科室启用医生").isNotNull();
+        assertThat(created.getVersion()).isZero();
+
+        LocalDateTime target = neighbourTime;
+        if (remainingAt(target) <= 0) {
+            target = bookingService.querySlots(HospitalAdapterRegistry.DEMO_CODE, DEPT, visitTime.toLocalDate())
+                    .stream().map(HospitalAdapter.Slot::visitTime)
+                    .filter(t -> !t.equals(visitTime))
+                    .findFirst().orElseThrow(() -> new AssertionError("前置条件：应有另一个可约时段"));
+        }
+        String oldExternal = created.getExternalOrderNo();
+        BookingOrder moved = bookingService.reschedule(1L, created.getId(),
+                new RescheduleRequest(target, null));
+        assertThat(moved.getVisitTime()).isEqualTo(target);
+        assertThat(moved.getExternalOrderNo()).isNotEqualTo(oldExternal);
+        assertThat(moved.getStatus()).isEqualTo(BookingOrder.STATUS_CREATED);
+    }
+
+    @Test
+    @DisplayName("乐观锁：同一版本并发更新只成功一次，后到者 updateById 影响 0 行（服务层转 40905）")
+    void optimisticLockRejectsStaleUpdate() {
+        BookingOrder created = bookingService.create(1L,
+                new BookingRequest(HospitalAdapterRegistry.DEMO_CODE, DEPT, visitTime, null));
+        BookingOrder copy1 = bookingMapper.selectById(created.getId());
+        BookingOrder copy2 = bookingMapper.selectById(created.getId());
+        assertThat(copy1.getVersion()).isZero();
+        assertThat(copy2.getVersion()).isZero();
+
+        copy1.setRemark("先改");
+        assertThat(bookingMapper.updateById(copy1)).isEqualTo(1);
+        assertThat(copy1.getVersion()).isEqualTo(1);
+
+        copy2.setRemark("后改");
+        assertThat(bookingMapper.updateById(copy2)).as("@Version 条件不匹配，影响 0 行").isZero();
+        BookingOrder latest = bookingMapper.selectById(created.getId());
+        assertThat(latest.getRemark()).isEqualTo("先改");
+        assertThat(latest.getVersion()).isEqualTo(1);
+
+        // 已取消/已完成的单不能改约
+        bookingService.changeStatus(1L, created.getId(), BookingOrder.STATUS_CANCELLED);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        bookingService.reschedule(1L, created.getId(),
+                                new RescheduleRequest(neighbourTime, null)))
+                .isInstanceOf(BizException.class)
+                .extracting("code").isEqualTo(40901);
     }
 
     @Test
