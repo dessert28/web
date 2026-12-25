@@ -89,6 +89,11 @@ zhidao:
       app-secret: ${ZHIDAO_HOSPITAL_APP_SECRET:zhidao-sim-secret}
     sim:
       timeout-delay-ms: ${ZHIDAO_HOSPITAL_SIM_TIMEOUT_MS:5000}
+  # MCP stdio 院方工具服务（默认 inproc；stdio 需显式配置启动命令）
+  mcp:
+    transport: ${ZHIDAO_MCP_TRANSPORT:inproc}
+    command: ${ZHIDAO_MCP_COMMAND:java}
+    args: ${ZHIDAO_MCP_ARGS:}
   # 文本向量化：未配置 EMBEDDING_API_KEY 时自动回退本地 FNV-1a 512 维哈希
   embedding:
     api-key: ${EMBEDDING_API_KEY:}

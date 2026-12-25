@@ -19,6 +19,7 @@
     "e2e:multiturn": "tsx scripts/e2e-multiturn.ts",
     "e2e:regressions": "tsx scripts/e2e-regressions.ts",
     "verify:all": "tsx scripts/verify-all.ts",
+    "verify:mcp": "tsx scripts/verify-mcp.ts",
     "lint": "eslint . --ext .ts,.tsx",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\""
   },
