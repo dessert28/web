@@ -31,7 +31,11 @@ import {
 } from '../lib/health/reports';
 import { interpretReport, hasInterpretation, type ReportInterpretation } from '../lib/health/interpret';
 import type { TermHit } from '../lib/health/glossary';
-import { fetchAiTerms } from '../lib/health/interpret-ai';
+import {
+  fetchReportInterpretation,
+  type FollowUpReminderDraft,
+  type ReportSource,
+} from '../lib/health/interpret-ai';
 import {
   parseLabValues,
   summarizeLabValues,
@@ -339,8 +343,19 @@ function TermNotes({ interp, record }: { interp: ReportInterpretation; record: M
   const [ai, setAi] = useState<{
     state: 'idle' | 'loading' | 'done' | 'failed';
     terms: TermHit[];
+    sources: ReportSource[];
+    reminderDraft: FollowUpReminderDraft | null;
+    caveat: string;
+    termsUnavailable: { reason: string; message: string } | null;
     message?: string;
-  }>({ state: 'idle', terms: [] });
+  }>({
+    state: 'idle',
+    terms: [],
+    sources: [],
+    reminderDraft: null,
+    caveat: '',
+    termsUnavailable: null,
+  });
 
   const terms = useMemo(() => {
     // AI 补的词排在后面：内置词库是核对过的，先看它
@@ -349,15 +364,30 @@ function TermNotes({ interp, record }: { interp: ReportInterpretation; record: M
   }, [interp.terms, ai.terms]);
 
   async function askAi() {
-    setAi({ state: 'loading', terms: ai.terms });
-    const r = await fetchAiTerms(
+    setAi((prev) => ({ ...prev, state: 'loading' }));
+    const r = await fetchReportInterpretation(
       record.ocrText ?? '',
       terms.map((t) => t.term),
+      { fileName: record.fileName },
     );
     if (r.ok) {
-      setAi({ state: 'done', terms: [...ai.terms, ...r.terms] });
+      setAi({
+        state: 'done',
+        terms: r.terms,
+        sources: r.sources,
+        reminderDraft: r.reminderDraft,
+        caveat: r.caveat,
+        termsUnavailable: r.termsUnavailable,
+        message: undefined,
+      });
     } else {
-      setAi({ state: 'failed', terms: ai.terms, message: r.message });
+      setAi((prev) => ({
+        ...prev,
+        state: 'failed',
+        terms: prev.terms,
+        termsUnavailable: r.termsUnavailable,
+        message: r.message,
+      }));
     }
   }
 
@@ -396,15 +426,57 @@ function TermNotes({ interp, record }: { interp: ReportInterpretation; record: M
             'disabled:cursor-wait disabled:opacity-60'
           }
         >
-          {ai.state === 'loading' ? '补充中…' : '让 AI 补充没收录的术语'}
+          {ai.state === 'loading' ? '解读中…' : 'AI 补充术语与依据'}
         </button>
         {ai.state === 'failed' && ai.message ? (
           <span className="text-2xs text-gray-400">{ai.message}</span>
         ) : null}
-        {ai.state === 'done' && ai.terms.length === 0 ? (
+        {ai.state === 'done' && ai.terms.length === 0 && !ai.termsUnavailable ? (
           <span className="text-2xs text-gray-400">没有补出新的术语</span>
         ) : null}
+        {ai.termsUnavailable ? (
+          <span className="text-2xs text-gray-400">{ai.termsUnavailable.message}</span>
+        ) : null}
       </div>
+
+      {ai.state === 'done' ? (
+        <div className="mt-2 space-y-2">
+          <details className="rounded-lg border border-gray-200 bg-surface/60 px-2.5 py-2">
+            <summary className="cursor-pointer text-2xs font-medium text-gray-500">
+              依据（{ai.sources.length} 条）
+            </summary>
+            {ai.sources.length > 0 ? (
+              <ul className="mt-1.5 space-y-1.5">
+                {ai.sources.map((s, i) => (
+                  <li key={`${s.docId}-${i}`} className="text-xs leading-relaxed text-gray-600">
+                    <div className="flex flex-wrap items-baseline gap-1.5">
+                      <span className="font-medium text-gray-700">{s.title}</span>
+                      <span className="text-3xs text-gray-400">{s.docId}</span>
+                    </div>
+                    <p className="mt-0.5">{s.snippet}</p>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-xs text-gray-400">知识库里没有找到直接相关的依据条目。</p>
+            )}
+          </details>
+
+          {ai.reminderDraft?.shouldRemind ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-2.5 py-2">
+              <div className="text-xs font-medium text-amber-900">复查提醒草稿</div>
+              <p className="mt-0.5 text-xs leading-relaxed text-amber-900">{ai.reminderDraft.title}</p>
+              <p className="mt-0.5 text-2xs leading-relaxed text-amber-800">{ai.reminderDraft.detail}</p>
+              <p className="mt-0.5 text-2xs leading-relaxed text-amber-800">{ai.reminderDraft.dueHint}</p>
+              <p className="mt-0.5 text-2xs text-amber-700">仅展示草稿，不会自动创建提醒。</p>
+            </div>
+          ) : null}
+
+          {ai.caveat ? (
+            <p className="text-2xs leading-relaxed text-gray-400">{ai.caveat}</p>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* 脚注常驻：它是这块内容的性质说明，不能折 */}
       <p className="mt-2 text-2xs leading-relaxed text-gray-400">{interp.caveat}</p>
