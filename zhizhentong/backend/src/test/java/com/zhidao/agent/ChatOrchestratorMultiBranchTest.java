@@ -81,8 +81,10 @@ class ChatOrchestratorMultiBranchTest {
                 redFlag, new ChatRules(), supervisor, triage, retrieval,
                 new ReviewerAgent(),
                 new SchedulerAgent(new SchedulerIntentParser(),
-                        new com.zhidao.adapter.HospitalAdapterRegistry(),
-                        org.mockito.Mockito.mock(com.zhidao.service.BookingService.class)),
+                        new com.zhidao.service.InProcHospitalToolClient(
+                                new com.zhidao.adapter.HospitalAdapterRegistry(),
+                                org.mockito.Mockito.mock(com.zhidao.service.BookingService.class),
+                                org.mockito.Mockito.mock(com.zhidao.security.JwtUtil.class))),
                 new LlmAgentAdapter(new ChatClientFactory(llmConfig), llmConfig, new ObjectMapper()));
     }
 

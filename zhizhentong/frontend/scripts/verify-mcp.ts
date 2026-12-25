@@ -1,6 +1,6 @@
 /* 手工 MCP stdio 握手验证脚本：启动 Java McpStdioMain 或由 MCP_CMD/MCP_ARGS 指定命令。 */
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -18,9 +18,15 @@ function assert(cond: unknown, msg: string): asserts cond {
 async function main() {
   const backend = resolve(import.meta.dirname, '../../backend');
   const java = process.env.JAVA_BIN || 'java';
+  const cpFile = resolve(backend, 'target/cp.txt');
   const cpParts = [resolve(backend, 'target/classes')];
-  const deps = resolve(backend, 'target/dependency');
-  if (existsSync(deps)) cpParts.push(resolve(deps, '*'));
+  if (existsSync(cpFile)) {
+    const deps = readFileSync(cpFile, 'utf8').trim().replace(/^target\/classes;/, '');
+    if (deps) cpParts.push(deps);
+  } else {
+    const deps = resolve(backend, 'target/dependency');
+    if (existsSync(deps)) cpParts.push(resolve(deps, '*'));
+  }
   const cmd = process.env.MCP_CMD || java;
   const args = process.env.MCP_ARGS
     ? process.env.MCP_ARGS.split(/\s+/)

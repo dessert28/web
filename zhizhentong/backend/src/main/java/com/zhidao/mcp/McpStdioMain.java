@@ -25,6 +25,10 @@ public final class McpStdioMain {
         System.setOut(System.err);
         ConfigurableApplicationContext ctx = new SpringApplicationBuilder(ZhidaoApplication.class)
                 .web(WebApplicationType.NONE)
+                .properties(
+                        "spring.autoconfigure.exclude="
+                                + "com.github.xiaoymin.knife4j.spring.configuration.Knife4jAutoConfiguration,"
+                                + "com.github.xiaoymin.knife4j.spring.configuration.insight.Knife4jInsightAutoConfiguration")
                 .logStartupInfo(false)
                 .bannerMode(org.springframework.boot.Banner.Mode.OFF)
                 .run(args);
@@ -38,5 +42,6 @@ public final class McpStdioMain {
         } finally {
             ctx.close();
         }
+        System.exit(0);
     }
 }
