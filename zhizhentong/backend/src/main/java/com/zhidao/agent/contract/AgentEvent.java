@@ -48,6 +48,8 @@ public class AgentEvent {
     /* clarify */
     private List<String> missing;
     private String question;
+    /** clarify 的快捷选项（字符串列表）或 booking_alternatives 的备选方案对象 */
+    private Object options;
 
     /* department_card / timeline_card */
     private List<Map<String, Object>> departments;

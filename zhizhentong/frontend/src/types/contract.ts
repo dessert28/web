@@ -192,6 +192,15 @@ export interface BookingPreview {
   holdExpiresAt: string;
 }
 
+export interface BookingAlternative {
+  hospitalCode: string;
+  hospital: string;
+  department: string;
+  slot: string;
+  doctor: string | null;
+  reason: string;
+}
+
 export interface SchedulerPayload {
   action: 'preview_booking' | 'query' | 'timeline' | 'cancel';
   preview: BookingPreview | null;

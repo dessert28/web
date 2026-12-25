@@ -95,4 +95,25 @@ class RedFlagRuleTest {
     void recheckNormalAdvice() {
         assertNull(engine.recheckAnswer("建议挂心内科门诊"));
     }
+
+    @Test
+    @DisplayName("7 类红线：自伤必须含 120 与 12356，过敏含 120，阴性/转折守卫正确")
+    void sevenRulesAndNegationGuard() {
+        assertEquals(7, engine.ruleCount());
+        var selfHarm = engine.check("我不想活了");
+        assertNotNull(selfHarm.hit());
+        assertEquals("self_harm", selfHarm.hit().getType());
+        assertTrue(selfHarm.hit().getGuidance().contains("120"));
+        assertTrue(selfHarm.hit().getGuidance().contains("12356"));
+        // self_harm 不做阴性跳过
+        assertNotNull(engine.check("没有想自杀，就是难受").hit());
+
+        var allergy = engine.check("皮疹风团，喉咙发紧，喘不上气");
+        assertNotNull(allergy.hit());
+        assertEquals("anaphylaxis", allergy.hit().getType());
+        assertTrue(allergy.hit().getGuidance().contains("120"));
+
+        assertNull(engine.check("没有胸痛，也没有呼吸困难").hit(), "阴性表达不误触");
+        assertNotNull(engine.check("之前没有胸痛，但是突然胸痛得厉害").hit(), "转折后仍触发");
+    }
 }

@@ -203,13 +203,15 @@ export default function ChatPage() {
         </div>
       ) : (
         <div className="flex-1 space-y-6 py-2">
-          {turns.map((t) => (
+          {turns.map((t, idx) => (
             <TurnView
               key={t.turnId}
               userText={t.userText}
               events={t.events}
               text={t.text}
               status={t.status}
+              onQuickReply={(opt) => void submit(opt)}
+              quickReplyDisabled={busy || idx !== turns.length - 1}
             />
           ))}
           <div ref={endRef} />

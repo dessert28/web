@@ -24,6 +24,7 @@
 
 import { parseExamOrder, type ParsedExam } from './order-parse';
 import { redact } from '../privacy/redact';
+import type { HospitalCatalogEntry } from '../api';
 
 /** 这份材料是既往病历，还是医生开的检查单 */
 export type RecordKind = 'record' | 'examOrder';
@@ -65,6 +66,28 @@ export interface ExtractionDraft {
    * 把它当检查项目存下来，到院页会凭空多出一站。
    */
   examItems: ParsedExam[];
+  /** 从脱敏文本中识别到的医院/院区（显式 `医院：` / `院区：` 标签） */
+  detectedHospital?: string | null;
+  /** 从脱敏文本中识别到的科室（显式 `科室：` 标签） */
+  detectedDepartment?: string | null;
+}
+
+export interface UploadMetaCurrent {
+  hospitalCode: string;
+  department: string;
+}
+
+export interface UploadMetaConflict {
+  /** 与正文中识别到的院区一致的目录编码（与当前所选不同时有值） */
+  suggestedHospitalCode: string | null;
+  /** 建议院区的展示名 */
+  suggestedHospitalName: string | null;
+  /** 与正文中识别到的科室一致的科室名（与当前填写不同时有值） */
+  suggestedDepartment: string | null;
+  /** 正文中识别到的院区原始文本 */
+  detectedHospital: string | null;
+  /** 正文中识别到的科室原始文本 */
+  detectedDepartment: string | null;
 }
 
 /**
@@ -75,7 +98,7 @@ export interface ExtractionDraft {
  */
 export function extractDraft(rawText: string, meta: ExtractMeta = {}): ExtractionDraft {
   const kind = meta.kind ?? 'record';
-  // 摘要必须基于脱敏文本；调用方传了就直接用，省一次全文扫描
+  // 摘要和元信息必须基于脱敏文本；调用方传了就直接用，省一次全文扫描
   const safeText = meta.redactedText ?? redact(rawText).text;
 
   return {
@@ -88,6 +111,178 @@ export function extractDraft(rawText: string, meta: ExtractMeta = {}): Extractio
      * 与改造前的 `uploadRecord` 行为保持一致。
      */
     examItems: kind === 'examOrder' ? parseExamOrder(rawText) : [],
+    detectedHospital: extractDetectedHospital(safeText),
+    detectedDepartment: extractDetectedDepartment(safeText),
+  };
+}
+
+const HOSPITAL_LABEL_RE = /(?:^|[\s，,；;。])(?:就诊)?医院(?:名称)?\s*[：:][ \t]*([^\r\n，,；;。]*)/;
+const CAMPUS_LABEL_RE = /(?:^|[\s，,；;。])(?:就诊)?院区\s*[：:][ \t]*([^\r\n，,；;。]*)/;
+const DEPARTMENT_LABEL_RE = /(?:^|[\s，,；;。])(?:就诊)?科室\s*[：:][ \t]*([^\r\n，,；;。]*)/;
+
+function extractLabelledField(safeText: string, labelPattern: RegExp): string | null {
+  const m = labelPattern.exec(safeText);
+  if (!m) return null;
+  let value = (m[1] ?? '').trim();
+  // 同一行可能连续写多个字段（如「医院：浙大二院（滨江院区） 科室：内分泌科」）
+  const nextLabel = /(?:^|\s+)[\u4e00-\u9fa5A-Za-z]{1,8}\s*[：:]/.exec(value);
+  if (nextLabel) {
+    value = value.slice(0, nextLabel.index).trim();
+  }
+  value = value.replace(/[，,；;。]+$/, '').trim();
+  return value || null;
+}
+
+function extractDetectedHospital(safeText: string): string | null {
+  const hospital = extractLabelledField(safeText, HOSPITAL_LABEL_RE);
+  const campus = extractLabelledField(safeText, CAMPUS_LABEL_RE);
+  if (hospital && campus) {
+    return hospital.includes(campus) ? hospital : `${hospital}（${campus}）`;
+  }
+  return hospital ?? campus;
+}
+
+function extractDetectedDepartment(safeText: string): string | null {
+  return extractLabelledField(safeText, DEPARTMENT_LABEL_RE);
+}
+
+function normalizeHospitalText(s: string): string {
+  return s
+    .replace(/[（(]演示[)）]/g, '')
+    .replace(/[\s（）()【】[\]·\-_]/g, '')
+    .trim();
+}
+
+function extractCampusKeywords(name: string): string[] {
+  const keywords: string[] = [];
+  const clean = name.replace(/[（(]演示[)）]/g, '');
+  for (const m of clean.matchAll(/[（(]([^）)]+)[）)]/g)) {
+    const inner = m[1]!.trim();
+    if (!inner) continue;
+    keywords.push(inner);
+    const stem = inner.replace(/(?:院区|分院|本部)$/, '').trim();
+    if (stem.length >= 2) keywords.push(stem);
+  }
+  for (const m of clean.matchAll(/([\u4e00-\u9fa5A-Za-z0-9]{2,8})(?:院区|分院)/g)) {
+    const full = m[0]!;
+    const stem = m[1]!;
+    keywords.push(full);
+    if (stem.length >= 2) keywords.push(stem);
+  }
+  return [...new Set(keywords)];
+}
+
+function subsequenceOverlap(query: string, target: string): number {
+  let i = 0;
+  let count = 0;
+  for (const ch of query) {
+    const idx = target.indexOf(ch, i);
+    if (idx !== -1) {
+      count++;
+      i = idx + 1;
+    }
+  }
+  return count;
+}
+
+function matchHospital(
+  detected: string,
+  hospitals: readonly HospitalCatalogEntry[],
+): HospitalCatalogEntry | null {
+  const normDet = normalizeHospitalText(detected);
+  if (!normDet) return null;
+
+  let best: HospitalCatalogEntry | null = null;
+  let bestScore = 0;
+  let tied = false;
+
+  for (const h of hospitals) {
+    const normH = normalizeHospitalText(h.name);
+    if (!normH) continue;
+
+    let baseScore = 0;
+    if (normDet === normH) {
+      baseScore = 100;
+    } else {
+      if (normDet.length >= 2 && (normH.includes(normDet) || normDet.includes(normH))) {
+        baseScore = Math.max(baseScore, 50);
+      }
+      if (h.code.length >= 3 && detected.toUpperCase().includes(h.code.toUpperCase())) {
+        baseScore = Math.max(baseScore, 60);
+      }
+      for (const kw of extractCampusKeywords(h.name)) {
+        if (normDet.includes(kw)) {
+          baseScore = Math.max(baseScore, 60 + kw.length);
+        }
+      }
+    }
+
+    if (baseScore === 0) continue;
+
+    const score = baseScore * 100 + subsequenceOverlap(normDet, normH);
+    if (score > bestScore) {
+      best = h;
+      bestScore = score;
+      tied = false;
+    } else if (score === bestScore) {
+      tied = true;
+    }
+  }
+
+  return tied ? null : best;
+}
+
+function resolveCanonicalDepartment(
+  detectedDept: string,
+  targetHospital: HospitalCatalogEntry | undefined,
+): string {
+  const clean = detectedDept.trim();
+  if (!targetHospital) return clean;
+
+  const exact = targetHospital.departments.find((d) => d.trim() === clean);
+  if (exact) return exact;
+
+  const matched = targetHospital.departments.find(
+    (d) => clean.includes(d) || d.includes(clean),
+  );
+  return matched ?? clean;
+}
+
+/**
+ * 对比病历正文抽出的院区/科室与患者当前在表单里选择的值。
+ *
+ * <p>纯函数，不自动覆盖任何状态：只返回建议修正值，由界面展示温和提示条，
+ * 供患者点击「一键修正」或保留手动选择。
+ */
+export function detectUploadMetaConflict(
+  draft: Pick<ExtractionDraft, 'detectedHospital' | 'detectedDepartment'>,
+  current: UploadMetaCurrent,
+  hospitals: readonly HospitalCatalogEntry[],
+): UploadMetaConflict | null {
+  const detectedHospital = draft.detectedHospital?.trim() || null;
+  const detectedDepartment = draft.detectedDepartment?.trim() || null;
+
+  const matchedHospital = detectedHospital ? matchHospital(detectedHospital, hospitals) : null;
+  const suggestedHospitalCode =
+    matchedHospital && matchedHospital.code !== current.hospitalCode ? matchedHospital.code : null;
+  const suggestedHospitalName = suggestedHospitalCode ? matchedHospital!.name : null;
+
+  const targetHospital =
+    matchedHospital ?? hospitals.find((h) => h.code === current.hospitalCode);
+  const canonicalDept = detectedDepartment
+    ? resolveCanonicalDepartment(detectedDepartment, targetHospital)
+    : null;
+  const suggestedDepartment =
+    canonicalDept && canonicalDept !== current.department.trim() ? canonicalDept : null;
+
+  if (!suggestedHospitalCode && !suggestedDepartment) return null;
+
+  return {
+    suggestedHospitalCode,
+    suggestedHospitalName,
+    suggestedDepartment,
+    detectedHospital,
+    detectedDepartment,
   };
 }
 

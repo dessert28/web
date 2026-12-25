@@ -7,18 +7,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * 红线规则引擎 —— 逐条对照 frontend/server/agents/rules/red-flag.ts。
- *
- * <p>纯正则、零 LLM、零外部依赖。命中即短路：胸痛/卒中/呼吸困难/意识改变/大出血
- * 直接输出紧急指引并终止本轮。这是 Reviewer safety 维度的前置防线，
- * 也是"AI 安全与可控性"最硬的证据 —— 不能赌模型是否配合，所以用确定性规则。
- *
- * <p>正则与 TS 版逐字一致（Java 与 JS 的正则语法在这些表达式上兼容），
- * guidance 文案逐字一致，保证迁移后行为完全对齐。
- */
+/** 红线规则引擎（7 类，确定性规则）：子句级阴性守卫 + 转折词例外；self_harm 不做阴性忽略。 */
 @Slf4j
 @Component
 public class RedFlagRule {
@@ -26,6 +18,11 @@ public class RedFlagRule {
     private record Rule(String type, List<Pattern> patterns, String guidance) {}
 
     private static final List<Rule> RULES = List.of(
+            new Rule("self_harm", List.of(
+                    Pattern.compile("(?:想|打算|准备|试图|想要|想去).{0,4}(?:自杀|自残|自伤|轻生|结束生命|跳楼|割腕|吞药|上吊|伤害自己)"),
+                    Pattern.compile("(?:不想活了|活不下去|活着没意思|去死算了|生无可恋)")
+            ), "你现在可能正处于非常痛苦的时刻，请不要独自承受。请立即拨打 120 或全国心理援助热线 12356（或希望 24 热线 400-161-9995），并立刻联系身边可信任的亲友陪同到医院急诊或心理危机干预中心求助。"),
+
             new Rule("chest_pain", List.of(
                     Pattern.compile("胸(口|部|前区|骨后)?(疼|痛|闷|压|堵)"),
                     Pattern.compile("心(口窝|前区)(疼|痛|闷)"),
@@ -44,6 +41,12 @@ public class RedFlagRule {
                     Pattern.compile("(突然).{0,6}(看不见|失明|视物)")
             ), "这些是卒中（中风）的典型表现，抢救有黄金时间窗。请立即拨打 120，"
                     + "告知接线员\"怀疑卒中\"及最后一次正常的时间。不要让患者自行服药或进食。"),
+
+            new Rule("anaphylaxis", List.of(
+                    Pattern.compile("(?:过敏性休克|喉头水肿|喉咙发紧|咽喉肿胀)"),
+                    Pattern.compile("(?:面部|嘴唇|眼皮|舌头).{0,6}(?:迅速|明显)?肿胀.{0,12}(?:喘|呼吸|发紧|皮疹|过敏)"),
+                    Pattern.compile("(?:皮疹|风团|过敏).{0,12}(?:喉咙发紧|声音嘶哑|呼吸困难|喘不上)")
+            ), "这可能是急性严重过敏反应或喉头水肿，有气道阻塞风险。请立即拨打 120 或就近急诊就医，不要等待症状自行消退；若手边有医生开具的肾上腺素自动注射笔请立即按医嘱使用。"),
 
             new Rule("dyspnea", List.of(
                     Pattern.compile("(喘不(上|过)|呼吸(困难|急促|费劲)|气(短|促|不够用))"),
@@ -67,12 +70,12 @@ public class RedFlagRule {
                     + "呕血或黑便提示消化道出血，请保持禁食禁水并尽快就医。")
     );
 
+    private static final Pattern CLAUSE_SPLIT = Pattern.compile("[。！？；，,\\n]");
+    private static final Pattern NEG = Pattern.compile("(?:无明显|没有明显|并无|未见|暂无|不伴|无|没有|否认|排除)");
+    private static final Pattern PIVOT = Pattern.compile("(?:但|但是|却|反而|突然|现在|目前|刚才|出现|伴有|伴随|剧烈|加重)");
+
     public record RedFlagResult(RedFlag hit, List<String> matchedTypes) {}
 
-    /**
-     * 管理端配置的规则服务（可选）：Spring 运行时注入；纯单元测试直接 new 时为 null，
-     * 回退到代码内默认 {@link #RULES}，保证规则行为与迁移前一致。
-     */
     private GuidanceRuleService guidanceRuleService;
 
     @Autowired(required = false)
@@ -80,11 +83,9 @@ public class RedFlagRule {
         this.guidanceRuleService = guidanceRuleService;
     }
 
-    /** 当前生效规则：优先读取管理端配置的数据库快照，空则回退代码默认 */
     private List<Rule> effectiveRules() {
         if (guidanceRuleService != null) {
-            List<GuidanceRuleService.RedRule> configured =
-                    guidanceRuleService.snapshot().redFlags();
+            List<GuidanceRuleService.RedRule> configured = guidanceRuleService.snapshot().redFlags();
             if (!configured.isEmpty()) {
                 return configured.stream()
                         .map(r -> new Rule(r.code(), r.patterns(), r.guidance()))
@@ -94,17 +95,33 @@ public class RedFlagRule {
         return RULES;
     }
 
-    /** 执行红线检查 —— 优先使用管理端配置的规则；未配置时走代码默认 */
+    private static boolean matchesSomaticClause(String clause, Pattern pattern) {
+        Matcher m = pattern.matcher(clause);
+        if (!m.find()) return false;
+        String before = clause.substring(0, m.start());
+        Matcher nm = NEG.matcher(before);
+        int lastNegEnd = -1;
+        while (nm.find()) lastNegEnd = nm.end();
+        if (lastNegEnd == -1) return true;
+        return PIVOT.matcher(before.substring(lastNegEnd)).find();
+    }
+
     public RedFlagResult check(String text) {
+        String safe = text == null ? "" : text;
         List<String> matched = new ArrayList<>();
         RedFlag hit = null;
+        List<String> clauses = new ArrayList<>();
+        for (String c : CLAUSE_SPLIT.split(safe)) if (!c.isEmpty()) clauses.add(c);
         for (Rule rule : effectiveRules()) {
             if (matched.contains(rule.type())) continue;
-            boolean any = false;
-            for (Pattern p : rule.patterns()) {
-                if (p.matcher(text).find()) { any = true; break; }
+            boolean isMatch;
+            if ("self_harm".equals(rule.type())) {
+                isMatch = rule.patterns().stream().anyMatch(p -> p.matcher(safe).find());
+            } else {
+                isMatch = rule.patterns().stream().anyMatch(p ->
+                        clauses.stream().anyMatch(c -> matchesSomaticClause(c, p)));
             }
-            if (any) {
+            if (isMatch) {
                 matched.add(rule.type());
                 if (hit == null) hit = RedFlag.builder().type(rule.type()).guidance(rule.guidance()).build();
             }
@@ -112,7 +129,6 @@ public class RedFlagRule {
         return new RedFlagResult(hit, matched);
     }
 
-    /** 供 Reviewer 复检：答案里出现急症词也要追加提示 */
     public RedFlag recheckAnswer(String answer) {
         return check(answer).hit();
     }

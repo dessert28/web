@@ -46,7 +46,7 @@ import { CancelBookingButton } from '../components/CancelBookingButton';
 import { ReportSection } from '../components/ReportSection';
 import { PrivacySection } from '../components/PrivacySection';
 import { detectDuplicateExams } from '../lib/exam/duplicate';
-import type { ExtractionDraft } from '../lib/exam/extract';
+import { detectUploadMetaConflict, type ExtractionDraft } from '../lib/exam/extract';
 import { confirmUpload, prepareUpload } from '../lib/db/upload';
 import { ExtractionReview } from '../components/ExtractionReview';
 import { IMAGE_PRIVACY_NOTICE } from '../lib/db/ocr';
@@ -335,6 +335,10 @@ function UploadSection({
   const [department, setDepartment] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
+  const metaConflict = useMemo(
+    () => (draft ? detectUploadMetaConflict(draft, { hospitalCode, department }, hospitals) : null),
+    [draft, hospitalCode, department, hospitals],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -591,7 +595,37 @@ function UploadSection({
         </div>
 
         {draft ? (
-          <div className="mt-3">
+          <div className="mt-3 space-y-2">
+            {metaConflict ? (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+              >
+                <span>
+                  正文写的是{' '}
+                  <strong className="font-medium">
+                    {[
+                      metaConflict.suggestedHospitalCode
+                        ? (metaConflict.suggestedHospitalName ?? metaConflict.detectedHospital ?? metaConflict.suggestedHospitalCode)
+                        : null,
+                      metaConflict.suggestedDepartment,
+                    ].filter(Boolean).join(' · ')}
+                  </strong>
+                  ，与当前选择不同。可以保留手动选择，或一键修正。
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (metaConflict.suggestedHospitalCode) setHospitalCode(metaConflict.suggestedHospitalCode);
+                    if (metaConflict.suggestedDepartment) setDepartment(metaConflict.suggestedDepartment);
+                  }}
+                  disabled={busy}
+                  className="shrink-0 rounded-lg border border-amber-300 bg-surface px-2.5 py-1 text-xs text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                >
+                  一键修正
+                </button>
+              </div>
+            ) : null}
             <ExtractionReview
               draft={draft}
               busy={busy}

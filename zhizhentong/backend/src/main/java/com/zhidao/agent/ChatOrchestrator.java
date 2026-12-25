@@ -134,6 +134,17 @@ public class ChatOrchestrator {
             }
         }
 
+        /* 越界医疗诉求：pure 直接拒答；mixed 继续导诊但先给边界警示 */
+        BoundaryRules.OutOfScopeDetection boundary = BoundaryRules.detect(userQuestion);
+        if (boundary.hit()) {
+            if ("pure".equals(boundary.mode())) {
+                events.add(AgentEvent.plan("done", "涉及用药/诊断/替代医生判断等越界诉求，直接拒答", List.of()));
+                events.add(AgentEvent.token(boundary.refusalText()));
+                return done(events, turnId, started, sessionSlots, sessionRound, false);
+            }
+            events.add(AgentEvent.caveat(boundary.caveat()));
+        }
+
         /* 元对话：用户在评价系统本身，不是在说症状 */
         if (chatRules.mentionsSystemMeta(userQuestion)) {
             events.add(AgentEvent.plan("done", "用户在反馈系统的表现，不是新的就医需求", List.of()));

@@ -124,6 +124,20 @@ public class TriageAgent {
         return SIMPLE_QUESTIONS.getOrDefault(missing.get(0), QUESTIONS.get(missing.get(0)));
     }
 
+    private static final Map<String, List<String>> CLARIFY_OPTIONS = new LinkedHashMap<>();
+    static {
+        CLARIFY_OPTIONS.put("时长", List.of("今天刚出现", "2-3 天了", "1 周左右", "超过 1 个月"));
+        CLARIFY_OPTIONS.put("部位", List.of("头部", "胸口", "上腹部", "下腹部", "腰背关节", "咽喉呼吸道"));
+        CLARIFY_OPTIONS.put("性质", List.of("隐隐作痛", "胀痛/闷痛", "刺痛/绞痛", "发麻/酸胀"));
+        CLARIFY_OPTIONS.put("诱因", List.of("饭后加重", "活动后加重", "受凉后出现", "没有明显诱因"));
+        CLARIFY_OPTIONS.put("伴随", List.of("伴发热", "伴恶心呕吐", "伴乏力头晕", "没有其他不适"));
+    }
+
+    public List<String> buildClarifyOptions(List<String> missing) {
+        if (missing == null || missing.isEmpty()) return List.of();
+        return CLARIFY_OPTIONS.getOrDefault(missing.get(0), List.of());
+    }
+
     static {
         QUESTIONS.put("部位", "具体是哪个位置不舒服？比如额头、胸口、肚子左边？");
         QUESTIONS.put("时长", "这个情况大概多久了？几个小时，还是好几天了？");
@@ -387,7 +401,8 @@ public class TriageAgent {
         // 缺槽位且未达上限 → 追问（答不上来时换简化问法，不用模型那句、也不重复原句）
         if (!missing.isEmpty() && round < MAX_CLARIFY_ROUNDS) {
             String question = uncertain ? simpleQuestion(missing) : pickQuestion(llmAsk, missing, slots);
-            events.add(AgentEvent.builder().type("clarify").question(question).missing(missing).build());
+            events.add(AgentEvent.builder().type("clarify").question(question).missing(missing)
+                    .options(buildClarifyOptions(missing)).build());
             Map<String, Object> degraded = usedLlm ? null
                     : degrade("槽位与科室由本地规则表推算", "rule-table");
             return AgentOutput.<TriagePayload>builder()

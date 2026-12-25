@@ -118,11 +118,18 @@ public class SchedulerAgent {
                 .filter(h -> offers(h, department)).toList();
 
         if (candidates.isEmpty()) {
-            String listed = hospitals.stream()
-                    .map(h -> h.get("name") + "（" + String.join("、", departmentsOf(h)) + "）")
-                    .reduce((a, b) -> a + "；" + b).orElse("");
-            events.add(AgentEvent.caveat("已接入的院区里暂时没有「" + department + "」。\n"
-                    + "当前可约科室：" + listed + "。\n换个科室，或直接到门诊导诊台咨询。"));
+            List<Map<String, Object>> alts = collectAlternatives(catalog, department, "替代科室");
+            if (!alts.isEmpty()) {
+                events.add(AgentEvent.builder().type("booking_alternatives")
+                        .reason("当前院区没有「" + department + "」，可参考以下备选方案（不会自动替你挂号）。")
+                        .options(alts).build());
+            } else {
+                String listed = hospitals.stream()
+                        .map(h -> h.get("name") + "（" + String.join("、", departmentsOf(h)) + "）")
+                        .reduce((a, b) -> a + "；" + b).orElse("");
+                events.add(AgentEvent.caveat("已接入的院区里暂时没有「" + department + "」。\n"
+                        + "当前可约科室：" + listed + "。\n换个科室，或直接到门诊导诊台咨询。"));
+            }
             return new Result(events, null);
         }
 
@@ -161,8 +168,15 @@ public class SchedulerAgent {
             return new Result(events, null);
         }
         if (found == null) {
-            events.add(AgentEvent.caveat(department
-                    + "在最近两周内没有可预约的号源。可以换个科室，或直接到门诊导诊台咨询加号。"));
+            List<Map<String, Object>> alts = collectAlternatives(candidates, department, "替代科室");
+            if (!alts.isEmpty()) {
+                events.add(AgentEvent.builder().type("booking_alternatives")
+                        .reason("「" + department + "」在最近两周内没有可预约号源，可参考以下替代科室方案（不会自动替你挂号）。")
+                        .options(alts).build());
+            } else {
+                events.add(AgentEvent.caveat(department
+                        + "在最近两周内没有可预约的号源。可以换个科室，或直接到门诊导诊台咨询加号。"));
+            }
             return new Result(events, null);
         }
 
@@ -230,6 +244,41 @@ public class SchedulerAgent {
     /* ============================ 内部工具 ============================ */
 
     private record Found(List<HospitalAdapter.Slot> slots, String code, String hospital, LocalDate date) {}
+
+    /** 收集备选号源（只读预览，不下单）：最多 4 条。 */
+    private List<Map<String, Object>> collectAlternatives(List<Map<String, Object>> hospitals,
+                                                          String excludeDept, String reason) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (Map<String, Object> h : hospitals) {
+            String code = String.valueOf(h.get("code"));
+            String name = String.valueOf(h.get("name"));
+            for (String dept : departmentsOf(h)) {
+                if (dept.equals(excludeDept)) continue;
+                if (!seen.add(code + "|" + dept)) continue;
+                try {
+                    List<HospitalAdapter.Slot> slots = bookingService.querySlots(code, dept, LocalDate.now());
+                    if (slots == null || slots.isEmpty()) {
+                        slots = bookingService.querySlots(code, dept, LocalDate.now().plusDays(1));
+                    }
+                    if (slots == null || slots.isEmpty()) continue;
+                    HospitalAdapter.Slot slot = slots.get(0);
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("hospitalCode", code);
+                    m.put("hospital", name);
+                    m.put("department", dept);
+                    m.put("slot", slot.visitTime().format(SLOT_FMT));
+                    m.put("doctor", slot.doctorName());
+                    m.put("reason", reason);
+                    out.add(m);
+                    if (out.size() >= 4) return out;
+                } catch (Exception e) {
+                    log.debug("[scheduler] 备选查询失败 code={} dept={}", code, dept);
+                }
+            }
+        }
+        return out;
+    }
 
     /** 院方目录优先；用户点名了院区就只查它（目录里没有也照查，可能是新接入还没刷新） */
     private List<Map<String, Object>> resolveHospitals(List<Map<String, Object>> catalog, String preferred) {
