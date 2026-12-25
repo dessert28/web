@@ -19,11 +19,13 @@
  * 所以设置页提供一个真实的探测按钮，把失败原因分清楚。
  * ------------------------------------------------------------------ */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SectionTitle } from '../components/ui/SectionTitle';
 import { THEME_OPTIONS } from '../hooks/useTheme';
 import { useUiPrefs } from '../hooks/ui-prefs';
+import { buildBackup, parseBackup } from '../lib/db/backup';
+import { importRecords } from '../lib/db/records';
 
 const STORAGE_KEY = 'zhidao:llm-config';
 
@@ -98,6 +100,9 @@ export default function SettingsPage() {
   const [models, setModels] = useState<string[]>([]);
   const [modelState, setModelState] = useState<'idle' | 'loading' | 'ok' | 'fail'>('idle');
   const [modelHint, setModelHint] = useState('');
+  const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
 
   /* 读一次服务端当前状态，让用户知道"现在到底在用哪个模型" */
   const refreshServer = useCallback(async () => {
@@ -250,6 +255,44 @@ export default function SettingsPage() {
     setTest({ phase: 'idle' });
     void refreshServer();
   };
+
+  async function handleExportBackup() {
+    setBackupBusy(true);
+    setBackupMsg(null);
+    try {
+      const data = await buildBackup();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `zhidao-local-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setBackupMsg(`已导出 ${data.records.length} 条本地记录。`);
+    } catch {
+      setBackupMsg('导出失败：当前浏览器无法读取本地存储。');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleImportBackup(file: File) {
+    setBackupBusy(true);
+    setBackupMsg(null);
+    try {
+      const parsed = parseBackup(await file.text());
+      if (!parsed.ok) {
+        setBackupMsg(`导入失败：${parsed.message}`);
+        return;
+      }
+      const written = await importRecords(parsed.records);
+      setBackupMsg(`已导入 ${written} 条记录（已存在的记录自动跳过）。`);
+    } catch {
+      setBackupMsg('导入失败：文件读取失败或本地存储不可用。');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -464,6 +507,49 @@ export default function SettingsPage() {
         保存后配置只放在本机浏览器；本地服务这一侧仅临时持有、不落盘，
         服务重启后由页面重新提交。密钥不会写进日志，也不会出现在任何接口返回里。
       </p>
+
+      {/* ---------- 本地病历备份 ---------- */}
+      <section>
+        <SectionTitle>本地病历备份</SectionTitle>
+        <p className="text-xs leading-relaxed text-gray-500">
+          病历原文只存在本浏览器；导出的 JSON 文件包含原文，请自行妥善保管。
+          导入只补充本地缺少的记录，不会上传到服务器。
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={backupBusy}
+            onClick={() => void handleExportBackup()}
+            className="h-9 rounded-lg bg-action px-4 text-sm font-medium text-white disabled:bg-gray-300"
+          >
+            导出本地备份
+          </button>
+          <button
+            type="button"
+            disabled={backupBusy}
+            onClick={() => backupInputRef.current?.click()}
+            className="h-9 rounded-lg border border-gray-200 bg-surface px-4 text-sm text-gray-700 disabled:opacity-60"
+          >
+            导入备份文件
+          </button>
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void handleImportBackup(f);
+            }}
+          />
+        </div>
+        {backupMsg ? (
+          <p className="mt-2 rounded-lg bg-gray-50 px-3 py-2 text-xs leading-relaxed text-gray-700">
+            {backupMsg}
+          </p>
+        ) : null}
+      </section>
 
       {/* ---------- 外观 ---------- */}
       {/*

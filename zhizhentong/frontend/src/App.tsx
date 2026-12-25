@@ -30,6 +30,7 @@ import { GearIcon, MoonIcon, SunIcon, TypeIcon } from './components/ui/icons';
 import { TEXT_SCALE_OPTIONS } from './hooks/useTextScale';
 import { UiPrefsProvider, useUiPrefs } from './hooks/ui-prefs';
 import MemberSwitcher from './components/MemberSwitcher';
+import OfflineBanner from './components/OfflineBanner';
 
 /**
  * 五个一级入口。
@@ -134,6 +135,7 @@ function AppShell() {
 
   return (
     <div className="flex min-h-dvh flex-col">
+      <OfflineBanner />
       <header className="sticky top-0 z-20 border-b border-gray-200/80 bg-surface/80 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-2xl items-center gap-2.5 px-4">
           <Link
@@ -154,7 +156,7 @@ function AppShell() {
             右侧渐隐是必须的：不加的话最后一项会被硬切一半，看起来像排版坏了。
           */}
           <nav
-            className="ml-auto flex min-w-0 items-center gap-0.5 overflow-x-auto whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%-18px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="order-last flex w-full items-center justify-between gap-0.5 pb-2 whitespace-nowrap sm:order-none sm:ml-auto sm:w-auto sm:min-w-0 sm:justify-start sm:overflow-x-auto sm:pb-0 sm:[mask-image:linear-gradient(to_right,black_calc(100%-18px),transparent)] sm:[scrollbar-width:none] sm:[&::-webkit-scrollbar]:hidden"
             aria-label="主导航"
           >
             {NAV.map((n) => {

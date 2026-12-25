@@ -43,6 +43,14 @@ export interface Turn {
 export const MAX_WINDOW = 6;
 export const MAX_SUMMARY_CHARS = 240;
 
+export interface PendingOfflineMessage {
+  text: string;
+  question: string;
+  facts?: Record<string, unknown>;
+  knownSlots?: Record<string, unknown>;
+  round?: number;
+}
+
 export interface SendOptions {
   text: string;
   facts?: Record<string, unknown>;
@@ -238,6 +246,12 @@ export function restoreTurns(items: ChatHistoryItem[]): Turn[] {
 export function useEventStream() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
+  const [pendingOffline, setPendingOffline] = useState<PendingOfflineMessage | null>(null);
+  const pendingOfflineRef = useRef<PendingOfflineMessage | null>(null);
+  const updatePendingOffline = useCallback((next: PendingOfflineMessage | null) => {
+    pendingOfflineRef.current = next;
+    setPendingOffline(next);
+  }, []);
   const abortRef = useRef<AbortController | null>(null);
 
   /**
@@ -336,6 +350,30 @@ export function useEventStream() {
         opts.context ?? '',
         opts.text,
       );
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        updatePendingOffline({
+          text: outboundText,
+          question: outboundQuestion,
+          facts: opts.facts,
+          knownSlots: opts.knownSlots ?? sessionRef.current.slots,
+          round: opts.round ?? sessionRef.current.round,
+        });
+        patch((t) => ({
+          ...t,
+          status: 'done',
+          events: [
+            ...t.events,
+            {
+              type: 'caveat' as const,
+              text: '当前处于离线状态：你的描述已在本机完成隐私脱敏，恢复联网后请重新发送获取 AI 分诊建议。',
+            },
+          ],
+        }));
+        abortRef.current = null;
+        setBusy(false);
+        return;
+      }
 
       /*
        * 带上令牌 —— 不是为了鉴权（/api/chat 匿名可用），而是为了让后端
@@ -450,7 +488,24 @@ export function useEventStream() {
       abortRef.current = null;
       setBusy(false);
     }
-  }, []);
+  }, [updatePendingOffline]);
+
+  const resendOffline = useCallback(async () => {
+    const pending = pendingOfflineRef.current;
+    if (!pending || abortRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    updatePendingOffline(null);
+    await send({
+      text: pending.question || pending.text,
+      facts: pending.facts,
+      knownSlots: pending.knownSlots,
+      round: pending.round,
+    });
+  }, [send, updatePendingOffline]);
+
+  const dismissOffline = useCallback(() => {
+    updatePendingOffline(null);
+  }, [updatePendingOffline]);
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
@@ -483,13 +538,15 @@ export function useEventStream() {
     // 第 4 步：分诊状态归零 —— 不复位这里，"重来"只清了表面
     sessionRef.current = { slots: {}, round: 0 };
     memoryRef.current = { summary: '', streak: 0 };
+    pendingOfflineRef.current = null;
+    setPendingOffline(null);
 
     const old = sessionIdRef.current;
     sessionIdRef.current = rotateSessionId();
     if (old) void clearChatHistory(old);
   }, []);
 
-  return { turns, busy, send, stop, reset };
+  return { turns, busy, send, stop, reset, pendingOffline, resendOffline, dismissOffline };
 }
 
 /** 把超出最近 MAX_WINDOW 轮的对话压缩为 ≤240 字摘要，供下一轮上下文使用。 */

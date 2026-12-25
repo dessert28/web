@@ -166,6 +166,27 @@ export async function clearAll(): Promise<void> {
   await db?.clear(STORE);
 }
 
+/**
+ * 从本地备份恢复记录：按 id 去重，id 冲突保留本地已有版本。
+ * 原文仍只写进 IndexedDB，不经过任何网络。
+ */
+export async function importRecords(records: readonly LocalRecord[]): Promise<number> {
+  const db = await getDB();
+  if (!db) return 0;
+  let written = 0;
+  for (const r of records) {
+    if (!r || typeof r.id !== 'string' || !r.id) continue;
+    const existing = await db.get(STORE, r.id);
+    if (existing) continue;
+    await db.put(STORE, {
+      ...r,
+      uploadedAt: Number.isFinite(r.uploadedAt) ? r.uploadedAt : Date.now(),
+    });
+    written += 1;
+  }
+  return written;
+}
+
 /** 占用空间估算（给"你占用了多少本地空间"用） */
 export async function localUsage(): Promise<{ count: number; bytes: number }> {
   const records = await listRecords();
