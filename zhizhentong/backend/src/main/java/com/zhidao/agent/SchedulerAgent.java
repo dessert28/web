@@ -1,13 +1,13 @@
 package com.zhidao.agent;
 
 import com.zhidao.adapter.HospitalAdapter;
-import com.zhidao.adapter.HospitalAdapterRegistry;
 import com.zhidao.agent.contract.AgentEvent;
-import com.zhidao.service.BookingService;
+import com.zhidao.service.HospitalToolClient;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -33,12 +33,12 @@ import java.util.Set;
  * 挂号是有后果的操作（占号、影响别人），AI 在无确认的情况下替人下单，
  * 出错后无法回滚到"用户没同意"。这条线不松。
  *
- * <h3>为什么直接注入 Service 而不是走 HTTP</h3>
+ * <h3>为何通过 HospitalToolClient 查号</h3>
  *
- * <p>BFF 时代它要调 {@code /api/bookings/*}（跨进程）。现在编排器与
- * 业务层在同一个进程里，直接调 {@link BookingService} 少一跳、少一类
- * 超时；院区能力仍走 {@link HospitalAdapterRegistry}，业务代码不认识
- * 任何一家具体医院 —— 加一家院区只改注册表。
+ * <p>查号统一走 {@link HospitalToolClient}：默认是进程内实现（直接调
+ * BookingService / HospitalAdapterRegistry），配置 {@code zhidao.mcp.transport=stdio}
+ * 时切到 MCP stdio 子进程，超时/失败自动降级 inproc。Agent 不再直接依赖
+ * 具体业务 Service，也不认识任何一家具体医院。
  */
 @Slf4j
 @Component
@@ -53,15 +53,11 @@ public class SchedulerAgent {
     private static final DateTimeFormatter SLOT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 
     private final SchedulerIntentParser parser;
-    private final HospitalAdapterRegistry adapters;
-    private final BookingService bookingService;
+    private final HospitalToolClient tools;
 
-    public SchedulerAgent(SchedulerIntentParser parser,
-                          HospitalAdapterRegistry adapters,
-                          BookingService bookingService) {
+    public SchedulerAgent(SchedulerIntentParser parser, HospitalToolClient tools) {
         this.parser = parser;
-        this.adapters = adapters;
-        this.bookingService = bookingService;
+        this.tools = tools;
     }
 
     /**
@@ -103,7 +99,12 @@ public class SchedulerAgent {
             return new Result(events, null);
         }
 
-        List<Map<String, Object>> catalog = adapters.catalogs();
+        List<Map<String, Object>> catalog = loadCatalog();
+        if (catalog == null) {
+            events.add(AgentEvent.caveat("号源服务暂时连不上。\n"
+                    + "可以先告诉我症状，我帮你确认该挂哪个科；或直接到门诊导诊台咨询。"));
+            return new Result(events, null);
+        }
         String wanted = intent == null ? null : intent.hospitalCode();
         List<Map<String, Object>> hospitals = resolveHospitals(catalog, wanted);
 
@@ -118,11 +119,18 @@ public class SchedulerAgent {
                 .filter(h -> offers(h, department)).toList();
 
         if (candidates.isEmpty()) {
-            String listed = hospitals.stream()
-                    .map(h -> h.get("name") + "（" + String.join("、", departmentsOf(h)) + "）")
-                    .reduce((a, b) -> a + "；" + b).orElse("");
-            events.add(AgentEvent.caveat("已接入的院区里暂时没有「" + department + "」。\n"
-                    + "当前可约科室：" + listed + "。\n换个科室，或直接到门诊导诊台咨询。"));
+            List<Map<String, Object>> alts = collectAlternatives(catalog, department, "替代科室");
+            if (!alts.isEmpty()) {
+                events.add(AgentEvent.builder().type("booking_alternatives")
+                        .reason("当前院区没有「" + department + "」，可参考以下备选方案（不会自动替你挂号）。")
+                        .options(alts).build());
+            } else {
+                String listed = hospitals.stream()
+                        .map(h -> h.get("name") + "（" + String.join("、", departmentsOf(h)) + "）")
+                        .reduce((a, b) -> a + "；" + b).orElse("");
+                events.add(AgentEvent.caveat("已接入的院区里暂时没有「" + department + "」。\n"
+                        + "当前可约科室：" + listed + "。\n换个科室，或直接到门诊导诊台咨询。"));
+            }
             return new Result(events, null);
         }
 
@@ -140,7 +148,7 @@ public class SchedulerAgent {
             for (LocalDate date : dates) {
                 List<HospitalAdapter.Slot> slots;
                 try {
-                    slots = bookingService.querySlots(code, department, date);
+                    slots = querySlots(code, department, date);
                 } catch (Exception e) {
                     // 适配器不可用：继续试也没用，如实说，不假装"没号"
                     log.warn("[scheduler] 号源查询失败 code={} type={}", code,
@@ -161,8 +169,15 @@ public class SchedulerAgent {
             return new Result(events, null);
         }
         if (found == null) {
-            events.add(AgentEvent.caveat(department
-                    + "在最近两周内没有可预约的号源。可以换个科室，或直接到门诊导诊台咨询加号。"));
+            List<Map<String, Object>> alts = collectAlternatives(candidates, department, "替代科室");
+            if (!alts.isEmpty()) {
+                events.add(AgentEvent.builder().type("booking_alternatives")
+                        .reason("「" + department + "」在最近两周内没有可预约号源，可参考以下替代科室方案（不会自动替你挂号）。")
+                        .options(alts).build());
+            } else {
+                events.add(AgentEvent.caveat(department
+                        + "在最近两周内没有可预约的号源。可以换个科室，或直接到门诊导诊台咨询加号。"));
+            }
             return new Result(events, null);
         }
 
@@ -201,7 +216,7 @@ public class SchedulerAgent {
                 .findFirst().orElse(null);
         if (other != null) {
             try {
-                List<HospitalAdapter.Slot> otherSlots = bookingService.querySlots(
+                List<HospitalAdapter.Slot> otherSlots = querySlots(
                         String.valueOf(other.get("code")), department, found.date());
                 if (otherSlots != null && !otherSlots.isEmpty()) {
                     events.add(AgentEvent.caveat(other.get("name") + "同一天也有号（"
@@ -230,6 +245,87 @@ public class SchedulerAgent {
     /* ============================ 内部工具 ============================ */
 
     private record Found(List<HospitalAdapter.Slot> slots, String code, String hospital, LocalDate date) {}
+
+    /** 读院区目录；工具不可用时返回 null（与“空目录”区分）。 */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> loadCatalog() {
+        HospitalToolClient.ToolResult r = tools.callTool("list_hospital_catalog", Map.of());
+        if ("error".equals(r.status())) return null;
+        if (!(r.data() instanceof List<?> list)) return new ArrayList<>();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object o : list) {
+            if (o instanceof Map<?, ?> m) out.add((Map<String, Object>) m);
+        }
+        return out;
+    }
+
+    /** 查某院区科室日期号源；工具不可用时抛异常，由调用方决定是否提示重试。 */
+    private List<HospitalAdapter.Slot> querySlots(String hospitalCode, String department, LocalDate date) {
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("hospitalCode", hospitalCode);
+        args.put("department", department);
+        args.put("date", date.toString());
+        HospitalToolClient.ToolResult r = tools.callTool("list_slots", args);
+        if ("error".equals(r.status())) {
+            throw new IllegalStateException(r.detail() == null ? r.reason() : r.detail());
+        }
+        List<HospitalAdapter.Slot> out = new ArrayList<>();
+        if (!(r.data() instanceof List<?> list) || list.isEmpty()) return out;
+        for (Object o : list) {
+            if (!(o instanceof Map<?, ?> m)) continue;
+            Object vt = m.get("visitTime");
+            if (vt == null) continue;
+            LocalDateTime time = parseLocalDateTime(String.valueOf(vt));
+            if (time == null) continue;
+            String doctorName = m.get("doctorName") == null ? null : String.valueOf(m.get("doctorName"));
+            int remaining = m.get("remaining") instanceof Number n ? n.intValue() : 0;
+            out.add(new HospitalAdapter.Slot(time, doctorName, remaining));
+        }
+        return out;
+    }
+
+    private static LocalDateTime parseLocalDateTime(String raw) {
+        try {
+            return raw.length() == 16 ? LocalDateTime.parse(raw + ":00") : LocalDateTime.parse(raw);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 收集备选号源（只读预览，不下单）：最多 4 条。 */
+    private List<Map<String, Object>> collectAlternatives(List<Map<String, Object>> hospitals,
+                                                          String excludeDept, String reason) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (Map<String, Object> h : hospitals) {
+            String code = String.valueOf(h.get("code"));
+            String name = String.valueOf(h.get("name"));
+            for (String dept : departmentsOf(h)) {
+                if (dept.equals(excludeDept)) continue;
+                if (!seen.add(code + "|" + dept)) continue;
+                try {
+                    List<HospitalAdapter.Slot> slots = querySlots(code, dept, LocalDate.now());
+                    if (slots == null || slots.isEmpty()) {
+                        slots = querySlots(code, dept, LocalDate.now().plusDays(1));
+                    }
+                    if (slots == null || slots.isEmpty()) continue;
+                    HospitalAdapter.Slot slot = slots.get(0);
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("hospitalCode", code);
+                    m.put("hospital", name);
+                    m.put("department", dept);
+                    m.put("slot", slot.visitTime().format(SLOT_FMT));
+                    m.put("doctor", slot.doctorName());
+                    m.put("reason", reason);
+                    out.add(m);
+                    if (out.size() >= 4) return out;
+                } catch (Exception e) {
+                    log.debug("[scheduler] 备选查询失败 code={} dept={}", code, dept);
+                }
+            }
+        }
+        return out;
+    }
 
     /** 院方目录优先；用户点名了院区就只查它（目录里没有也照查，可能是新接入还没刷新） */
     private List<Map<String, Object>> resolveHospitals(List<Map<String, Object>> catalog, String preferred) {

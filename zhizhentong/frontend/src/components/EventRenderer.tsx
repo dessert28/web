@@ -12,9 +12,10 @@
 import type { StreamEvent } from '../hooks/useEventStream';
 import { useTts } from '../hooks/useTts';
 import { Link } from 'react-router-dom';
-import type { BookingPreview } from '@shared/types/contract';
+import type { BookingAlternative, BookingPreview } from '@shared/types/contract';
 import { WaitingIndicator } from './WaitingIndicator';
 import { CaveatCard, DepartmentCard, EmergencyCard, TimelineCard } from './AgentCards';
+import { ChevronRightIcon } from './ui/icons';
 
 /** 未渲染的上下文事件：折叠成一行浅色说明，不干扰主内容 */
 function MetaLine({ label }: { label: string }) {
@@ -150,6 +151,138 @@ export function BookingPreviewCard({ preorder }: { preorder: BookingPreview }) {
   );
 }
 
+function BookingAlternativesCard({
+  reason,
+  options,
+}: {
+  reason: string;
+  options: BookingAlternative[];
+}) {
+  return (
+    <div className="animate-fade-up rounded-xl border border-amber-200 bg-surface">
+      <div className="border-b border-amber-100 bg-amber-50/60 px-4 py-2.5">
+        <span className="text-xs font-medium text-amber-800">AI 备选方案</span>
+      </div>
+      <div className="px-4 py-3">
+        <p className="text-xs leading-relaxed text-gray-600">{reason}</p>
+        <ul className="mt-2 space-y-2">
+          {options.map((o) => {
+            const params = new URLSearchParams({
+              hospital: o.hospitalCode,
+              department: o.department,
+              date: o.slot.slice(0, 10),
+              slot: o.slot,
+            });
+            return (
+              <li
+                key={`${o.hospitalCode}-${o.department}-${o.slot}`}
+                className="rounded-lg border border-gray-200 bg-surface px-3 py-2"
+              >
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <span className="text-sm font-medium text-gray-900">{o.department}</span>
+                  <span className="text-xs text-gray-500">{o.hospital}</span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-700">
+                  <span className="tabular-nums">
+                    {o.slot.slice(5, 10)} {o.slot.slice(11, 16)}
+                  </span>
+                  <span>{o.doctor ?? '普通门诊'}</span>
+                  <span className="text-2xs text-gray-400">{o.reason}</span>
+                  <Link
+                    to={`/booking?${params.toString()}`}
+                    className="ml-auto rounded-lg border border-brand-300 bg-brand-50 px-2.5 py-1 text-xs text-brand-700"
+                  >
+                    去挂号页确认
+                  </Link>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <p className="mt-2 text-2xs leading-relaxed text-gray-400">
+          只是备选建议，不会自动替你占号或下单；请在挂号页确认后再提交。
+        </p>
+      </div>
+    </div>
+  );
+}
+
+const DECISION_LABEL: Record<string, string> = {
+  triage: '分诊',
+  retrieve: '循证检索',
+  schedule: '号源排程',
+  multi: '协同调度',
+  done: '常规回应',
+};
+
+function formatPlanLabel(decision: string, reason?: string): string {
+  const label = DECISION_LABEL[decision] ?? decision;
+  const trimmed = reason?.trim();
+  return trimmed ? `调度（${label}）：${trimmed}` : `调度：${label}`;
+}
+
+function summarizeArgs(args: Record<string, unknown>): string {
+  const json = JSON.stringify(args);
+  return json.length > 80 ? `${json.slice(0, 80)}…` : json;
+}
+
+function ProcessTrace({ steps }: { steps: StreamEvent[] }) {
+  if (steps.length === 0) return null;
+  return (
+    <details className="group">
+      <summary className="inline-flex cursor-pointer select-none list-none items-center gap-1 rounded py-0.5 pr-1 text-xs leading-relaxed text-gray-500 transition-colors hover:text-brand-700 [&::-webkit-details-marker]:hidden">
+        <ChevronRightIcon size={11} className="shrink-0 text-gray-400 transition-transform duration-150 group-open:rotate-90" />
+        AI 处理过程 · {steps.length} 步
+      </summary>
+      <ol className="mt-1.5 space-y-1">
+        {steps.map((e, i) => {
+          let label: string;
+          let extra: string | null = null;
+          let safety = false;
+          switch (e.type) {
+            case 'plan':
+              label = formatPlanLabel(e.decision, e.reason);
+              break;
+            case 'tool_call':
+              label = `调用工具 ${e.name}`;
+              extra = summarizeArgs(e.args);
+              break;
+            case 'tool_result': {
+              const sources = e.name === 'hybrid_search'
+                ? ((e.result as { sources?: Array<{ title?: unknown }> } | null)?.sources ?? [])
+                : [];
+              const titles = sources.map((s) => (typeof s?.title === 'string' ? s.title : '')).filter(Boolean);
+              if (e.name === 'hybrid_search' && e.ok) {
+                label = `检索到 ${sources.length} 条循证依据`;
+                extra = titles.length > 0 ? `：${titles.join('、')}` : null;
+              } else {
+                label = `${e.name} · ${e.ok ? '成功' : '失败'}`;
+                safety = !e.ok;
+              }
+              break;
+            }
+            case 'retry':
+              label = `自检未通过 · 第 ${e.round} 次重试`;
+              safety = true;
+              break;
+            default:
+              return null;
+          }
+          return (
+            <li key={`${e.type}-${i}`} className="flex items-start gap-2 text-xs leading-relaxed text-gray-500">
+              <span aria-hidden="true" className={`mt-2 h-1 w-1 shrink-0 rounded-full ${safety ? 'bg-alert-solid' : 'bg-gray-300'}`} />
+              <span className={safety ? 'font-medium text-alert' : undefined}>
+                {label}
+                {extra ? <span className="ml-1 break-all text-gray-400">{extra}</span> : null}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
+
 function SpeakerIcon({ speaking }: { speaking: boolean }) {
   return (
     <svg
@@ -179,7 +312,15 @@ function SpeakerIcon({ speaking }: { speaking: boolean }) {
   );
 }
 
-export function EventRenderer({ event }: { event: StreamEvent }) {
+export function EventRenderer({
+  event,
+  onQuickReply,
+  quickReplyDisabled,
+}: {
+  event: StreamEvent;
+  onQuickReply?: (text: string) => void;
+  quickReplyDisabled?: boolean;
+}) {
   switch (event.type) {
     /*
      * 卡片：全部由本地组件渲染。
@@ -210,12 +351,29 @@ export function EventRenderer({ event }: { event: StreamEvent }) {
         />
       ) : null;
 
-    /* 追问：这个未来要带输入框，先给文字形态 */
+    /* 追问：文字 + 可点击快捷选项 */
     case 'clarify':
       return (
         <div className="animate-fade-up rounded-xl border border-brand-200 bg-brand-50 p-4">
           <div className="mb-1 text-xs font-medium text-brand-700">需要补充</div>
           <p className="whitespace-pre-line text-sm text-gray-800">{event.question}</p>
+          {event.options && event.options.length > 0 ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {event.options.map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  disabled={quickReplyDisabled}
+                  onClick={() => {
+                    if (!quickReplyDisabled) onQuickReply?.(opt);
+                  }}
+                  className="rounded-full border border-brand-300 bg-surface px-2.5 py-1 text-xs text-brand-700 transition-colors hover:bg-brand-100 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
       );
 
@@ -232,16 +390,14 @@ export function EventRenderer({ event }: { event: StreamEvent }) {
      */
     case 'booking_preview_card':
       return <BookingPreviewCard preorder={event.preorder} />;
+    case 'booking_alternatives':
+      return <BookingAlternativesCard reason={event.reason} options={event.options} />;
 
-    /* 以下为过程事件，不做视觉呈现，只在开发时可见 */
+    /* 过程事件折叠到 TurnView 的 ProcessTrace 中 */
     case 'plan':
-      return <MetaLine label={`调度：${event.decision}`} />;
     case 'retry':
-      return <MetaLine label={`自检未通过，第 ${event.round} 次重试`} />;
     case 'tool_call':
-      return <MetaLine label={`调用工具 ${event.name}`} />;
     case 'tool_result':
-      return null;
     case 'token':
     case 'done':
       return null;
@@ -256,12 +412,19 @@ export function TurnView({
   events,
   text,
   status,
+  onQuickReply,
+  quickReplyDisabled,
 }: {
   userText: string;
   events: StreamEvent[];
   text: string;
   status: 'streaming' | 'done' | 'error';
+  onQuickReply?: (text: string) => void;
+  quickReplyDisabled?: boolean;
 }) {
+  const processSteps = events.filter(
+    (e) => e.type === 'plan' || e.type === 'tool_call' || e.type === 'tool_result' || e.type === 'retry',
+  );
   return (
     <div className="space-y-3">
       {/* 用户气泡：右对齐 */}
@@ -281,8 +444,15 @@ export function TurnView({
         ) : null}
 
         {events.map((e, i) => (
-          <EventRenderer key={`${e.type}-${i}`} event={e} />
+          <EventRenderer
+            key={`${e.type}-${i}`}
+            event={e}
+            onQuickReply={onQuickReply}
+            quickReplyDisabled={quickReplyDisabled}
+          />
         ))}
+
+        <ProcessTrace steps={processSteps} />
 
         {status === 'streaming' && !text ? (
           <WaitingIndicator events={events} />

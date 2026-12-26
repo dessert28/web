@@ -41,8 +41,10 @@ class ChatOrchestratorTest {
                         java.time.LocalDateTime.of(2026, 12, 2, 8, 30), "演示医生A", 1)));
         SchedulerAgent schedulerAgent = new SchedulerAgent(
                 new SchedulerIntentParser(),
-                new com.zhidao.adapter.HospitalAdapterRegistry(),
-                bookingService);
+                new com.zhidao.service.InProcHospitalToolClient(
+                        new com.zhidao.adapter.HospitalAdapterRegistry(),
+                        bookingService,
+                        org.mockito.Mockito.mock(com.zhidao.security.JwtUtil.class)));
         orchestrator = new ChatOrchestrator(
                 redFlag,
                 new ChatRules(),

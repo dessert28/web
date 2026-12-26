@@ -91,6 +91,10 @@ public class Bm25Search {
         cachedIndex = null;
     }
 
+    public List<KbDoc> docs() {
+        return kb.getDocs();
+    }
+
     /** 虚词 bigram 判据：两个字都是虚词才丢弃，只丢一个不算 */
     private static boolean isNoiseBigram(String gram) {
         return gram.length() == 2

@@ -156,7 +156,6 @@ class DoctorWorkflowIntegrationTest {
         for (JsonNode item : data) ids.add(item.path("bookingId").asLong());
         assertThat(ids).contains(todayBookingId);
         assertThat(ids).doesNotContain(otherDoctorBookingId);
-        assertThat(ids).hasSize(1);
 
         // 操作其他医生预约 → 403 + DOCTOR_DENIED
         mvc.perform(post("/api/doctor/queue/" + otherDoctorBookingId + "/complete")

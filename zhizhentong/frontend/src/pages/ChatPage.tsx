@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useEventStream } from '../hooks/useEventStream';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { useSpeechInput, SPEECH_PRIVACY_NOTICE } from '../hooks/useSpeechInput';
 import { usePatientFacts } from '../hooks/usePatientFacts';
 import { useRedaction } from '../hooks/useRedaction';
@@ -24,7 +25,9 @@ const EXAMPLES = [
 ] as const;
 
 export default function ChatPage() {
-  const { turns, busy, send, stop, reset } = useEventStream();
+  const { turns, busy, send, stop, reset, pendingOffline, resendOffline, dismissOffline } =
+    useEventStream();
+  const online = useOnlineStatus();
   const [input, setInput] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -203,18 +206,47 @@ export default function ChatPage() {
         </div>
       ) : (
         <div className="flex-1 space-y-6 py-2">
-          {turns.map((t) => (
+          {turns.map((t, idx) => (
             <TurnView
               key={t.turnId}
               userText={t.userText}
               events={t.events}
               text={t.text}
               status={t.status}
+              onQuickReply={(opt) => void submit(opt)}
+              quickReplyDisabled={busy || idx !== turns.length - 1}
             />
           ))}
           <div ref={endRef} />
         </div>
       )}
+
+      {pendingOffline ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+        >
+          <span>
+            离线消息已保留（已脱敏）：{pendingOffline.question || pendingOffline.text}
+          </span>
+          <span className="ml-auto flex items-center gap-2">
+            {online ? (
+              <button
+                type="button"
+                onClick={() => void resendOffline()}
+                disabled={busy}
+                className="rounded-md bg-action px-2.5 py-1 text-xs font-medium text-white disabled:bg-gray-300"
+              >
+                立即发送
+              </button>
+            ) : null}
+            <button type="button" onClick={dismissOffline} className="text-xs underline">
+              取消
+            </button>
+          </span>
+        </div>
+      ) : null}
 
       {/* 输入区：固定在底部，移动端不遮挡 */}
       <div className="sticky bottom-0 -mx-4 mt-4 border-t border-gray-100 bg-gray-50/95 px-4 py-3 backdrop-blur">

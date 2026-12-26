@@ -20,4 +20,6 @@ public class ChatRequest {
     private Map<String, String> knownSlots;
     private Integer round;
     private Integer lowScoreStreak;
+    /** 前端压缩后的历史摘要（≤240 字，已脱敏），可选 */
+    private String memorySummary;
 }

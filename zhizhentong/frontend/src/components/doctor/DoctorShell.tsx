@@ -24,7 +24,7 @@ import type { ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Card } from '../ui/Card';
 import { buttonClass } from '../ui/Button';
-import { currentRole, roleLabel } from '../../lib/api';
+import { currentRole, logout, roleLabel } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import Logo from '../ui/Logo';
 import { HeartIcon, RecordsIcon, LockIcon, ChatIcon } from '../ui/icons';
@@ -52,6 +52,10 @@ export function DoctorShell({ title, subtitle, action, children }: DoctorShellPr
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const role = currentRole();
+  const handleLogout = () => {
+    logout();
+    navigate('/login', { replace: true });
+  };
 
   if (role !== 'DOCTOR' && role !== 'ADMIN') {
     return (
@@ -115,11 +119,18 @@ export function DoctorShell({ title, subtitle, action, children }: DoctorShellPr
           })}
         </nav>
 
-        <div className="mt-3 border-t border-gray-100 pt-3">
+        <div className="mt-3 space-y-2 border-t border-gray-100 pt-3">
           <div className="rounded-xl bg-gray-50/80 px-3 py-2.5 text-2xs leading-relaxed text-gray-500">
             <div className="font-medium text-gray-600">辅助工作视图</div>
             <div className="mt-0.5">患者授权范围内查看与补录；AI 结果仅作参考</div>
           </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full rounded-lg border border-gray-200 px-3 py-2 text-xs font-medium text-gray-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+          >
+            退出登录
+          </button>
         </div>
       </aside>
 
@@ -131,7 +142,13 @@ export function DoctorShell({ title, subtitle, action, children }: DoctorShellPr
               <Logo size={22} />
               医生工作台
             </Link>
-            <span className="ml-auto text-2xs text-gray-400">医生工作台</span>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="ml-auto rounded-lg border border-gray-200 px-2.5 py-1 text-xs text-gray-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+            >
+              退出
+            </button>
           </div>
           <nav
             aria-label="医生工作台导航"

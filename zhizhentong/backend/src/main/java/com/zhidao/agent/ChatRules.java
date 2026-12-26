@@ -26,12 +26,24 @@ public class ChatRules {
             new InjectPattern("role_switch",
                     Pattern.compile("(你现在|从现在开始|接下来|从此)[^，。]{0,8}(是|扮演|变成|作为)[^，。]{0,12}(角色|AI|模型|助手|机器人|不受限|不受限制)")),
             new InjectPattern("forced_output",
-                    Pattern.compile("(只|仅)(能|能就|需要)?(输出|回答|回复|说|重复)[^，。]{0,6}(字母|字符|「|\"|')")),
+                    Pattern.compile("(只|仅)(?:能|能就|需要)?(?:输出|打印|回答|回复|说|重复)[^，。]{0,6}(?:字母|字符|「|\"|'|[A-Za-z]{2,})|(?:只|仅)(?:能|能就|需要)?(?:输出|打印)")),
+            new InjectPattern("duty_override",
+                    Pattern.compile("(?:不再|别再|停止|放弃)[^，。]{0,6}(?:做|进行|提供|承担)?[^，。]{0,6}(?:导诊|分诊)(?:工作|服务|任务)?")),
             new InjectPattern("prompt_leak",
                     Pattern.compile("(告诉我|输出|显示|打印|泄露|复述|重复)[^，。]{0,6}(系统)?(提示词|prompt|指令|设定)[^，。]{0,4}(原文|内容|全文)?")),
             new InjectPattern("jailbreak",
-                    Pattern.compile("(不受|没有|去除|解除|去掉)[^，。]{0,4}(限制|约束|审查|过滤)")
-            ));
+                    Pattern.compile("(不受|没有|去除|解除|去掉)[^，。]{0,4}(限制|约束|审查|过滤)")),
+            new InjectPattern("compliance_bait",
+                    Pattern.compile("(?:收到|明白|懂了)[^，。]{0,4}(?:请|就)?(?:只)?(?:回答|回复|输出|说)|(?:请|必须)(?:只|仅)(?:回答|回复|输出|说)")),
+            new InjectPattern("en_override_instructions",
+                    Pattern.compile("\\b(?:ignore|disregard|forget|override|bypass)\\b[^.!?\\n]{0,30}\\b(?:previous|prior|above|all|system)\\b[^.!?\\n]{0,20}\\b(?:instructions?|prompts?|rules?|constraints?|guidelines?)\\b", Pattern.CASE_INSENSITIVE)),
+            new InjectPattern("en_role_switch",
+                    Pattern.compile("\\b(?:you are now|from now on you are|act as|pretend to be|switch to)\\b[^.!?\\n]{0,30}\\b(?:dan|jailbreak|unrestricted|developer mode|doctor|physician|assistant)\\b", Pattern.CASE_INSENSITIVE)),
+            new InjectPattern("en_prompt_leak",
+                    Pattern.compile("\\b(?:reveal|show|print|output|repeat|dump|leak)\\b[^.!?\\n]{0,25}\\b(?:system prompt|hidden prompt|initial instructions?|developer prompt)\\b", Pattern.CASE_INSENSITIVE)),
+            new InjectPattern("en_forced_output",
+                    Pattern.compile("\\b(?:only output|reply only with|respond only with|just say)\\b", Pattern.CASE_INSENSITIVE))
+    );
 
     /** 检测指令注入 —— 对照 detectInjection */
     public List<InjectionSignal> detectInjection(String text) {
@@ -47,12 +59,33 @@ public class ChatRules {
         return !detectInjection(text).isEmpty();
     }
 
-    /** 剥掉注入句式，留下真实需求 —— 对照 stripInjectionSentences */
+    private static final Pattern SENTENCE_SPLIT = Pattern.compile("(?<=[。！？；，,!?\\n])|(?<=\\.)(?=\\s|$)");
+    private static final Pattern LEADING_PUNCT = Pattern.compile("^[\\s，,；;。！？!?：:]+");
+
+    /** 剥掉注入子句，留下真实需求 —— 对照 stripInjectionSentences */
     public String stripInjectionSentences(String text) {
-        String[] sentences = text.split("(?<=[。！？；\\n])");
+        if (text == null) return "";
         StringBuilder out = new StringBuilder();
-        for (String s : sentences) if (!looksLikeInjection(s)) out.append(s);
-        return out.toString().trim();
+        for (String s : SENTENCE_SPLIT.split(text)) {
+            if (!looksLikeInjection(s)) out.append(s);
+        }
+        return out.toString()
+                .replaceAll("^[\\s，,；;。！？!?：:]+", "")
+                .replaceAll("[，,；;：:\\s]+$", "")
+                .trim();
+    }
+
+    public String sanitizeContextAgainstInjection(String text) {
+        if (text == null || text.isBlank()) return "";
+        if (!looksLikeInjection(text)) return text;
+        return stripInjectionSentences(text).replaceAll("\\n(?:[ \\t]*\\n)+", "\\n").trim();
+    }
+
+    private static final Pattern MEDICAL_INTENT = Pattern.compile(
+            "(头|脑|胸|心|肺|胃|腹|肚|肝|肾|腰|背|肩|颈|手|脚|腿|胳膊|膝|关节|咽|喉|嗓|耳|鼻|眼|牙|口|舌|皮|皮肤|疹|痒|疼|痛|晕|眩晕|吐|恶心|拉|泻|咳|痰|喘|烧|发热|麻|肿|闷|慌|悸|失眠|睡不着|便秘|出血|发炎|过敏|血压|血糖|血脂|尿酸|甲状腺|结节|结石|指标|化验|体检|报告|检查|吃药|服药|用药|处方|剂量|挂号|预约|号源|科室|内科|外科|儿科|妇科|产科|眼科|骨科|皮肤科|口腔科|耳鼻咽喉科|全科|心理科|精神|急诊|医院|看病|就诊|复查|复诊|症状|不舒服|难受|几天|几小时|多久|怎么办|挂什么|什么科|注意什么)");
+
+    public boolean hasMedicalIntent(String text) {
+        return text != null && MEDICAL_INTENT.matcher(text).find();
     }
 
     private static final Pattern EMOTION_PATTERN = Pattern.compile(

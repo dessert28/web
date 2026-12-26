@@ -122,12 +122,16 @@ describe('报告解读区块', () => {
     expect(container.textContent).toBe('');
   });
 
-  it('点「让 AI 补充术语」才请求，且补出来的词单独标注', async () => {
+  it('点「AI 补充术语与依据」才请求，且补出来的词单独标注', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         ok: true,
         terms: [{ term: '纵隔', explanation: '两肺之间、胸骨后方的那片区域，里面有心脏和大血管。' }],
+        sources: [],
+        reminderDraft: null,
+        caveat: '以上内容不构成诊断或治疗建议。',
+        termsUnavailable: null,
       }),
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -135,10 +139,11 @@ describe('报告解读区块', () => {
     renderSection([CT]);
     expect(fetchMock).not.toHaveBeenCalled();
 
-    screen.getByText('让 AI 补充没收录的术语').click();
+    screen.getByText('AI 补充术语与依据').click();
 
     await waitFor(() => expect(screen.getByText(/AI 补/)).toBeTruthy());
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/report/interpret');
 
     const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string);
     expect(body.text).toContain('磨玻璃结节');
@@ -146,19 +151,38 @@ describe('报告解读区块', () => {
     expect(body.known).toContain('磨玻璃密度影');
   });
 
-  it('模型不可用：只提示一句，界面照常显示词库注解', async () => {
+  it('模型不可用：只提示一句，仍展示依据与复查草稿（不落库）', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ ok: false, reason: 'no_model', message: '未配置模型，当前只用内置词库' }),
+        json: async () => ({
+          ok: true,
+          terms: [],
+          sources: [{ docId: 'kb-026', title: '肺结节随访', snippet: '建议按医嘱复查', score: 0.8 }],
+          reminderDraft: {
+            shouldRemind: true,
+            title: '复查提醒草稿：报告原文「建议 3-6 个月复查」',
+            detail: '这是草稿，不会自动创建提醒',
+            reason: '报告出现复查表述',
+            dueHint: '按 3-6 个月下限估算',
+            suggestedDate: '2027-03-01',
+            draftOnly: true,
+          },
+          caveat: '以上内容不构成诊断或治疗建议。',
+          termsUnavailable: { reason: 'no_model', message: '未配置模型，当前只用内置词库' },
+        }),
       }),
     );
 
     renderSection([CT]);
-    screen.getByText('让 AI 补充没收录的术语').click();
+    screen.getByText('AI 补充术语与依据').click();
 
     await waitFor(() => expect(screen.getByText('未配置模型，当前只用内置词库')).toBeTruthy());
+    expect(screen.getByText(/肺结节随访/)).toBeTruthy();
+    expect(screen.getByText('复查提醒草稿')).toBeTruthy();
+    expect(screen.getAllByText(/不会自动创建提醒/).length).toBeGreaterThan(0);
+    expect(screen.getByText('仅展示草稿，不会自动创建提醒。')).toBeTruthy();
     // 词库注解没有因为模型不可用而消失
     expect(screen.getByText('磨玻璃密度影')).toBeTruthy();
   });

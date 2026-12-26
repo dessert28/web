@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from 'react-router-dom';
 import { router } from './router';
 import { replaySavedLlmConfig } from './lib/llm-config-sync';
+import { registerServiceWorker } from './lib/offline/register-sw';
 import './index.css';
 
 /*
@@ -19,7 +20,8 @@ import './index.css';
  *
  * 不 await：同步失败不该阻塞首屏（规则模式本身可用）。
  */
-void replaySavedLlmConfig();
+ void replaySavedLlmConfig();
+void registerServiceWorker();
 
 const queryClient = new QueryClient({
   defaultOptions: {

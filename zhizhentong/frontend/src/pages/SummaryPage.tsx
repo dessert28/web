@@ -44,7 +44,8 @@ import {
 import { buildTrends } from '../lib/health/markers';
 import { dedupeByLatest, extractMedications } from '../lib/health/medications';
 import { buildCheckupSuggestions } from '../lib/health/checkups';
-import { buildSummaryText, genderLabel } from '../lib/health/summary-text';
+import { buildCompactSummaryText, buildSummaryText, genderLabel } from '../lib/health/summary-text';
+import { encodeQrMatrix, qrToSvgPath } from '../lib/qr';
 import { SubPageHeader } from '../components/ui/SubPageHeader';
 import { Clamp } from '../components/ui/Fold';
 
@@ -65,6 +66,7 @@ export default function SummaryPage() {
   const [shareInfo, setShareInfo] = useState<PatientBriefToken | null>(null);
   const [shareUrlCopied, setShareUrlCopied] = useState(false);
   const [shareTokenCopied, setShareTokenCopied] = useState(false);
+  const [compactCopied, setCompactCopied] = useState(false);
   const [tokens, setTokens] = useState<PatientBriefTokenItem[]>([]);
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [tokenBusy, setTokenBusy] = useState<number | null>(null);
@@ -227,6 +229,15 @@ export default function SummaryPage() {
     ? `${window.location.origin}${shareInfo.sharePath.startsWith('/') ? '' : '/'}${shareInfo.sharePath}`
     : '';
 
+  const shareQr = useMemo(() => {
+    if (!fullShareUrl) return null;
+    try {
+      return qrToSvgPath(encodeQrMatrix(fullShareUrl));
+    } catch {
+      return null;
+    }
+  }, [fullShareUrl]);
+
   const copyShareUrl = async () => {
     if (!fullShareUrl) return;
     try {
@@ -246,6 +257,22 @@ export default function SummaryPage() {
       setTimeout(() => setShareTokenCopied(false), 2000);
     } catch {
       setShareTokenCopied(false);
+    }
+  };
+
+  const copyCompact = async () => {
+    const text = buildCompactSummaryText({
+      profile: state.profile,
+      trends,
+      records: state.records,
+      medications: meds,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      setCompactCopied(true);
+      setTimeout(() => setCompactCopied(false), 2000);
+    } catch {
+      setCompactCopied(false);
     }
   };
 
@@ -305,6 +332,13 @@ export default function SummaryPage() {
                 className="h-9 rounded-lg border border-gray-200 bg-surface px-3.5 text-sm text-gray-700 hover:border-brand-300"
               >
                 {copied ? '已复制' : '复制文字'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void copyCompact()}
+                className="h-9 rounded-lg border border-gray-200 bg-surface px-3.5 text-sm text-gray-700 hover:border-brand-300"
+              >
+                {compactCopied ? '已复制速览' : '复制 5 行速览'}
               </button>
               <button
                 type="button"
@@ -381,6 +415,23 @@ export default function SummaryPage() {
                   {shareTokenCopied ? '已复制分享码' : '复制分享码'}
                 </button>
               </div>
+
+              {shareQr ? (
+                <div className="flex items-center gap-3 rounded-lg border border-brand-200 bg-surface px-3 py-2">
+                  <svg
+                    role="img"
+                    aria-label="医生扫码打开就诊摘要"
+                    viewBox={`0 0 ${shareQr.size} ${shareQr.size}`}
+                    className="h-32 w-32 shrink-0 rounded bg-white p-1"
+                  >
+                    <rect width={shareQr.size} height={shareQr.size} fill="#ffffff" />
+                    <path d={shareQr.path} fill="#111827" />
+                  </svg>
+                  <p className="text-2xs leading-relaxed text-gray-500">
+                    医生可用手机扫码打开一次性摘要链接；链接仅能查阅一次，请勿提前自己打开。
+                  </p>
+                </div>
+              ) : null}
 
               <div className="flex flex-wrap items-center gap-2 rounded-lg border border-brand-200 bg-surface px-3 py-2">
                 <span className="text-2xs text-gray-500">分享链接</span>

@@ -40,11 +40,24 @@ export interface Turn {
   status: 'streaming' | 'done' | 'error';
 }
 
+export const MAX_WINDOW = 6;
+export const MAX_SUMMARY_CHARS = 240;
+
+export interface PendingOfflineMessage {
+  text: string;
+  question: string;
+  facts?: Record<string, unknown>;
+  knownSlots?: Record<string, unknown>;
+  round?: number;
+}
+
 export interface SendOptions {
   text: string;
   facts?: Record<string, unknown>;
   knownSlots?: Record<string, unknown>;
   round?: number;
+  /** 超过窗口的历史会话压缩摘要 */
+  memorySummary?: string;
   /**
    * 附在用户问题前的上下文（如健康档案摘要）。
    *
@@ -233,6 +246,12 @@ export function restoreTurns(items: ChatHistoryItem[]): Turn[] {
 export function useEventStream() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
+  const [pendingOffline, setPendingOffline] = useState<PendingOfflineMessage | null>(null);
+  const pendingOfflineRef = useRef<PendingOfflineMessage | null>(null);
+  const updatePendingOffline = useCallback((next: PendingOfflineMessage | null) => {
+    pendingOfflineRef.current = next;
+    setPendingOffline(next);
+  }, []);
   const abortRef = useRef<AbortController | null>(null);
 
   /**
@@ -297,6 +316,11 @@ export function useEventStream() {
     slots: {},
     round: 0,
   });
+  const memoryRef = useRef<{ summary: string; streak: number }>({ summary: '', streak: 0 });
+  const turnsRef = useRef<Turn[]>([]);
+  useEffect(() => {
+    turnsRef.current = turns;
+  }, [turns]);
 
   const send = useCallback(async (opts: SendOptions) => {
     const turnId = crypto.randomUUID();
@@ -327,6 +351,30 @@ export function useEventStream() {
         opts.text,
       );
 
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        updatePendingOffline({
+          text: outboundText,
+          question: outboundQuestion,
+          facts: opts.facts,
+          knownSlots: opts.knownSlots ?? sessionRef.current.slots,
+          round: opts.round ?? sessionRef.current.round,
+        });
+        patch((t) => ({
+          ...t,
+          status: 'done',
+          events: [
+            ...t.events,
+            {
+              type: 'caveat' as const,
+              text: '当前处于离线状态：你的描述已在本机完成隐私脱敏，恢复联网后请重新发送获取 AI 分诊建议。',
+            },
+          ],
+        }));
+        abortRef.current = null;
+        setBusy(false);
+        return;
+      }
+
       /*
        * 带上令牌 —— 不是为了鉴权（/api/chat 匿名可用），而是为了让后端
        * 知道这轮问答归属于谁、能不能落库。不带的话，登录用户刷新页面
@@ -355,7 +403,8 @@ export function useEventStream() {
           // 服务端才知道"这个槽位已经问过了"
           knownSlots: opts.knownSlots ?? sessionRef.current.slots,
           round: opts.round ?? sessionRef.current.round,
-          lowScoreStreak: opts.lowScoreStreak,
+          memorySummary: opts.memorySummary ?? compressHistoryEvicted(turnsRef.current),
+          lowScoreStreak: opts.lowScoreStreak ?? memoryRef.current.streak,
         }),
         signal: controller.signal,
       });
@@ -400,6 +449,12 @@ export function useEventStream() {
             patch((t) => ({ ...t, status: 'done' }));
             continue;
           }
+          if (evt.type === 'review_trace') {
+            const action = (evt as unknown as { action?: string }).action;
+            memoryRef.current.streak = action === 'retry'
+              ? memoryRef.current.streak + 1
+              : 0;
+          }
 
           patch((t) => ({
             ...t,
@@ -410,6 +465,10 @@ export function useEventStream() {
       }
 
       patch((t) => (t.status === 'streaming' ? { ...t, status: 'done' } : t));
+      memoryRef.current.summary = compressHistoryEvicted([
+        ...turnsRef.current,
+        { turnId, userText: opts.text, events: [], text: '', status: 'done' },
+      ]);
     } catch (err) {
       const aborted = err instanceof Error && err.name === 'AbortError';
       patch((t) => ({
@@ -429,7 +488,24 @@ export function useEventStream() {
       abortRef.current = null;
       setBusy(false);
     }
-  }, []);
+  }, [updatePendingOffline]);
+
+  const resendOffline = useCallback(async () => {
+    const pending = pendingOfflineRef.current;
+    if (!pending || abortRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    updatePendingOffline(null);
+    await send({
+      text: pending.question || pending.text,
+      facts: pending.facts,
+      knownSlots: pending.knownSlots,
+      round: pending.round,
+    });
+  }, [send, updatePendingOffline]);
+
+  const dismissOffline = useCallback(() => {
+    updatePendingOffline(null);
+  }, [updatePendingOffline]);
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
@@ -461,11 +537,30 @@ export function useEventStream() {
 
     // 第 4 步：分诊状态归零 —— 不复位这里，"重来"只清了表面
     sessionRef.current = { slots: {}, round: 0 };
+    memoryRef.current = { summary: '', streak: 0 };
+    pendingOfflineRef.current = null;
+    setPendingOffline(null);
 
     const old = sessionIdRef.current;
     sessionIdRef.current = rotateSessionId();
     if (old) void clearChatHistory(old);
   }, []);
 
-  return { turns, busy, send, stop, reset };
+  return { turns, busy, send, stop, reset, pendingOffline, resendOffline, dismissOffline };
+}
+
+/** 把超出最近 MAX_WINDOW 轮的对话压缩为 ≤240 字摘要，供下一轮上下文使用。 */
+export function compressHistoryEvicted(turns: Turn[], maxWindow = MAX_WINDOW): string {
+  if (!Array.isArray(turns) || turns.length <= maxWindow) return '';
+  const evicted = turns.slice(0, turns.length - maxWindow);
+  const parts: string[] = [];
+  for (const t of evicted) {
+    const q = (t.userText ?? '').trim();
+    const a = (t.text ?? '').trim();
+    if (!q && !a) continue;
+    parts.push(`${q ? `问：${q}` : ''}${a ? ` 答：${a}` : ''}`);
+  }
+  const joined = parts.join('；').replace(/\s+/g, ' ').trim();
+  if (joined.length <= MAX_SUMMARY_CHARS) return joined;
+  return `${joined.slice(0, MAX_SUMMARY_CHARS - 1)}…`;
 }

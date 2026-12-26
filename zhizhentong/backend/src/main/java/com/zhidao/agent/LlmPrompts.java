@@ -1,5 +1,7 @@
 package com.zhidao.agent;
 
+import java.util.List;
+
 /**
  * 三个 Agent 的系统提示词 —— 逐字对照 frontend/server/agents/llm-impl.ts。
  *
@@ -189,5 +191,27 @@ public final class LlmPrompts {
         return "待审查的回答：\n「" + answer + "」\n\n"
                 + "这条回答引用了 " + evidenceCount + " 篇资料。\n"
                 + "请给出四个维度的分数。" + JSON_ONLY;
+    }
+
+    public static final String RAG_REWRITE_SYSTEM = MEDICAL_BOUNDARY + """
+
+            你在改写患者的健康知识查询，以便检索知识库。只输出改写后的查询，不超过 120 字，不要解释。
+            保留原问题的核心意图，补全口语化表达对应的医学词汇。""";
+
+    public static final String RAG_SYNTH_SYSTEM = MEDICAL_BOUNDARY + """
+
+            你只能依据给出的资料片段回答患者问题。
+            如果资料不足，就直接说资料里没有相关内容；不得编造数值、诊断或用药建议。
+            用中文回答，不超过 400 字，句子短，必要时给出就诊准备建议。""";
+
+    public static String ragRewritePrompt(String query, int round) {
+        return "第 " + round + " 轮改写。原始查询：「" + query + "」" + JSON_ONLY.replace("JSON 对象", "改写后的查询");
+    }
+
+    public static String ragSynthPrompt(String question, List<String> sourceTexts, String facts) {
+        return "患者问题：「" + question + "」\n"
+                + (facts == null || facts.isBlank() ? "" : "健康档案背景（仅作参考，不得当作诊断）：" + facts + "\n")
+                + "证据资料：\n" + String.join("\n---\n", sourceTexts)
+                + "\n请严格依据以上资料作答。";
     }
 }

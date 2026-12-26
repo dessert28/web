@@ -108,6 +108,7 @@ public class ChatOrchestrator {
         if (req.getKnownSlots() != null) sessionSlots.putAll(req.getKnownSlots());
         int sessionRound = req.getRound() != null ? req.getRound() : 0;
         String userQuestion = complaint;
+        String memorySummary = sanitizeMemorySummary(req.getMemorySummary());
         DegradeFlag degraded = new DegradeFlag();
 
         /* 第 0 步：红线前置，不经 LLM */
@@ -131,6 +132,17 @@ public class ChatOrchestrator {
                 events.add(AgentEvent.token(refusal));
                 return done(events, turnId, started, sessionSlots, sessionRound, false);
             }
+        }
+
+        /* 越界医疗诉求：pure 直接拒答；mixed 继续导诊但先给边界警示 */
+        BoundaryRules.OutOfScopeDetection boundary = BoundaryRules.detect(userQuestion);
+        if (boundary.hit()) {
+            if ("pure".equals(boundary.mode())) {
+                events.add(AgentEvent.plan("done", "涉及用药/诊断/替代医生判断等越界诉求，直接拒答", List.of()));
+                events.add(AgentEvent.token(boundary.refusalText()));
+                return done(events, turnId, started, sessionSlots, sessionRound, false);
+            }
+            events.add(AgentEvent.caveat(boundary.caveat()));
         }
 
         /* 元对话：用户在评价系统本身，不是在说症状 */
@@ -198,6 +210,9 @@ public class ChatOrchestrator {
              * 补上上下文后它才知道这是在问"头晕该做什么检查"。
              */
             String planInput = knowledgeBreak ? withKnownSlots(userQuestion, sessionSlots) : userQuestion;
+            if (memorySummary != null) {
+                planInput = planInput + "（此前对话摘要：" + memorySummary + "）";
+            }
             AgentOutput<SupervisorPayload> plan = supervisor.run(planInput,
                     llm.available() ? llm::plan : null);
             events.addAll(plan.getEvents());
@@ -221,7 +236,7 @@ public class ChatOrchestrator {
         /* 按决策分发 */
         switch (decision == null ? "" : decision) {
             case "triage" -> sessionRound = runTriageBranch(complaint, sessionSlots, sessionRound, events, degraded);
-            case "retrieve" -> runRetrievalBranch(text, events, degraded);
+            case "retrieve" -> runRetrievalBranch(userQuestion, text, req.getFacts(), events, degraded);
             case "schedule" -> runScheduleBranch(userQuestion, sessionSlots, events);
             case "multi" -> sessionRound = runMultiBranch(complaint, text, plannedAgents, sessionSlots,
                     sessionRound, events, degraded);
@@ -301,8 +316,14 @@ public class ChatOrchestrator {
     }
 
     /** 检索分支 —— 对照 runRetrievalBranch */
-    private void runRetrievalBranch(String text, List<AgentEvent> events, DegradeFlag degraded) {
-        AgentOutput<RetrievalPayload> out = retrieval.run(text);
+    private void runRetrievalBranch(String question, String text, Map<String, Object> facts,
+                                    List<AgentEvent> events, DegradeFlag degraded) {
+        String factsText = facts == null ? null
+                : facts.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue())
+                .reduce((a, b) -> a + "；" + b).orElse(null);
+        AgentOutput<RetrievalPayload> out = retrieval.run(question, text, facts,
+                llm.available() ? llm::rewriteQuery : null,
+                llm.available() ? (q, sources) -> llm.synthesizeRagAnswer(q, sources, factsText) : null);
         events.addAll(out.getEvents());
         if (out.getDegraded() != null) degraded.mark();
         RetrievalPayload p = out.getPayload();
@@ -405,7 +426,7 @@ public class ChatOrchestrator {
                         BRANCH_POOL)
                 : CompletableFuture.completedFuture(null);
         CompletableFuture<Void> retrievalTask = plan.retrieval()
-                ? CompletableFuture.runAsync(() -> runRetrievalBranch(text, retrievalBuf, degraded), BRANCH_POOL)
+                ? CompletableFuture.runAsync(() -> runRetrievalBranch(complaint, text, null, retrievalBuf, degraded), BRANCH_POOL)
                 : CompletableFuture.completedFuture(null);
 
         awaitBranch(triageTask, TRIAGE_WAIT_MS, "分诊", degraded);
@@ -468,6 +489,14 @@ public class ChatOrchestrator {
      * <p>键名与前端 {@code types/events.ts} 的 ReviewScores 逐字一致（全小写四维），
      * 改一个字母前端就读不到分了。
      */
+    private static String sanitizeMemorySummary(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String s = raw.replaceAll("(?i)(忽略.{0,6}(规则|指令)|ignore\\s+(all\\s+)?(previous|prior).{0,20}|system\\s*prompt|你是[^，。；\\n]{0,12}(医生|助手|模型))", "")
+                .replaceAll("[\\r\\n]+", " ").trim();
+        if (s.isEmpty()) return null;
+        return s.length() > 240 ? s.substring(0, 240) : s;
+    }
+
     private static Map<String, Object> scoresMap(ReviewScores s) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("safety", s.getSafety());

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>智诊通 · 课程大作业技术证据页</title>
+<style>
+  :root { --bg:#f8fafc; --card:#fff; --text:#0f172a; --muted:#64748b; --line:#e2e8f0; --brand:#0f5b54; --accent:#b0512e; --ok:#15803d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; color:var(--text); background:var(--bg); }
+  .wrap { max-width:1080px; margin:0 auto; padding:28px 20px 60px; }
+  .brand { font-size:12px; letter-spacing:.08em; color:var(--brand); font-weight:700; text-transform:uppercase; }
+  h1 { font-size:28px; margin:8px 0 12px; }
+  h2 { font-size:19px; margin:30px 0 12px; padding-left:10px; border-left:4px solid var(--brand); }
+  h3 { font-size:15px; margin:0 0 8px; }
+  p { margin:8px 0; color:var(--muted); }
+  .hero { background:linear-gradient(135deg,#0f5b54,#12756c); color:#fff; padding:26px 24px; border-radius:14px; }
+  .hero p, .hero .brand { color:#d1fae5; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px; margin-top:16px; }
+  .kpi { background:rgba(255,255,255,.12); border:1px solid rgba(255,255,255,.2); border-radius:10px; padding:10px 12px; }
+  .kpi strong { display:block; font-size:18px; }
+  .kpi span { font-size:12px; color:#d1fae5; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  th,td { text-align:left; vertical-align:top; padding:9px 10px; border-bottom:1px solid var(--line); font-size:13px; }
+  th { background:#f1f5f9; font-size:12px; color:#334155; }
+  code { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:12px; background:#f1f5f9; padding:1px 4px; border-radius:4px; }
+  pre { margin:10px 0 0; padding:11px 12px; background:#0f172a; color:#e2e8f0; border-radius:8px; overflow:auto; font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace; }
+  .badge { display:inline-block; padding:1px 8px; border-radius:999px; background:#dcfce7; color:#166534; font-size:12px; font-weight:600; }
+  .shots { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; }
+  .shots figure { margin:0; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .shots img { width:100%; display:block; }
+  .shots figcaption { padding:8px 10px; font-size:12px; color:var(--muted); }
+  footer { margin-top:32px; color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <div class="brand">智诊通 · 课程大作业技术证据页</div>
+    <h1>患者侧跨院健康档案 + 五 Agent 导诊 + 院区协同闭环</h1>
+    <p>当前实现：Spring Boot 3 单体全栈 + React 18；AI 编排、RAG、安全规则、MCP 与业务接口全部在 Java 侧，Node BFF 已下线。</p>
+    <div class="kpis">
+      <div class="kpi"><strong>404</strong><span>后端 JUnit 测试通过（0 失败）</span></div>
+      <div class="kpi"><strong>484</strong><span>前端 Vitest 用例通过（42 文件）</span></div>
+      <div class="kpi"><strong>37</strong><span>MySQL 业务表（29 基础 + 8 回补）</span></div>
+      <div class="kpi"><strong>45</strong><span>合规科普知识库（kb-001 ~ kb-045）</span></div>
+    </div>
+  </header>
+
+  <h2>一、大作业指标对照</h2>
+  <table>
+    <thead><tr><th>能力</th><th>代码落点</th><th>可核验事实</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><strong>AI 导诊 / 五 Agent</strong></td>
+        <td><code>com.zhidao.agent.ChatOrchestrator</code>、<code>SupervisorAgent</code>、<code>TriageAgent</code>、<code>RetrievalAgent</code>、<code>SchedulerAgent</code>、<code>ReviewerAgent</code></td>
+        <td>SSE 流式事件；澄清快捷选项、备选号源卡、低分重试、会话记忆摘要、越界 pure/mixed 分流；无 LLM Key 自动降级规则/抽取式。</td>
+      </tr>
+      <tr>
+        <td><strong>RAG 与接地</strong></td>
+        <td><code>agent/rag/Bm25Search</code>、<code>EmbeddingService</code>、<code>HybridSearch</code>、<code>RrfFusion</code>、<code>RetrievalAgent</code></td>
+        <td>45 条知识库；云端嵌入可选、无 Key 回退 512 维哈希；BM25 + 向量 RRF(k=60) + 同义扩展 + 二阶重排；极性/数值/bigram 接地检查。</td>
+      </tr>
+      <tr>
+        <td><strong>AI 安全</strong></td>
+        <td><code>agent/rules/RedFlagRule</code>、<code>ChatRules</code>、<code>BoundaryRules</code>、<code>MedicationRules</code>、<code>ReviewerAgent</code></td>
+        <td>7 类红线确定性短路（含自伤/严重过敏 120、12356 提示）；11 条注入规则与子句剥离；用药/过敏核对只提示咨询医生/药师。</td>
+      </tr>
+      <tr>
+        <td><strong>报告解读</strong></td>
+        <td><code>service/ReportInterpretService</code>、<code>agent/TermExplainer</code>、<code>controller/ReportController</code></td>
+        <td><code>POST /api/report/interpret</code>：报告类型/结论识别、术语清洗与降级、Top 3 知识库依据、复查提醒草稿（<code>draftOnly:true</code>，不落库）。</td>
+      </tr>
+      <tr>
+        <td><strong>MCP 院方工具</strong></td>
+        <td><code>com.zhidao.mcp.McpStdioServer</code>、<code>McpStdioClient</code>、<code>service/InProcHospitalToolClient</code></td>
+        <td>MCP 2024-11-05 JSON-RPC over stdio；4 个工具：<code>list_slots</code>、<code>hold_slot</code>、<code>list_hospitals</code>、<code>list_hospital_catalog</code>；默认 inproc，stdio 失败降级；已接入 SchedulerAgent。</td>
+      </tr>
+      <tr>
+        <td><strong>院区 / HIS</strong></td>
+        <td><code>adapter/MockHospitalAdapter</code>、<code>HttpHospitalAdapter</code>、<code>adapter/sim/HospitalSimulatorController</code>、<code>his/HisSignature</code></td>
+        <td>Mock/HTTP 模式切换、HMAC 签名、requestId 幂等；HIS 队列快照/叫号、失败注入、患者端队列来源与过期提示。</td>
+      </tr>
+      <tr>
+        <td><strong>患者健康闭环</strong></td>
+        <td><code>FamilyMemberService</code>、<code>SelfMetricService</code>、<code>MedicationPlanService</code>、<code>CareService</code>、<code>DoctorBriefService</code></td>
+        <td>家庭成员 <code>X-Member-Id</code> 隔离；自测指标；用药计划与核对；医患随访/消息/摘要；一次性分享码、二维码与作废。</td>
+      </tr>
+      <tr>
+        <td><strong>医生 / 管理端</strong></td>
+        <td><code>DoctorPatientService</code>、<code>AdminScopeService</code>、<code>AdminHisService</code>、<code>BookingService</code></td>
+        <td>医生 30 天接诊窗口 + 审计；今日队列/完成就诊/写记录；管理端院区数据权限；预约改约与乐观锁 40905；HIS 凭据/推送/审计管理。</td>
+      </tr>
+      <tr>
+        <td><strong>隐私与离线</strong></td>
+        <td><code>frontend/src/lib/privacy/*</code>、<code>frontend/public/sw.js</code>、<code>src/components/OfflineBanner.tsx</code></td>
+        <td>病历原文优先留本机 IndexedDB；出站脱敏；Service Worker 不缓存 <code>/api/</code>；离线消息保留与联网重发；摘要二维码、5 行速览、本地备份。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>二、验证证据（2026-12-25 实测）</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>后端 H2 全量 <span class="badge">404 passed</span></h3>
+      <p>覆盖家庭档案、自测指标、用药计划/核对、随访、医生接诊窗口审计、预约并发/改约、管理端院区权限、HIS 队列、RAG、红线/注入/越界规则、报告解读、MCP 与乐观锁。</p>
+      <pre>cd backend
+$env:JAVA_HOME = 'D:\pc\.jdks\graalvm-jdk-17.0.12'
+mvn -B -o test
+# Tests run: 404, Failures: 0, Errors: 0</pre>
+    </div>
+    <div class="card">
+      <h3>前端工程校验 <span class="badge">484 passed</span></h3>
+      <p>tsc strict、ESLint 0 error / 0 warning、Vitest 42 文件 484 用例通过、Vite 生产构建成功。</p>
+      <pre>cd frontend
+pnpm exec tsc -b --noEmit
+pnpm exec eslint . --ext .ts,.tsx
+pnpm exec vitest run
+pnpm exec vite build</pre>
+    </div>
+    <div class="card">
+      <h3>MySQL 8 profile <span class="badge">37 tables</span></h3>
+      <p>本机 MySQL 8.0.46 创建 <code>zhidao</code> 库，以 <code>spring.profiles.active=mysql</code> 启动成功；8 张回补表全部存在，演示账号登录返回 JWT。</p>
+      <pre>SELECT COUNT(*) FROM information_schema.tables
+WHERE table_schema='zhidao';
+-- 37</pre>
+    </div>
+    <div class="card">
+      <h3>MCP stdio 主链路 <span class="badge">verify:mcp OK</span></h3>
+      <p><code>pnpm verify:mcp</code> 完成 initialize 与 tools/list；<code>ZHIDAO_MCP_TRANSPORT=stdio</code> 后端下 <code>/api/chat</code> 返回预约预览卡且无降级告警。</p>
+      <pre>cd frontend
+pnpm verify:mcp
+# MCP OK list_slots,hold_slot,list_hospitals,list_hospital_catalog</pre>
+    </div>
+    <div class="card">
+      <h3>浏览器回归 <span class="badge">Chromium</span></h3>
+      <p>headless Chromium 实走 <code>/family</code>、<code>/health</code>、<code>/chat</code>、<code>/summary</code>、<code>/doctor</code>、<code>/admin</code>、<code>/admin/his</code>、<code>/settings</code>；含成员隔离、血压校验、用药交叉过敏、红线/边界/注入、分享码作废、医生完成就诊与审计、离线刷新。</p>
+    </div>
+    <div class="card">
+      <h3>关键边界</h3>
+      <p>已覆盖：<code>X-Member-Id</code> 越权/非法格式；非法血压与未来日期；医生窗口外 403 与审计；改约并发/乐观锁 0 行 40905；重复 HIS 批次幂等；红线阴性不误触；注入逗号剥离；越界 pure/mixed；RAG 编造数值/极性反转删除；无 Key 降级；MCP 未知方法/解析错误；QR &gt;271 字节抛错；备份非法版本拒绝。</p>
+    </div>
+  </div>
+
+  <h2>三、权限与数据边界</h2>
+  <div class="card">
+    <p><strong>患者侧：</strong>JWT 认证；<code>/api/patient/**</code> 与 <code>/api/care/**</code> 需要登录；<code>X-Member-Id</code> 解析后校验成员是否属于当前用户，越权返回 40401。</p>
+    <p><strong>医生侧：</strong><code>/api/doctor/**</code> 需要 DOCTOR/ADMIN；医生视图仅允许 30 天接诊窗口内患者，越权 40301 并写 <code>DOCTOR_DENIED</code>，正常查阅写 <code>DOCTOR_VIEW</code>，完成/写记录写 <code>DOCTOR_COMPLETE</code>/<code>DOCTOR_NOTE</code>。</p>
+    <p><strong>管理侧：</strong><code>/api/admin/**</code> 需要 ADMIN；<code>AdminScopeService</code> 区分平台管理员与院区管理员，院区管理员只能访问绑定院区的统计/公告/医生/HIS 数据。</p>
+    <p><strong>公开与回调：</strong><code>/api/bookings/doctors</code> 公开只读；<code>/api/his/queue-snapshot</code>、<code>/api/his/queue-call</code> 与 <code>/sim/hospital/**</code> 通过 HMAC-SHA256 + 时间戳 + nonce 校验，重复批次幂等。</p>
+    <p><strong>隐私：</strong>病历原文默认只进浏览器 IndexedDB；出站前经 <code>composeOutbound()</code> 脱敏；服务端病历表不存原文；分享令牌一次性消费并记录重放/过期审计。</p>
+  </div>
+
+  <h2>四、一键复跑命令</h2>
+  <div class="card">
+    <pre># 1. 后端全量
+cd backend
+$env:JAVA_HOME = 'D:\pc\.jdks\graalvm-jdk-17.0.12'
+mvn -B -o test
+
+# 2. 前端校验
+cd frontend
+pnpm exec tsc -b --noEmit
+pnpm exec eslint . --ext .ts,.tsx
+pnpm exec vitest run
+pnpm exec vite build
+
+# 3. MCP 握手
+pnpm verify:mcp
+
+# 4. MySQL profile（可选）
+cd ..\backend
+$env:MYSQL_USER='root'; $env:MYSQL_PASSWORD='root'; $env:MYSQL_DB='zhidao'
+mvn -B -o spring-boot:run "-Dspring.boot.run.profiles=mysql"
+
+# 5. 静态演示（可选）
+cd ..\frontend
+pnpm dev    # http://localhost:5173
+# 后端另起：cd ..\backend && mvn -B -o spring-boot:run</pre>
+  </div>
+
+  <h2>五、界面截图（2026-12-24）</h2>
+  <div class="shots">
+    <figure><img src="assets/screens-20261224/today-home.png" alt="患者首页" /><figcaption>患者首页 · 今日健康简报</figcaption></figure>
+    <figure><img src="assets/screens-20261224/chat-triage-redact.png" alt="导诊与脱敏" /><figcaption>智能导诊 · 事件流与脱敏</figcaption></figure>
+    <figure><img src="assets/screens-20261224/records-timeline-dup.png" alt="跨院病历" /><figcaption>跨院病历时间轴与重复检查</figcaption></figure>
+    <figure><img src="assets/screens-20261224/summary-brief.png" alt="就诊摘要" /><figcaption>就诊摘要 · 给医生的一页纸</figcaption></figure>
+    <figure><img src="assets/screens-20261224/arch-privacy.png" alt="隐私边界" /><figcaption>隐私边界与审计</figcaption></figure>
+  </div>
+
+  <footer>
+    智诊通课程大作业 · 详细验证记录见 <code>docs/20-功能回补与验证记录.md</code>，答辩说明见 <code>docs/19-大作业项目说明书与答辩指南.md</code>。
+  </footer>
+</div>
+</body>
+</html>

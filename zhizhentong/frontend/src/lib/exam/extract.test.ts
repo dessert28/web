@@ -9,7 +9,8 @@
  * ------------------------------------------------------------------ */
 
 import { describe, expect, it } from 'vitest';
-import { BRIEF_LIMIT, extractDraft } from './extract';
+import { BRIEF_LIMIT, detectUploadMetaConflict, extractDraft } from './extract';
+import type { HospitalCatalogEntry } from '../api';
 
 const RAW = `患者：张伟，身份证 110101199003071234，手机 13812345678。
 主诉：血糖控制不佳三个月。
@@ -81,5 +82,110 @@ describe('extractDraft：检查项目', () => {
     const d = extractDraft('血常规');
     expect(d.kind).toBe('record');
     expect(d.examItems).toEqual([]);
+  });
+});
+
+const HOSPITALS: HospitalCatalogEntry[] = [
+  {
+    code: 'Z2-JFL',
+    name: '浙江大学医学院附属第二医院（解放路院区）（演示）',
+    departments: ['内分泌科', '心血管内科', '临床心理科'],
+  },
+  {
+    code: 'Z2-BJ',
+    name: '浙江大学医学院附属第二医院（滨江院区）（演示）',
+    departments: ['内分泌科', '呼吸内科'],
+  },
+];
+
+describe('extractDraft & detectUploadMetaConflict：院区与科室核对', () => {
+  it('从脱敏文本的显式「医院：」「科室：」标签抽取院区和科室', () => {
+    const d = extractDraft('医院：浙大二院（滨江院区） 科室：内分泌科\n主诉：复查血糖');
+    expect(d.detectedHospital).toBe('浙大二院（滨江院区）');
+    expect(d.detectedDepartment).toBe('内分泌科');
+  });
+
+  it('支持分开写的「医院：」与「院区：」标签，且只读 redactedText', () => {
+    const d = extractDraft('医院：未脱敏医院 科室：心内科', {
+      redactedText: '医院：浙江大学医学院附属第二医院  院区：滨江院区\n科室：内分泌科',
+    });
+    expect(d.detectedHospital).toBe('浙江大学医学院附属第二医院（滨江院区）');
+    expect(d.detectedDepartment).toBe('内分泌科');
+  });
+
+  it('标签后为空值或只有下一个标签时返回 null', () => {
+    const d = extractDraft('医院：\n科室：   ');
+    expect(d.detectedHospital).toBeNull();
+    expect(d.detectedDepartment).toBeNull();
+
+    const d2 = extractDraft('医院： 科室：内分泌科');
+    expect(d2.detectedHospital).toBeNull();
+    expect(d2.detectedDepartment).toBe('内分泌科');
+  });
+
+  it('正文院区与科室均与当前选择冲突时返回两项修正建议', () => {
+    const d = extractDraft('医院：浙大二院（滨江院区） 科室：内分泌科\n空腹血糖 7.8 mmol/L');
+    const conflict = detectUploadMetaConflict(
+      d,
+      { hospitalCode: 'Z2-JFL', department: '临床心理科' },
+      HOSPITALS,
+    );
+    expect(conflict).toEqual({
+      suggestedHospitalCode: 'Z2-BJ',
+      suggestedHospitalName: '浙江大学医学院附属第二医院（滨江院区）（演示）',
+      suggestedDepartment: '内分泌科',
+      detectedHospital: '浙大二院（滨江院区）',
+      detectedDepartment: '内分泌科',
+    });
+  });
+
+  it('支持仅凭院区关键词（如 滨江 / 解放路）或全名子串匹配目录', () => {
+    const bj = extractDraft('院区：滨江\n科室：内分泌科');
+    expect(
+      detectUploadMetaConflict(bj, { hospitalCode: 'Z2-JFL', department: '内分泌科' }, HOSPITALS),
+    ).toMatchObject({
+      suggestedHospitalCode: 'Z2-BJ',
+      suggestedDepartment: null,
+    });
+
+    const jfl = extractDraft('医院：浙江大学医学院附属第二医院（解放路院区）\n科室：内分泌科');
+    expect(
+      detectUploadMetaConflict(jfl, { hospitalCode: 'Z2-BJ', department: '内分泌科' }, HOSPITALS),
+    ).toMatchObject({
+      suggestedHospitalCode: 'Z2-JFL',
+      suggestedDepartment: null,
+    });
+  });
+
+  it('院区一致、仅科室不同（含未填写科室）时仅提示科室', () => {
+    const d = extractDraft('医院：浙大二院（滨江院区） 科室：内分泌科');
+    expect(
+      detectUploadMetaConflict(d, { hospitalCode: 'Z2-BJ', department: '' }, HOSPITALS),
+    ).toEqual({
+      suggestedHospitalCode: null,
+      suggestedHospitalName: null,
+      suggestedDepartment: '内分泌科',
+      detectedHospital: '浙大二院（滨江院区）',
+      detectedDepartment: '内分泌科',
+    });
+  });
+
+  it('院区与科室均一致时返回 null', () => {
+    const d = extractDraft('医院：浙大二院（滨江院区） 科室：内分泌科');
+    expect(
+      detectUploadMetaConflict(d, { hospitalCode: 'Z2-BJ', department: '内分泌科' }, HOSPITALS),
+    ).toBeNull();
+  });
+
+  it('院区无法唯一区分或不在目录中时不误报院区冲突', () => {
+    const ambiguous = extractDraft('医院：浙江大学医学院附属第二医院\n科室：内分泌科');
+    expect(
+      detectUploadMetaConflict(ambiguous, { hospitalCode: 'Z2-JFL', department: '内分泌科' }, HOSPITALS),
+    ).toBeNull();
+
+    const unknown = extractDraft('医院：某社区卫生服务中心\n科室：全科');
+    expect(
+      detectUploadMetaConflict(unknown, { hospitalCode: 'Z2-JFL', department: '全科' }, HOSPITALS),
+    ).toBeNull();
   });
 });

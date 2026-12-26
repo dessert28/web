@@ -8,6 +8,8 @@ import com.zhidao.agent.RedactionService;
 import com.zhidao.agent.TermExplainer;
 import com.zhidao.observability.ChatLimiter;
 import com.zhidao.observability.ClientIp;
+import com.zhidao.service.ReportInterpretService;
+import java.time.LocalDate;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -34,17 +36,42 @@ public class ReportController {
     private final RedactionService redaction;
     private final ObjectMapper objectMapper;
     private final ChatLimiter reportLimiter;
+    private final ReportInterpretService interpretService;
 
     public ReportController(ChatClientFactory clientFactory, LlmConfigService config,
                             TermExplainer explainer, RedactionService redaction,
                             ObjectMapper objectMapper,
-                            @Qualifier("reportLimiter") ChatLimiter reportLimiter) {
+                            @Qualifier("reportLimiter") ChatLimiter reportLimiter,
+                            ReportInterpretService interpretService) {
         this.clientFactory = clientFactory;
         this.config = config;
         this.explainer = explainer;
         this.redaction = redaction;
         this.objectMapper = objectMapper;
         this.reportLimiter = reportLimiter;
+        this.interpretService = interpretService;
+    }
+
+    public record InterpretBody(String text, List<String> known, String fileName) {
+    }
+
+    /** 报告循证解读：解析 + 术语（可降级）+ 知识库依据 + 复查提醒草稿。 */
+    @PostMapping("/interpret")
+    public ResponseEntity<?> interpret(@RequestBody(required = false) InterpretBody body) {
+        if (body == null || body.text() == null || body.text().trim().isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "ok", false, "reason", "bad_input", "message", "缺少报告正文"));
+        }
+        if (body.text().length() > 20000) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "ok", false, "reason", "bad_input", "message", "报告正文过长"));
+        }
+        String fileName = body.fileName();
+        if (fileName != null && fileName.length() > 200) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "ok", false, "reason", "bad_input", "message", "文件名过长"));
+        }
+        return ResponseEntity.ok(interpretService.interpret(body.text(), body.known(), fileName, LocalDate.now()));
     }
 
     public record TermsBody(String text, List<String> known) {}

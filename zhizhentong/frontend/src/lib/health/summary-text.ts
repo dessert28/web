@@ -78,7 +78,11 @@ export function buildSummaryText(input: SummaryInput, today = new Date().toLocal
     lines.push('');
     lines.push('【近期指标】');
     for (const t of trends) {
-      const last = t.points[t.points.length - 1]!;
+      const last = t.points[t.points.length - 1];
+      if (!last) {
+        lines.push(`  ${t.name} ${t.latest} ${t.unit}`);
+        continue;
+      }
       const flag = last.level === 'normal' ? '' : last.level === 'high' ? ' 偏高' : ' 偏低';
       lines.push(`  ${t.name} ${t.latest} ${t.unit}${flag}（${last.date}）`);
     }
@@ -105,4 +109,68 @@ export function buildSummaryText(input: SummaryInput, today = new Date().toLocal
   );
 
   return lines.join('\n');
+}
+
+/**
+ * 生成“医生版 5 行速览”纯文本摘要，便于门诊 30 秒快速浏览或粘贴。
+ */
+export function buildCompactSummaryText(
+  input: SummaryInput,
+  today = new Date().toLocaleDateString('sv-SE'),
+): string {
+  const { profile: p, trends, records, medications } = input;
+  const hospitalCount = new Set(records.map((r) => r.hospitalCode)).size;
+
+  const basics: string[] = [];
+  if (p?.age) basics.push(`${p.age}岁`);
+  const g = genderLabel(p?.gender);
+  if (g) basics.push(g);
+  const basicsStr = basics.length ? `${basics.join('·')} ` : '';
+  const line1 = `【患者速览】${basicsStr}(整理 ${today}，${hospitalCount} 家医院 ${records.length} 份记录)`;
+
+  const allergyStr = p?.allergies?.length ? p.allergies.join('、') : '无已知记录';
+  const chronicStr = p?.chronics?.length ? p.chronics.join('、') : '无已知记录';
+  const line2 = `过敏：${allergyStr} ｜ 慢病：${chronicStr}`;
+
+  let medText = '无记录';
+  if (medications.length) {
+    medText = medications
+      .slice(0, 5)
+      .map((m) => (m.dose ? `${m.name} ${m.dose}` : m.name))
+      .join('、');
+    if (medications.length > 5) medText += ` 等${medications.length}种`;
+  } else if (p?.medications?.length) {
+    medText = p.medications.slice(0, 5).join('、');
+    if (p.medications.length > 5) medText += ` 等${p.medications.length}种`;
+  }
+  const line3 = `在用药：${medText}`;
+
+  let trendText = '无记录';
+  if (trends.length) {
+    trendText = trends
+      .slice(0, 4)
+      .map((t) => {
+        const last = t.points[t.points.length - 1];
+        const flag = !last || last.level === 'normal' ? '' : last.level === 'high' ? '(偏高)' : '(偏低)';
+        return `${t.name} ${t.latest}${t.unit}${flag}`;
+      })
+      .join('；');
+  }
+  const line4 = `近期指标：${trendText}`;
+
+  let visitText = '无记录';
+  if (records.length) {
+    const sorted = [...records].sort((a, b) => b.visitDate.localeCompare(a.visitDate));
+    visitText = sorted
+      .slice(0, 2)
+      .map((r) =>
+        [r.visitDate, hospitalName(r.hospitalCode), r.department ?? '', r.diagnosisBrief ?? '']
+          .filter((x) => x && String(x).trim())
+          .join(' '),
+      )
+      .join('；');
+  }
+  const line5 = `近期就诊：${visitText}`;
+
+  return [line1, line2, line3, line4, line5].join('\n');
 }
