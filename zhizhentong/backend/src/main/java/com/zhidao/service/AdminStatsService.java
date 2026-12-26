@@ -72,26 +72,10 @@ public class AdminStatsService {
         return overview(null);
     }
 
-    /**
-     * 首页概览。
-     *
-     * <p>十项数字一次返回，而不是让前端并行发十个请求：
-     * 概览页打开时十个请求里任何一个慢，整页都在等；
-     * 而它们本来就该是同一时刻的快照 —— 分开查会出现
-     * "用户数已经变了、预约数还是旧的"这种自相矛盾的画面。
-     *
-     * <p><b>院区口径只说一半的话会误导人</b>，所以这里按字段分别说明：
-     * <ul>
-     *   <li>院区数 / 院内地点 / 预约 / 病历 / 今日预约 —— 跟着 hospitalCode 走，
-     *       筛了单院区就只算这一个院区；</li>
-     *   <li>用户四项 + 公告条数 —— <b>永远是全院</b>。{@code sys_user} 与
-     *       {@code sys_notice} 都没有院区字段，硬拿一个院区去过滤它们只能编一个
-     *       假口径出来。前端必须把这点写在界面上，否则"单院区视角下还有 5 个患者"
-     *       会被读成"这个院区有 5 个患者"。</li>
-     * </ul>
-     */
+    /** 院区数据按授权范围汇总，全局账号统计仅平台管理员可见。 */
     public Overview overview(String hospitalCode) {
-        Set<String> codes = scopeService.current().effectiveFilter(hospitalCode);
+        AdminScope scope = scopeService.current();
+        Set<String> codes = scope.effectiveFilter(hospitalCode);
         LocalDate today = LocalDate.now();
         LocalDateTime dayStart = today.atStartOfDay();
         LocalDateTime dayEnd = today.plusDays(1).atStartOfDay();
@@ -107,13 +91,13 @@ public class AdminStatsService {
         }
 
         return new Overview(
-                count(userMapper.selectCount(null)),
-                count(userMapper.selectCount(new LambdaQueryWrapper<SysUser>()
-                        .eq(SysUser::getRole, "PATIENT"))),
-                count(userMapper.selectCount(new LambdaQueryWrapper<SysUser>()
-                        .eq(SysUser::getRole, "DOCTOR"))),
-                count(userMapper.selectCount(new LambdaQueryWrapper<SysUser>()
-                        .eq(SysUser::getRole, "ADMIN"))),
+                scope.platform() ? count(userMapper.selectCount(null)) : null,
+                scope.platform() ? count(userMapper.selectCount(new LambdaQueryWrapper<SysUser>()
+                        .eq(SysUser::getRole, "PATIENT"))) : null,
+                scope.platform() ? count(userMapper.selectCount(new LambdaQueryWrapper<SysUser>()
+                        .eq(SysUser::getRole, "DOCTOR"))) : null,
+                scope.platform() ? count(userMapper.selectCount(new LambdaQueryWrapper<SysUser>()
+                        .eq(SysUser::getRole, "ADMIN"))) : null,
                 hospitalCount,
                 count(placeMapper.selectCount(new LambdaQueryWrapper<HospitalPlace>()
                         .in(codes != null, HospitalPlace::getHospitalCode, codes))),
@@ -121,7 +105,8 @@ public class AdminStatsService {
                         .in(codes != null, BookingOrder::getHospitalCode, codes))),
                 count(recordMapper.selectCount(new LambdaQueryWrapper<MedicalRecord>()
                         .in(codes != null, MedicalRecord::getHospitalCode, codes))),
-                count(noticeMapper.selectCount(null)),
+                count(noticeMapper.selectCount(new LambdaQueryWrapper<SysNotice>()
+                        .in(codes != null, SysNotice::getHospitalCode, codes))),
                 count(bookingMapper.selectCount(new LambdaQueryWrapper<BookingOrder>()
                         .in(codes != null, BookingOrder::getHospitalCode, codes)
                         .ge(BookingOrder::getVisitTime, dayStart)
@@ -343,10 +328,10 @@ public class AdminStatsService {
      * 字段名一旦是字符串，拼错时编译器不会报错，前端只会拿到 undefined。
      */
     public record Overview(
-            long userCount,
-            long patientCount,
-            long doctorCount,
-            long adminCount,
+            Long userCount,
+            Long patientCount,
+            Long doctorCount,
+            Long adminCount,
             long hospitalCount,
             long placeCount,
             long bookingCount,

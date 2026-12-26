@@ -28,6 +28,11 @@ public interface DoctorScheduleMapper extends BaseMapper<DoctorSchedule> {
      * @return 受影响行数：1 扣减成功，0 表示无余量或记录不可用
      */
     @Update("UPDATE doctor_schedule SET remaining_slots = remaining_slots - 1 "
-            + "WHERE id = #{id} AND remaining_slots > 0 AND deleted = 0")
+            + "WHERE id = #{id} AND enabled = TRUE AND remaining_slots > 0 AND deleted = 0")
     int decrementRemaining(@Param("id") Long id);
+
+    /** 退回已占用的排班号源，余量最多恢复到排班总量。 */
+    @Update("UPDATE doctor_schedule SET remaining_slots = remaining_slots + 1 "
+            + "WHERE id = #{id} AND remaining_slots < total_slots AND deleted = 0")
+    int incrementRemaining(@Param("id") Long id);
 }

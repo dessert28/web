@@ -119,6 +119,7 @@ CREATE TABLE booking_order (
   remark            VARCHAR(500),
   doctor_id         BIGINT                COMMENT '排班医生 id；为空表示按科室挂号',
   doctor_name       VARCHAR(64)           COMMENT '医生姓名快照',
+  doctor_schedule_id BIGINT               COMMENT '实际占用的医生排班 id',
   checkin_at        DATETIME              COMMENT '本地签到时间；不代表院方侧已报到',
   version           INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本',
   created_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,

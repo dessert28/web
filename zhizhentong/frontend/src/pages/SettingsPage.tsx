@@ -266,8 +266,10 @@ export default function SettingsPage() {
       const a = document.createElement('a');
       a.href = url;
       a.download = `zhidao-local-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
       setBackupMsg(`已导出 ${data.records.length} 条本地记录。`);
     } catch {
       setBackupMsg('导出失败：当前浏览器无法读取本地存储。');
@@ -545,7 +547,7 @@ export default function SettingsPage() {
           />
         </div>
         {backupMsg ? (
-          <p className="mt-2 rounded-lg bg-gray-50 px-3 py-2 text-xs leading-relaxed text-gray-700">
+          <p role="status" className="mt-2 rounded-lg bg-gray-50 px-3 py-2 text-xs leading-relaxed text-gray-700">
             {backupMsg}
           </p>
         ) : null}

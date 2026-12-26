@@ -250,7 +250,11 @@ public class DoctorService {
      */
     @Transactional
     public Long create(DoctorRequest req) {
-        scopeService.current().requireAllowed(req.hospitalCode() == null ? null : req.hospitalCode().trim());
+        AdminScope scope = scopeService.current();
+        scope.requireAllowed(req.hospitalCode() == null ? null : req.hospitalCode().trim());
+        if (!scope.platform() && req.userId() != null) {
+            throw new BizException(40301, "医生账号绑定仅平台管理员可操作");
+        }
         Validated v = validateDoctorRequest(req);
         Doctor d = new Doctor();
         applyDoctor(d, req, v);
@@ -277,8 +281,12 @@ public class DoctorService {
         if (d == null) {
             throw new BizException(40400, "医生不存在");
         }
-        scopeService.current().requireAllowed(d.getHospitalCode());
-        scopeService.current().requireAllowed(req.hospitalCode() == null ? null : req.hospitalCode().trim());
+        AdminScope scope = scopeService.current();
+        scope.requireAllowed(d.getHospitalCode());
+        scope.requireAllowed(req.hospitalCode() == null ? null : req.hospitalCode().trim());
+        if (!scope.platform() && !java.util.Objects.equals(req.userId(), d.getUserId())) {
+            throw new BizException(40301, "医生账号绑定仅平台管理员可操作");
+        }
         Validated v = validateDoctorRequest(req);
         applyDoctor(d, req, v);
         doctorMapper.updateById(d);

@@ -213,6 +213,13 @@ public class BookingController {
         return ApiResult.ok(bookingService.checkIn(CurrentUser.id(), id));
     }
 
+    @GetMapping("/{id}/alternatives")
+    public ApiResult<List<HospitalAdapter.Slot>> alternatives(
+            @PathVariable long id,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        return ApiResult.ok(bookingService.rescheduleAlternatives(CurrentUser.id(), id, date));
+    }
+
     @PostMapping("/{id}/reschedule")
     public ApiResult<BookingOrder> reschedule(@PathVariable long id,
                                               @Valid @RequestBody RescheduleRequest req) {

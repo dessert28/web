@@ -1,12 +1,11 @@
 /* ------------------------------------------------------------------
  * 本地病历备份文件 —— 原文不出设备的换机/防丢兜底
  *
- * 备份只在浏览器内生成 JSON 文件，不上传任何服务器。导入时逐条校验
- * 必要字段并复用 IndexedDB 的 id 去重；不做“自动同步”，避免把无 E2EE
- * 的跨设备同步伪装成加密方案。
+ * 浏览器在本地生成 JSON 文件。导入时先校验记录，再按 IndexedDB 的 id 去重。
  * ------------------------------------------------------------------ */
 
-import { listRecords, type LocalRecord } from './records';
+import { z } from 'zod';
+import { isAvailable, listRecords, type LocalRecord } from './records';
 
 export const BACKUP_APP = 'zhidao-local-backup';
 export const BACKUP_VERSION = 1;
@@ -19,6 +18,9 @@ export interface LocalBackup {
 }
 
 export async function buildBackup(): Promise<LocalBackup> {
+  if (!(await isAvailable())) {
+    throw new Error('浏览器本地存储不可用');
+  }
   return {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
@@ -31,16 +33,24 @@ export type ParsedBackup =
   | { ok: true; records: LocalRecord[] }
   | { ok: false; message: string };
 
-function isRecordLike(v: unknown): v is LocalRecord {
-  if (!v || typeof v !== 'object') return false;
-  const r = v as Record<string, unknown>;
-  return (
-    typeof r.id === 'string' &&
-    r.id.length > 0 &&
-    typeof r.rawText === 'string' &&
-    typeof r.uploadedAt === 'number'
-  );
-}
+const localRecordSchema = z.object({
+  id: z.string().min(1),
+  fileName: z.string(),
+  fileSize: z.number().int().nonnegative(),
+  mimeType: z.string(),
+  uploadedAt: z.number().int().nonnegative(),
+  rawText: z.string(),
+  visitDate: z.string(),
+  hospitalCode: z.string(),
+  department: z.string(),
+  kind: z.enum(['record', 'examOrder']).optional(),
+  examItems: z.array(z.object({
+    name: z.string(),
+    placeType: z.string(),
+    fasting: z.boolean().nullable(),
+    evidence: z.string(),
+  })).optional(),
+});
 
 /** 解析并校验备份文件；任何不合法字段都给出可操作的错误，不静默吞掉。 */
 export function parseBackup(text: string): ParsedBackup {
@@ -63,9 +73,9 @@ export function parseBackup(text: string): ParsedBackup {
   if (!Array.isArray(o.records)) {
     return { ok: false, message: '备份里缺少 records 列表。' };
   }
-  const records = o.records.filter(isRecordLike);
-  if (records.length !== o.records.length) {
-    return { ok: false, message: '备份中有记录缺少必要字段，已中止导入。' };
+  const records = z.array(localRecordSchema).safeParse(o.records);
+  if (!records.success) {
+    return { ok: false, message: '备份中有记录字段缺失或格式错误，已中止导入。' };
   }
-  return { ok: true, records };
+  return { ok: true, records: records.data };
 }

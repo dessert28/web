@@ -172,19 +172,21 @@ export async function clearAll(): Promise<void> {
  */
 export async function importRecords(records: readonly LocalRecord[]): Promise<number> {
   const db = await getDB();
-  if (!db) return 0;
+  if (!db) throw new Error('浏览器本地存储不可用');
+  const tx = db.transaction(STORE, 'readwrite');
   let written = 0;
-  for (const r of records) {
-    if (!r || typeof r.id !== 'string' || !r.id) continue;
-    const existing = await db.get(STORE, r.id);
-    if (existing) continue;
-    await db.put(STORE, {
-      ...r,
-      uploadedAt: Number.isFinite(r.uploadedAt) ? r.uploadedAt : Date.now(),
-    });
-    written += 1;
+  try {
+    for (const record of records) {
+      if ((await tx.store.getKey(record.id)) !== undefined) continue;
+      await tx.store.add(record);
+      written += 1;
+    }
+    await tx.done;
+    return written;
+  } catch (error) {
+    await tx.done.catch(() => undefined);
+    throw error;
   }
-  return written;
 }
 
 /** 占用空间估算（给"你占用了多少本地空间"用） */

@@ -7,12 +7,15 @@ import com.zhidao.common.BizException;
 import com.zhidao.dto.BookingRequest;
 import com.zhidao.dto.RescheduleRequest;
 import com.zhidao.entity.BookingOrder;
+import com.zhidao.entity.DoctorSchedule;
 import com.zhidao.mapper.BookingOrderMapper;
+import com.zhidao.mapper.DoctorScheduleMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -77,6 +80,9 @@ class BookingConcurrencyTest {
 
     @Autowired
     private BookingOrderMapper bookingMapper;
+
+    @Autowired
+    private DoctorScheduleMapper scheduleMapper;
 
     @Autowired
     private HospitalAdapterRegistry adapters;
@@ -323,6 +329,49 @@ class BookingConcurrencyTest {
         assertThat(moved.getVisitTime()).isEqualTo(target);
         assertThat(moved.getExternalOrderNo()).isNotEqualTo(oldExternal);
         assertThat(moved.getStatus()).isEqualTo(BookingOrder.STATUS_CREATED);
+    }
+
+    @Test
+    @Transactional
+    void rescheduleTransfersDoctorScheduleCapacity() {
+        String hospital = HospitalAdapterRegistry.DEMO_CODE;
+        BookingOrder departmentOrder = bookingService.create(1L,
+                new BookingRequest(hospital, DEPT, visitTime, null));
+        long doctorId = departmentOrder.getDoctorId();
+        bookingService.changeStatus(1L, departmentOrder.getId(), BookingOrder.STATUS_CANCELLED);
+        LocalDateTime oldTime = visitTime.plusDays(14);
+        LocalDateTime newTime = oldTime.plusDays(1);
+        DoctorSchedule oldSchedule = insertSchedule(doctorId, oldTime);
+        DoctorSchedule newSchedule = insertSchedule(doctorId, newTime);
+
+        BookingOrder order = bookingService.create(1L,
+                new BookingRequest(hospital, DEPT, oldTime, null, doctorId));
+        assertThat(scheduleMapper.selectById(oldSchedule.getId()).getRemainingSlots()).isZero();
+        assertThat(bookingService.rescheduleAlternatives(1L, order.getId(), newTime.toLocalDate()))
+                .extracting(HospitalAdapter.Slot::visitTime)
+                .contains(newTime);
+        assertThat(bookingService.rescheduleAlternatives(1L, order.getId(), newTime.plusDays(1).toLocalDate()))
+                .isEmpty();
+
+        BookingOrder moved = bookingService.reschedule(1L, order.getId(), new RescheduleRequest(newTime, null));
+        assertThat(moved.getDoctorScheduleId()).isEqualTo(newSchedule.getId());
+        assertThat(scheduleMapper.selectById(oldSchedule.getId()).getRemainingSlots()).isEqualTo(1);
+        assertThat(scheduleMapper.selectById(newSchedule.getId()).getRemainingSlots()).isZero();
+
+        bookingService.changeStatus(1L, moved.getId(), BookingOrder.STATUS_CANCELLED);
+        assertThat(scheduleMapper.selectById(newSchedule.getId()).getRemainingSlots()).isEqualTo(1);
+    }
+
+    private DoctorSchedule insertSchedule(long doctorId, LocalDateTime visitTime) {
+        DoctorSchedule schedule = new DoctorSchedule();
+        schedule.setDoctorId(doctorId);
+        schedule.setWorkDate(visitTime.toLocalDate());
+        schedule.setPeriod(visitTime.getHour() < 12 ? "AM" : "PM");
+        schedule.setTotalSlots(1);
+        schedule.setRemainingSlots(1);
+        schedule.setEnabled(true);
+        scheduleMapper.insert(schedule);
+        return schedule;
     }
 
     @Test

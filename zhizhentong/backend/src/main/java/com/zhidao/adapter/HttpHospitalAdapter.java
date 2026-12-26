@@ -183,6 +183,11 @@ public class HttpHospitalAdapter implements HospitalAdapter {
     }
 
     @Override
+    public boolean reportsLiveAvailability() {
+        return true;
+    }
+
+    @Override
     public List<Slot> querySlots(String department, LocalDate date) {
         if (department == null || department.isBlank() || date == null) {
             return List.of();

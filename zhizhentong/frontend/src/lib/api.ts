@@ -1156,6 +1156,10 @@ export function getBookingDoctors(hospitalCode: string, department: string) {
   return request<BookingDoctor[]>(`/api/bookings/doctors?${q.toString()}`);
 }
 
+export function getRescheduleAlternatives(id: number, date: string) {
+  return request<SlotItem[]>(`/api/bookings/${id}/alternatives?${new URLSearchParams({ date })}`);
+}
+
 /** 患者改约：换就诊时间，可选同院区同科室的医生 */
 export function rescheduleBooking(
   id: number,
@@ -1350,10 +1354,10 @@ export interface AdminPlace {
 }
 
 export interface AdminStatsOverview {
-  userCount: number;
-  patientCount: number;
-  doctorCount: number;
-  adminCount: number;
+  userCount: number | null;
+  patientCount: number | null;
+  doctorCount: number | null;
+  adminCount: number | null;
   hospitalCount: number;
   placeCount: number;
   bookingCount: number;

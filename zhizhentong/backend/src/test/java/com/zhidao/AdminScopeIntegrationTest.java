@@ -15,6 +15,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -74,9 +75,11 @@ class AdminScopeIntegrationTest {
             assertThat(scopeData.path("platform").asBoolean()).isFalse();
             assertThat(scopeData.path("hospitalCodes").toString()).contains("Z2-BJ");
 
-            mvc.perform(get("/api/admin/stats/overview")
+            String overview = mvc.perform(get("/api/admin/stats/overview")
                             .header("Authorization", "Bearer " + scopedToken))
-                    .andExpect(status().isOk());
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+            assertThat(json.readTree(overview).path("data").hasNonNull("userCount")).isFalse();
 
             mvc.perform(get("/api/admin/stats/overview")
                             .param("hospitalCode", "Z2-BJ")
@@ -103,6 +106,16 @@ class AdminScopeIntegrationTest {
                     .andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
             assertThat(doctors).doesNotContain("Z2-JFL");
+
+            mvc.perform(get("/api/admin/departments")
+                            .param("hospitalCode", "Z2-JFL")
+                            .header("Authorization", "Bearer " + scopedToken))
+                    .andExpect(status().isForbidden());
+            for (String path : List.of("/api/admin/stats/roles", "/api/admin/roles",
+                    "/api/admin/knowledge/documents", "/api/doctor/queue")) {
+                mvc.perform(get(path).header("Authorization", "Bearer " + scopedToken))
+                        .andExpect(status().isForbidden());
+            }
 
             String hisCreds = mvc.perform(get("/api/admin/his/credentials")
                             .header("Authorization", "Bearer " + scopedToken))

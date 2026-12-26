@@ -58,6 +58,11 @@ public interface HospitalAdapter {
      */
     List<Slot> querySlots(String department, LocalDate date);
 
+    /** 院方返回的余量已经包含自身预约占用。 */
+    default boolean reportsLiveAvailability() {
+        return false;
+    }
+
     /**
      * 下单。
      *

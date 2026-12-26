@@ -49,6 +49,7 @@ import {
   getBookings,
   getProfile,
   getRecords,
+  getRescheduleAlternatives,
   hospitalName,
   loadHospitalCatalog,
   logout,
@@ -59,6 +60,7 @@ import {
   type BookingOrder,
   type MedicalRecord,
   type PatientProfile,
+  type SlotItem,
 } from '../lib/api';
 import {
   createEvaluation,
@@ -108,7 +110,10 @@ export default function MinePage() {
   const [evaluationErrors, setEvaluationErrors] = useState<Record<number, string>>({});
   const [evaluationNotice, setEvaluationNotice] = useState<string | null>(null);
   const [reschedulingId, setReschedulingId] = useState<number | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState('');
   const [rescheduleTime, setRescheduleTime] = useState('');
+  const [rescheduleSlots, setRescheduleSlots] = useState<SlotItem[]>([]);
+  const [loadingSlots, setLoadingSlots] = useState(false);
   const [rescheduleBusy, setRescheduleBusy] = useState(false);
   const [rescheduleError, setRescheduleError] = useState<string | null>(null);
   const [rescheduleNotice, setRescheduleNotice] = useState<string | null>(null);
@@ -133,6 +138,29 @@ export default function MinePage() {
    * 别让患者点进后台撞一脸 403。
    */
   const role = currentRole();
+  const today = new Date().toLocaleDateString('sv-SE');
+
+  useEffect(() => {
+    if (reschedulingId === null || !rescheduleDate) return;
+    let active = true;
+    void getRescheduleAlternatives(reschedulingId, rescheduleDate).then((r) => {
+      if (!active) return;
+      setLoadingSlots(false);
+      if (r.ok) setRescheduleSlots(r.data);
+      else setRescheduleError(failureMessage(r.failure));
+    });
+    return () => {
+      active = false;
+    };
+  }, [reschedulingId, rescheduleDate]);
+
+  const chooseRescheduleDate = (date: string) => {
+    setRescheduleDate(date);
+    setRescheduleTime('');
+    setRescheduleSlots([]);
+    setRescheduleError(null);
+    setLoadingSlots(Boolean(date));
+  };
 
   const loadVisitData = useCallback(async () => {
     setVisit((v) => ({ ...v, loading: true, error: null }));
@@ -158,9 +186,8 @@ export default function MinePage() {
       setRescheduleError('请选择新的就诊时间');
       return;
     }
-    const visitTime = rescheduleTime.length === 16 ? `${rescheduleTime}:00` : rescheduleTime;
     setRescheduleBusy(true);
-    const r = await rescheduleBooking(bookingId, { visitTime });
+    const r = await rescheduleBooking(bookingId, { visitTime: rescheduleTime });
     setRescheduleBusy(false);
     if (!r.ok) {
       setRescheduleError(failureMessage(r.failure));
@@ -635,24 +662,43 @@ export default function MinePage() {
                         </span>
                       </div>
 
-                      {b.status === 'CREATED' || b.status === 'CONFIRMED' ? (
+                      {!b.checkinAt && (b.status === 'CREATED' || b.status === 'CONFIRMED') ? (
                         <div className="mt-2">
                           {reschedulingId === b.id ? (
                             <div className="rounded-xl border border-gray-200 bg-gray-50/60 p-2.5">
                               <div className="flex flex-wrap items-center gap-2">
                                 <label className="text-2xs text-gray-600">
-                                  新的就诊时间
+                                  改约日期
                                   <input
-                                    type="datetime-local"
-                                    aria-label="新的就诊时间"
-                                    value={rescheduleTime}
-                                    onChange={(e) => setRescheduleTime(e.target.value)}
+                                    type="date"
+                                    min={today}
+                                    value={rescheduleDate}
+                                    disabled={rescheduleBusy}
+                                    onChange={(e) => chooseRescheduleDate(e.target.value)}
                                     className="ml-1 h-8 rounded-lg border border-gray-200 bg-surface px-2 text-xs text-gray-900 outline-none focus:border-brand-400"
                                   />
                                 </label>
+                                <label className="text-2xs text-gray-600">
+                                  新的就诊时间
+                                  <select
+                                    value={rescheduleTime}
+                                    disabled={loadingSlots || rescheduleBusy || !rescheduleSlots.length}
+                                    onChange={(e) => setRescheduleTime(e.target.value)}
+                                    className="ml-1 h-8 rounded-lg border border-gray-200 bg-surface px-2 text-xs text-gray-900"
+                                  >
+                                    <option value="">
+                                      {loadingSlots ? '查询中…' : rescheduleSlots.length ? '请选择' : '暂无可用号源'}
+                                    </option>
+                                    {rescheduleSlots.map((slot) => (
+                                      <option key={slot.visitTime} value={slot.visitTime}>
+                                        {slot.visitTime.slice(11, 16)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
                                 <button
                                   type="button"
-                                  disabled={rescheduleBusy}
+                                  disabled={rescheduleBusy || !rescheduleTime}
                                   onClick={() => void submitReschedule(b.id)}
                                   className="h-8 rounded-lg bg-action px-3 text-xs font-medium text-white disabled:opacity-50"
                                 >
@@ -679,10 +725,9 @@ export default function MinePage() {
                               type="button"
                               onClick={() => {
                                 setReschedulingId(b.id);
-                                setRescheduleError(null);
                                 setRescheduleNotice(null);
-                                const start = (b.visitTime ?? '').slice(0, 16);
-                                setRescheduleTime(start);
+                                const originalDate = b.visitTime.slice(0, 10);
+                                chooseRescheduleDate(originalDate > today ? originalDate : today);
                               }}
                               className="h-7 rounded-lg border border-gray-300 bg-surface px-2.5 text-xs text-gray-700 hover:border-brand-300"
                             >

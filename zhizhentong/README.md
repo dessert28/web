@@ -4,8 +4,8 @@
 >
 > 2026 课程大作业交付版 · **Spring Boot 3 单体全栈 + React 18**（原 Node BFF 已下线）
 
-[![backend tests](https://img.shields.io/badge/backend%20tests-404%20passed-brightgreen)]()
-[![frontend tests](https://img.shields.io/badge/frontend%20tests-484%20passed-brightgreen)]()
+[![backend tests](https://img.shields.io/badge/backend%20tests-405%20passed-brightgreen)]()
+[![frontend tests](https://img.shields.io/badge/frontend%20tests-485%20passed-brightgreen)]()
 [![tsc](https://img.shields.io/badge/tsc-strict-blue)]()
 [![eslint](https://img.shields.io/badge/eslint-0%20errors%20%2F%200%20warnings-brightgreen)]()
 [![tables](https://img.shields.io/badge/MySQL%20tables-37-informational)]()
@@ -44,6 +44,27 @@ cd backend && mvn spring-boot:run           # http://localhost:8080
 | `demo` | 患者 | `/` 患者端首页、`/chat`、`/health`、`/care`、`/family`、`/summary` |
 | `doctor` | 医生 | `/doctor` 医生工作台、`/doctor/consultations` |
 | `admin` | 管理员 | `/admin` 管理后台、`/admin/his` |
+
+### 已补齐的就诊与备份流程
+
+| 功能 | 入口 |
+| --- | --- |
+| 预约改约 | 「我的」→ 预约记录 →「改约」。按日期查询可用时段，确认后重新分配号源 |
+| 医生接诊 | `/doctor` 的「今日队列」支持完成就诊、添加接诊记录及调阅病历详情。演示医生账号对应解放路院区心血管内科 |
+| 院区权限 | 平台管理员在「用户」里给管理员绑定院区。院区管理员可以访问授权院区的统计、地点、科室、医生、排班、公告和 HIS 运维 |
+| 病历备份 | `/settings` 的「本地病历备份」可导出或导入 JSON。导入按记录 ID 去重，已有记录保留本地版本 |
+
+默认使用 Mock 院方适配器。用 PowerShell 在 `backend/` 启动本地 HTTP 仿真时，保持默认端口 8080。
+
+```powershell
+$env:SPRING_PROFILES_ACTIVE = 'hospital-sim'
+$env:ZHIDAO_HOSPITAL_MODE = 'http'
+mvn spring-boot:run
+```
+
+HTTP 适配器通过 `ZHIDAO_HOSPITAL_BASE_URL`、`ZHIDAO_HOSPITAL_APP_KEY` 和 `ZHIDAO_HOSPITAL_APP_SECRET` 配置院方地址与凭据。院方可通过 `POST /api/his/queue-snapshot` 和 `POST /api/his/queue-call` 推送队列。预约排队卡展示院方实时数据、已过期数据或本地估算。
+
+在已包含家庭档案和队列表的旧 MySQL 库上升级时，执行一次 [预约排班增量脚本](db/upgrade-booking-schedule.sql)。新建库的建表脚本已包含该列。
 
 ## 功能范围
 
@@ -124,7 +145,7 @@ pnpm exec vite build
 pnpm verify:mcp
 ```
 
-2026-12-25 实测：后端 **404 tests, 0 failures**；前端 **42 files / 484 tests passed**，tsc/eslint 通过；`pnpm verify:mcp` 返回 4 个工具；MCP stdio 模式下 `/api/chat` 返回预约预览卡且无降级告警。详细记录见 [`docs/20-功能回补与验证记录.md`](docs/20-功能回补与验证记录.md)。
+2026-12-26 实测：后端 **405 tests, 0 failures**；前端 **42 files / 485 tests passed**，tsc/eslint 通过；`pnpm verify:mcp` 返回 4 个工具；MCP stdio 模式下 `/api/chat` 返回预约预览卡且无降级告警。详细记录见 [`docs/20-功能回补与验证记录.md`](docs/20-功能回补与验证记录.md)。
 
 ## 项目结构
 

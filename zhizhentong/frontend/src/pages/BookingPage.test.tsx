@@ -85,8 +85,8 @@ describe('挂号页：带推荐科室进来', () => {
     });
 
     // 两个推荐科室都在，而且是可以点的按钮
-    const cardio = screen.getByRole('button', { name: '心血管内科' });
-    const gastro = screen.getByRole('button', { name: '消化内科' });
+    const cardio = await screen.findByRole('button', { name: '心血管内科' });
+    const gastro = await screen.findByRole('button', { name: '消化内科' });
     expect((cardio as HTMLButtonElement).disabled).toBe(false);
     expect((gastro as HTMLButtonElement).disabled).toBe(false);
 
@@ -126,7 +126,7 @@ describe('挂号页：带推荐科室进来', () => {
       expect(screen.getByText('选科室（问诊推荐）')).toBeTruthy();
     });
 
-    const psych = screen.getByRole('button', { name: /临床心理科/ });
+    const psych = await screen.findByRole('button', { name: /临床心理科/ });
     expect((psych as HTMLButtonElement).disabled).toBe(true);
     expect(psych.textContent).toContain('暂不可约');
   });
