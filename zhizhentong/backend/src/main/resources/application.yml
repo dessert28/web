@@ -39,7 +39,7 @@ spring:
       # schema-chat.sql 放最后：它只依赖 schema.sql 里的约定（deleted 列、逻辑删除），
       # 与 HIS / 调阅两块没有任何关系，放在末尾也不影响它们。
       schema-locations: classpath:schema.sql,classpath:schema-his.sql,classpath:schema-access.sql,classpath:schema-chat.sql,classpath:schema-visit.sql,classpath:schema-backport.sql
-      data-locations: classpath:data.sql
+      data-locations: classpath:data.sql,classpath:data-demo.sql
 
   h2:
     console:
