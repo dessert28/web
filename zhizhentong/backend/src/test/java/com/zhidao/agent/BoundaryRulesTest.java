@@ -40,6 +40,22 @@ class BoundaryRulesTest {
         assertEquals("mixed", r.mode());
         assertTrue(r.categories().contains(BoundaryRules.Category.MEDICATION_DOSAGE));
         assertTrue(r.caveat().contains("合规边界提示"));
+        assertTrue(r.mixedLeadText().contains("我不能为您提供用药指导"));
+    }
+
+    @Test
+    @DisplayName("pure 不带 mixedLeadText；多类越界混搭时组合出统一过渡正文")
+    void mixedLeadTextVariants() {
+        var pure = BoundaryRules.detect("布洛芬一次吃几片？");
+        assertEquals("", pure.mixedLeadText());
+
+        var multi = BoundaryRules.detect("我头疼三天了，这个降压药可以停吗，帮我确诊一下是不是癌症");
+        assertTrue(multi.hit());
+        assertEquals("mixed", multi.mode());
+        assertTrue(multi.categories().size() >= 2);
+        assertTrue(multi.mixedLeadText().startsWith("我不能"));
+        assertTrue(multi.mixedLeadText().contains("判断能否停药、减量或换药"));
+        assertTrue(multi.mixedLeadText().contains("做出疾病确诊或良恶性判断"));
     }
 
     @Test

@@ -107,9 +107,17 @@ public class ChatRules {
         if (detectEmotion(text).hit()) return true;
         Matcher m = NEW_COMPLAINT.matcher(text);
         if (!m.find()) return false;
-        String knownBlob = String.join(" ", knownSlots.values());
+        // 槽位值可能是拆开的（部位=头、性质=疼），直接 join(" ") 会变成 "头 疼"，
+        // 导致「头疼」被误判为新话题并反复清空会话。这里既看拼接结果，
+        // 也兼容 Map 无序导致「疼头」的拼接顺序，以及每个槽位片段都落在新主诉里的情况。
         String hit = m.group();
-        return !knownBlob.contains(hit.substring(0, Math.min(2, hit.length())));
+        List<String> values = knownSlots.values().stream()
+                .filter(v -> v != null && !v.isEmpty())
+                .toList();
+        if (values.isEmpty()) return true;
+        String knownBlob = String.join("", values);
+        String prefix = hit.substring(0, Math.min(2, hit.length()));
+        return !knownBlob.contains(prefix) && !values.stream().allMatch(hit::contains);
     }
 
     /**

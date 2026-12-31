@@ -9,6 +9,7 @@ import com.zhidao.observability.ClientIp;
 import com.zhidao.security.CurrentUser;
 import com.zhidao.service.DoctorBriefService;
 import com.zhidao.service.PatientService;
+import com.zhidao.vo.BriefShareItem;
 import com.zhidao.vo.BriefTokenItem;
 import com.zhidao.vo.BriefTokenView;
 import jakarta.servlet.http.HttpServletRequest;
@@ -119,6 +120,35 @@ public class PatientController {
     /** 撤销当前成员的一条分享令牌。 */
     @DeleteMapping("/brief-tokens/{id}")
     public ApiResult<Void> revokeBriefToken(@PathVariable long id) {
+        doctorBriefService.revokeToken(CurrentUser.id(), id);
+        return ApiResult.ok();
+    }
+
+    /* ==================== 兼容参考前端 SummaryPage 的一次性摘要分享端点 ==================== */
+
+    /**
+     * 签发一次性摘要分享链接（兼容 {@code POST /api/patient/brief-shares}）。
+     * 请求体可省略或为 {@code {"bookingId": 123}}；响应含 id/token/sharePath/expiresAt。
+     */
+    @PostMapping("/brief-shares")
+    public ApiResult<BriefTokenView> createBriefShare(
+            @RequestBody(required = false) BriefTokenIssueRequest body,
+            HttpServletRequest request) {
+        long userId = CurrentUser.id();
+        Long bookingId = body == null ? null : body.bookingId();
+        return ApiResult.ok(doctorBriefService.issueTokenForCurrent(
+                userId, bookingId, ClientIp.of(request, false)));
+    }
+
+    /** 当前成员范围内全部分享记录（含已使用/已撤销/已过期）。 */
+    @GetMapping("/brief-shares")
+    public ApiResult<List<BriefShareItem>> listBriefShares() {
+        return ApiResult.ok(doctorBriefService.listShares(CurrentUser.id()));
+    }
+
+    /** 撤销当前成员的一条分享记录。 */
+    @DeleteMapping("/brief-shares/{id}")
+    public ApiResult<Void> revokeBriefShare(@PathVariable long id) {
         doctorBriefService.revokeToken(CurrentUser.id(), id);
         return ApiResult.ok();
     }

@@ -10,14 +10,14 @@
  *   1. 代码规范      eslint（语法与风格，最快的一层，先挡掉低级问题）
  *   2. 类型检查      tsc -b --noEmit（前端合约是否自洽）
  *   3. 单元测试      vitest run + mvn test（每个零件正确）
- *   4. E2E 多轮      e2e:multiturn（对话逻辑）
- *   5. E2E 缺陷回归  e2e:regressions（修过的不再坏）
- *   6. 生产构建      e2e:prod（打包后能跑）
+ *   4. E2E 多轮      e2e:multiturn（对话逻辑，直连 Spring Boot :8080）
+ *   5. E2E 缺陷回归  e2e:regressions（修过的不再坏，直连 Spring Boot :8080）
+ *   6. 生产构建      vite build（前端产物可打包）
  *
  * ============ 为什么需要统一入口 ============
  *
  * 分开跑都通过，**不代表一起跑也通过**：
- *   · 端口冲突：e2e:prod 起 5199，如果 dev server 也在跑要能共存
+ *   · 端口冲突：生产构建与 dev server 都不依赖固定端口；E2E 直连后端 8080
  *   · 状态污染：e2e:multiturn 会开会话，e2e:regressions 会发请求，
  *     顺序不同可能互相影响（比如后端重启导致 token 失效）
  *   · 依赖顺序：后端没起时 e2e:regressions 的 R4/R5 会跳过，
@@ -25,7 +25,8 @@
  *
  * ============ 前置条件检查 ============
  *
- * 这个脚本**不自己起服务**（除了 e2e:prod，它自己管理生命周期）。
+ * 这个脚本**不自己起服务**；E2E 需要 Spring Boot 后端已在运行（默认 :8080，
+ * 可用环境变量 ZHIDAO_BACKEND_URL 覆盖）。
  * 因为它要验证的是"你现在的环境"，而不是"它自己搭的环境"。
  * 缺服务时明确告诉你该起哪个，而不是静默跳过。
  */
@@ -42,8 +43,9 @@ interface Step {
   optional?: boolean;
 }
 
-const BFF = 'http://localhost:5173';
-const BACKEND = 'http://localhost:8080';
+const BACKEND = process.env.ZHIDAO_BACKEND_URL ?? 'http://localhost:8080';
+/** Windows 下可执行文件是 mvn.cmd；直接写 "mvn" 在 cmd 里会被当成引号包起来的命令名而失败。 */
+const MVN = process.env.MVN ?? (process.platform === 'win32' ? 'mvn.cmd' : 'mvn');
 
 async function reachable(url: string): Promise<boolean> {
   try {
@@ -79,7 +81,7 @@ const STEPS: Step[] = [
      * （实测本机就是这种情况：JAVA_HOME 设了，PATH 没有）。
      * 同理 mvn 也可能不在 PATH —— 都支持用环境变量指定。
      */
-    cmd: `cd ../backend && "${process.env.MVN ?? 'mvn'}" -B test`,
+    cmd: `cd ../backend && ${MVN} -B test`,
     require: async () => {
       const { existsSync } = await import('node:fs');
       const { join } = await import('node:path');
@@ -102,16 +104,15 @@ const STEPS: Step[] = [
         };
       }
 
-      // 2. Maven：MVN 环境变量优先，再看 PATH
-      const mvn = process.env.MVN ?? 'mvn';
+      // 2. Maven：MVN 环境变量优先，再看 PATH（Windows 默认 mvn.cmd）
       const hasMvn = await new Promise<boolean>((res) => {
-        const p = spawn(`"${mvn}" -v`, { shell: true, stdio: 'ignore' });
+        const p = spawn(`${MVN} -v`, { shell: true, stdio: 'ignore' });
         p.on('exit', (c) => res(c === 0));
         p.on('error', () => res(false));
       });
       return {
         ok: hasMvn,
-        why: hasMvn ? '' : `未找到 maven（设置 MVN 环境变量，或把 mvn 加进 PATH）`,
+        why: hasMvn ? '' : `未找到 maven（设置 MVN 环境变量，或把 mvn/mvn.cmd 加进 PATH）`,
       };
     },
   },
@@ -119,22 +120,21 @@ const STEPS: Step[] = [
     name: 'E2E 多轮对话',
     cmd: 'npx tsx scripts/e2e-multiturn.ts',
     require: async () => {
-      const ok = await reachable(`${BFF}/api/health`);
-      return { ok, why: ok ? '' : 'BFF 未启动（cd frontend && pnpm dev）' };
+      const ok = await reachable(`${BACKEND}/api/health`);
+      return { ok, why: ok ? '' : `后端未启动（${BACKEND}，请先启动 Spring Boot）` };
     },
   },
   {
     name: 'E2E 缺陷回归',
     cmd: 'npx tsx scripts/e2e-regressions.ts',
     require: async () => {
-      const ok = await reachable(`${BFF}/api/health`);
-      return { ok, why: ok ? '' : 'BFF 未启动（cd frontend && pnpm dev）' };
+      const ok = await reachable(`${BACKEND}/api/health`);
+      return { ok, why: ok ? '' : `后端未启动（${BACKEND}，请先启动 Spring Boot）` };
     },
   },
   {
-    name: '生产构建验证',
-    cmd: 'npx tsx scripts/e2e-prod.ts',
-    // 自己管理服务生命周期，不需要前置条件
+    name: '生产构建',
+    cmd: 'npx vite build',
   },
 ];
 
@@ -174,15 +174,11 @@ async function main() {
   console.log('='.repeat(64));
 
   /* ---- 环境概览：先告诉用户现在是什么状态 ---- */
-  const [bffUp, beUp] = await Promise.all([
-    reachable(`${BFF}/api/health`),
-    reachable(`${BACKEND}/api/health`),
-  ]);
+  const beUp = await reachable(`${BACKEND}/api/health`);
   console.log('\n环境：');
-  console.log(`  BFF     ${bffUp ? '✔ 运行中' : '✘ 未启动'}`);
-  console.log(`  后端    ${beUp ? '✔ 运行中' : '✘ 未启动（病历页会降级，AI 对话不受影响）'}`);
-  if (!bffUp) {
-    console.log('\n提示：E2E 相关检查会被跳过。需要时先执行 cd frontend && pnpm dev');
+  console.log(`  后端    ${beUp ? '✔ 运行中' : '✘ 未启动'}`);
+  if (!beUp) {
+    console.log('\n提示：E2E 相关检查会被跳过。需要时先启动 Spring Boot（默认 http://localhost:8080）');
   }
 
   const outcomes: Outcome[] = [];

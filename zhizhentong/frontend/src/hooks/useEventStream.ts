@@ -14,10 +14,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentEvent } from '@shared/types/events';
 import { composeRequestText } from '../lib/privacy/context';
+import { apiUrl } from '../lib/server-url';
 import {
   clearChatHistory,
   currentToken,
   getChatHistory,
+  getSelectedMemberId,
   type ChatHistoryItem,
 } from '../lib/api';
 
@@ -40,15 +42,32 @@ export interface Turn {
   status: 'streaming' | 'done' | 'error';
 }
 
-export const MAX_WINDOW = 6;
-export const MAX_SUMMARY_CHARS = 240;
+export interface HistoryWindowEntry {
+  role: 'user' | 'assistant';
+  text: string;
+  ts: number;
+}
 
 export interface PendingOfflineMessage {
   text: string;
   question: string;
   facts?: Record<string, unknown>;
-  knownSlots?: Record<string, unknown>;
-  round?: number;
+  knownSlots: Record<string, unknown>;
+  round: number;
+}
+
+interface PreparedStreamRequest {
+  outboundText: string;
+  outboundQuestion: string;
+  facts?: Record<string, unknown>;
+  knownSlots: Record<string, unknown>;
+  round: number;
+  lowScoreStreak: number;
+  memorySummary?: string;
+}
+
+interface PreparedTurnRequest extends PreparedStreamRequest {
+  userDisplayText: string;
 }
 
 export interface SendOptions {
@@ -56,8 +75,6 @@ export interface SendOptions {
   facts?: Record<string, unknown>;
   knownSlots?: Record<string, unknown>;
   round?: number;
-  /** 超过窗口的历史会话压缩摘要 */
-  memorySummary?: string;
   /**
    * 附在用户问题前的上下文（如健康档案摘要）。
    *
@@ -67,6 +84,7 @@ export interface SendOptions {
    */
   context?: string;
   lowScoreStreak?: number;
+  memorySummary?: string;
 }
 
 /** 一个 SSE 帧：event 名 + data 载荷 */
@@ -243,16 +261,49 @@ export function restoreTurns(items: ChatHistoryItem[]): Turn[] {
   return turns;
 }
 
+const MAX_WINDOW = 6;
+const MAX_SUMMARY_CHARS = 240;
+
+/**
+ * 将滑出最近窗口的已脱敏历史压缩进 Layer-2 对话摘要。
+ * 仅消费已经过端侧脱敏的 user / assistant 文本，总长上限 240 字，超出时淘汰最旧片段。
+ */
+export function compressHistoryEvicted(
+  prevSummary: string,
+  evicted: HistoryWindowEntry[],
+): string {
+  const chunks = prevSummary
+    .split('；')
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  for (const entry of evicted) {
+    const normalized = entry.text.replace(/\s+/g, ' ').trim();
+    if (!normalized) continue;
+    const limit = entry.role === 'user' ? 32 : 48;
+    const prefix = entry.role === 'user' ? '患者' : '助手';
+    chunks.push(`${prefix}：${normalized.slice(0, limit)}`);
+  }
+
+  while (chunks.length > 1 && chunks.join('；').length > MAX_SUMMARY_CHARS) {
+    chunks.shift();
+  }
+
+  const joined = chunks.join('；');
+  return joined.length > MAX_SUMMARY_CHARS ? joined.slice(-MAX_SUMMARY_CHARS) : joined;
+}
+
 export function useEventStream() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
   const [pendingOffline, setPendingOffline] = useState<PendingOfflineMessage | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const pendingOfflineRef = useRef<PendingOfflineMessage | null>(null);
+
   const updatePendingOffline = useCallback((next: PendingOfflineMessage | null) => {
     pendingOfflineRef.current = next;
     setPendingOffline(next);
   }, []);
-  const abortRef = useRef<AbortController | null>(null);
 
   /**
    * 当前会话 id。
@@ -316,95 +367,66 @@ export function useEventStream() {
     slots: {},
     round: 0,
   });
-  const memoryRef = useRef<{ summary: string; streak: number }>({ summary: '', streak: 0 });
-  const turnsRef = useRef<Turn[]>([]);
-  useEffect(() => {
-    turnsRef.current = turns;
-  }, [turns]);
 
-  const send = useCallback(async (opts: SendOptions) => {
-    const turnId = crypto.randomUUID();
+  /** 连续低分回退次数，供服务端调节策略 */
+  const lowScoreStreakRef = useRef(0);
+  /** 最近几轮已脱敏的对话窗口（最多 6 条 / 3 轮） */
+  const historyRef = useRef<HistoryWindowEntry[]>([]);
+  /** 滑出最近窗口的更早对话压缩摘要（Layer-2，已脱敏且 <= 240 字） */
+  const summaryRef = useRef('');
 
-    setBusy(true);
-    setTurns((prev) => [
-      ...prev,
-      { turnId, userText: opts.text, events: [], text: '', status: 'streaming' },
-    ]);
+  /** 幂等地往某一轮追加或更新内容 */
+  const patchTurn = useCallback((turnId: string, fn: (t: Turn) => Turn) => {
+    setTurns((prev) => prev.map((t) => (t.turnId === turnId ? fn(t) : t)));
+  }, []);
 
-    const controller = new AbortController();
-    abortRef.current = controller;
+  const applyStreamError = useCallback(
+    (turnId: string, err: unknown) => {
+      const aborted = err instanceof Error && err.name === 'AbortError';
+      patchTurn(turnId, (t) => ({
+        ...t,
+        status: aborted ? 'done' : 'error',
+        events: aborted
+          ? t.events
+          : [
+              ...t.events,
+              {
+                type: 'caveat',
+                text: '连接中断了，请检查网络后重试。如果反复失败，可能是服务未启动。',
+              },
+            ],
+      }));
+    },
+    [patchTurn],
+  );
 
-    /** 幂等地往某一轮追加内容 */
-    const patch = (fn: (t: Turn) => Turn) => {
-      setTurns((prev) => prev.map((t) => (t.turnId === turnId ? fn(t) : t)));
-    };
-
-    try {
-      /*
-       * 上下文与问题分别脱敏后再拼接 —— 这是**唯一**组装请求体的地方。
-       *
-       * 放在这里而不是交给调用方：调用方只需要给"原始的档案摘要"，
-       * 不需要知道还要脱敏。少一次"记得自己脱敏"的机会，就少一次漏掉的机会。
-       */
-      const { text: outboundText, question: outboundQuestion } = await composeRequestText(
-        opts.context ?? '',
-        opts.text,
-      );
-
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        updatePendingOffline({
-          text: outboundText,
-          question: outboundQuestion,
-          facts: opts.facts,
-          knownSlots: opts.knownSlots ?? sessionRef.current.slots,
-          round: opts.round ?? sessionRef.current.round,
-        });
-        patch((t) => ({
-          ...t,
-          status: 'done',
-          events: [
-            ...t.events,
-            {
-              type: 'caveat' as const,
-              text: '当前处于离线状态：你的描述已在本机完成隐私脱敏，恢复联网后请重新发送获取 AI 分诊建议。',
-            },
-          ],
-        }));
-        abortRef.current = null;
-        setBusy(false);
-        return;
-      }
-
-      /*
-       * 带上令牌 —— 不是为了鉴权（/api/chat 匿名可用），而是为了让后端
-       * 知道这轮问答归属于谁、能不能落库。不带的话，登录用户刷新页面
-       * 聊天记录就空了（后端没有 userId 可归属，也不会去伪造一个）。
-       *
-       * 令牌失效也不影响对话：/api/chat 在 SecurityConfig 里是 permitAll，
-       * 过滤器解析失败只会变成"未登录"，不会 401。
-       */
+  const streamChat = useCallback(
+    async (turnId: string, req: PreparedStreamRequest, controller: AbortController) => {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       const token = currentToken();
-      const res = await fetch('/api/chat', {
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const memberId = getSelectedMemberId();
+      if (memberId && memberId !== '0') headers['X-Member-Id'] = memberId;
+
+      const res = await fetch(apiUrl('/api/chat'), {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
+        headers,
         body: JSON.stringify({
           turnId,
           // 不再写死 session-1：那个常量让所有浏览器共用一个会话，
           // 刷新后前端还从 session-1 重新开始，而后端那边早就是另一份数据。
           sessionId: sessionIdRef.current ?? resolveSessionId(),
-          text: outboundText,
+          text: req.outboundText,
           // 纯问题（脱敏后、不含健康档案），供服务端识别话题切换与情绪主诉
-          question: outboundQuestion,
-          facts: opts.facts,
+          question: req.outboundQuestion,
+          facts: req.facts,
           // 关键：把上一轮攒下的槽位与轮次带上，
           // 服务端才知道"这个槽位已经问过了"
-          knownSlots: opts.knownSlots ?? sessionRef.current.slots,
-          round: opts.round ?? sessionRef.current.round,
-          memorySummary: opts.memorySummary ?? compressHistoryEvicted(turnsRef.current),
-          lowScoreStreak: opts.lowScoreStreak ?? memoryRef.current.streak,
+          knownSlots: req.knownSlots,
+          round: req.round,
+          lowScoreStreak: req.lowScoreStreak,
+          history: historyRef.current,
+          memorySummary: req.memorySummary ?? (summaryRef.current || undefined),
         }),
         signal: controller.signal,
       });
@@ -416,6 +438,41 @@ export function useEventStream() {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      let lastReviewAction: 'pass' | 'retry' | null = null;
+      let collectedText = '';
+      let sawDone = false;
+
+      const commitTurnOutcome = () => {
+        if (sawDone) return;
+        sawDone = true;
+
+        if (lastReviewAction === 'retry') {
+          lowScoreStreakRef.current += 1;
+        } else if (lastReviewAction === 'pass') {
+          lowScoreStreakRef.current = 0;
+        }
+
+        const now = Date.now();
+        const nextHistory: HistoryWindowEntry[] = [
+          ...historyRef.current,
+          { role: 'user', text: req.outboundQuestion.slice(0, 200), ts: now },
+        ];
+        const trimmedAssistant = collectedText.trim();
+        if (trimmedAssistant) {
+          nextHistory.push({
+            role: 'assistant',
+            text: trimmedAssistant.slice(0, 200),
+            ts: now,
+          });
+        }
+        if (nextHistory.length > MAX_WINDOW) {
+          const evicted = nextHistory.slice(0, nextHistory.length - MAX_WINDOW);
+          summaryRef.current = compressHistoryEvicted(summaryRef.current, evicted);
+          historyRef.current = nextHistory.slice(-MAX_WINDOW);
+        } else {
+          historyRef.current = nextHistory;
+        }
+      };
 
       for (;;) {
         const { done, value } = await reader.read();
@@ -433,7 +490,11 @@ export function useEventStream() {
             continue; // 坏帧跳过，不让一条脏数据毁掉整轮
           }
 
-          if (evt.type === 'done') {
+          if (evt.type === 'review_trace') {
+            lastReviewAction = evt.action;
+          } else if (evt.type === 'token') {
+            collectedText += evt.text;
+          } else if (evt.type === 'done') {
             /*
              * 收下服务端回传的会话状态。
              *
@@ -446,17 +507,12 @@ export function useEventStream() {
                 round: evt.session.round ?? 0,
               };
             }
-            patch((t) => ({ ...t, status: 'done' }));
+            commitTurnOutcome();
+            patchTurn(turnId, (t) => ({ ...t, status: 'done' }));
             continue;
           }
-          if (evt.type === 'review_trace') {
-            const action = (evt as unknown as { action?: string }).action;
-            memoryRef.current.streak = action === 'retry'
-              ? memoryRef.current.streak + 1
-              : 0;
-          }
 
-          patch((t) => ({
+          patchTurn(turnId, (t) => ({
             ...t,
             events: [...t.events, evt],
             text: evt.type === 'token' ? t.text + evt.text : t.text,
@@ -464,44 +520,130 @@ export function useEventStream() {
         }
       }
 
-      patch((t) => (t.status === 'streaming' ? { ...t, status: 'done' } : t));
-      memoryRef.current.summary = compressHistoryEvicted([
-        ...turnsRef.current,
-        { turnId, userText: opts.text, events: [], text: '', status: 'done' },
+      if (!sawDone && !controller.signal.aborted) {
+        commitTurnOutcome();
+      }
+      patchTurn(turnId, (t) => (t.status === 'streaming' ? { ...t, status: 'done' } : t));
+    },
+    [patchTurn],
+  );
+
+  const sendPrepared = useCallback(
+    async (req: PreparedTurnRequest) => {
+      const turnId = crypto.randomUUID();
+      setBusy(true);
+      setTurns((prev) => [
+        ...prev,
+        { turnId, userText: req.userDisplayText, events: [], text: '', status: 'streaming' },
       ]);
-    } catch (err) {
-      const aborted = err instanceof Error && err.name === 'AbortError';
-      patch((t) => ({
-        ...t,
-        status: aborted ? 'done' : 'error',
-        events: aborted
-          ? t.events
-          : [
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        await streamChat(turnId, req, controller);
+      } catch (err) {
+        applyStreamError(turnId, err);
+      } finally {
+        abortRef.current = null;
+        setBusy(false);
+      }
+    },
+    [applyStreamError, streamChat],
+  );
+
+  const send = useCallback(
+    async (opts: SendOptions) => {
+      const turnId = crypto.randomUUID();
+
+      setBusy(true);
+      setTurns((prev) => [
+        ...prev,
+        { turnId, userText: opts.text, events: [], text: '', status: 'streaming' },
+      ]);
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        /*
+         * 上下文与问题分别脱敏后再拼接 —— 这是**唯一**组装请求体的地方。
+         *
+         * 放在这里而不是交给调用方：调用方只需要给"原始的档案摘要"，
+         * 不需要知道还要脱敏。少一次"记得自己脱敏"的机会，就少一次漏掉的机会。
+         */
+        const { text: outboundText, question: outboundQuestion } = await composeRequestText(
+          opts.context ?? '',
+          opts.text,
+        );
+
+        if (controller.signal.aborted) return;
+
+        const knownSlots = { ...(opts.knownSlots ?? sessionRef.current.slots) };
+        const round = opts.round ?? sessionRef.current.round;
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          updatePendingOffline({
+            text: outboundText,
+            question: outboundQuestion,
+            facts: opts.facts,
+            knownSlots,
+            round,
+          });
+          patchTurn(turnId, (t) => ({
+            ...t,
+            status: 'done',
+            events: [
               ...t.events,
               {
                 type: 'caveat',
-                text: '连接中断了，请检查网络后重试。如果反复失败，可能是服务未启动。',
+                text: '当前处于离线状态：你的描述已在本机完成隐私脱敏，恢复联网后请重新发送获取 AI 分诊建议。',
               },
             ],
-      }));
-    } finally {
-      abortRef.current = null;
-      setBusy(false);
-    }
-  }, [updatePendingOffline]);
+          }));
+          return;
+        }
+
+        updatePendingOffline(null);
+        await streamChat(
+          turnId,
+          {
+            outboundText,
+            outboundQuestion,
+            facts: opts.facts,
+            knownSlots,
+            round,
+            lowScoreStreak: opts.lowScoreStreak ?? lowScoreStreakRef.current,
+            memorySummary: opts.memorySummary,
+          },
+          controller,
+        );
+      } catch (err) {
+        applyStreamError(turnId, err);
+      } finally {
+        abortRef.current = null;
+        setBusy(false);
+      }
+    },
+    [applyStreamError, patchTurn, streamChat, updatePendingOffline],
+  );
 
   const resendOffline = useCallback(async () => {
     const pending = pendingOfflineRef.current;
     if (!pending || abortRef.current) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
     updatePendingOffline(null);
-    await send({
-      text: pending.question || pending.text,
+    await sendPrepared({
+      userDisplayText: pending.question || pending.text,
+      outboundText: pending.text,
+      outboundQuestion: pending.question,
       facts: pending.facts,
       knownSlots: pending.knownSlots,
       round: pending.round,
+      lowScoreStreak: lowScoreStreakRef.current,
     });
-  }, [send, updatePendingOffline]);
+  }, [sendPrepared, updatePendingOffline]);
 
   const dismissOffline = useCallback(() => {
     updatePendingOffline(null);
@@ -537,30 +679,24 @@ export function useEventStream() {
 
     // 第 4 步：分诊状态归零 —— 不复位这里，"重来"只清了表面
     sessionRef.current = { slots: {}, round: 0 };
-    memoryRef.current = { summary: '', streak: 0 };
-    pendingOfflineRef.current = null;
-    setPendingOffline(null);
+    lowScoreStreakRef.current = 0;
+    historyRef.current = [];
+    summaryRef.current = '';
+    updatePendingOffline(null);
 
     const old = sessionIdRef.current;
     sessionIdRef.current = rotateSessionId();
     if (old) void clearChatHistory(old);
-  }, []);
+  }, [updatePendingOffline]);
 
-  return { turns, busy, send, stop, reset, pendingOffline, resendOffline, dismissOffline };
-}
-
-/** 把超出最近 MAX_WINDOW 轮的对话压缩为 ≤240 字摘要，供下一轮上下文使用。 */
-export function compressHistoryEvicted(turns: Turn[], maxWindow = MAX_WINDOW): string {
-  if (!Array.isArray(turns) || turns.length <= maxWindow) return '';
-  const evicted = turns.slice(0, turns.length - maxWindow);
-  const parts: string[] = [];
-  for (const t of evicted) {
-    const q = (t.userText ?? '').trim();
-    const a = (t.text ?? '').trim();
-    if (!q && !a) continue;
-    parts.push(`${q ? `问：${q}` : ''}${a ? ` 答：${a}` : ''}`);
-  }
-  const joined = parts.join('；').replace(/\s+/g, ' ').trim();
-  if (joined.length <= MAX_SUMMARY_CHARS) return joined;
-  return `${joined.slice(0, MAX_SUMMARY_CHARS - 1)}…`;
+  return {
+    turns,
+    busy,
+    send,
+    stop,
+    reset,
+    pendingOffline,
+    resendOffline,
+    dismissOffline,
+  };
 }

@@ -24,6 +24,7 @@ const PII_ITEMS = [
   { label: '手机号', how: '保留前 3 位与后 4 位，中间打成 ****' },
   { label: '银行卡号', how: '16–19 位连续数字，保留首尾各 4 位' },
   { label: '病历号 / 就诊卡号', how: '整段替换为「病历号已遮蔽」' },
+  { label: '姓名', how: '带标签或自述的姓名整段替换为「姓名已遮蔽」' },
   { label: '邮箱', how: '保留用户名前 2 位，域名保留' },
   { label: '住址', how: '省市区 + 街道门牌整段替换为「住址已遮蔽」' },
 ];
@@ -31,9 +32,9 @@ const PII_ITEMS = [
 /** 数据都放在哪。API Key 那行刻意不美化 —— 见 SettingsPage 顶部说明 */
 const STORAGE_ITEMS = [
   {
-    where: '病历原文',
+    where: '文本病历原文',
     place: '这台设备的浏览器（IndexedDB）',
-    note: '换设备不同步；服务端没有存原文的字段',
+    note: '换设备不同步；服务端没有存原文的字段。拍照/语音识别是例外，操作前会单独提示并先脱敏',
   },
   {
     where: '登录凭证',
@@ -48,10 +49,10 @@ const STORAGE_ITEMS = [
 ];
 
 const FLOW = [
-  { n: '1', title: '读取文件', detail: 'PDF / 图片在你设备上解析' },
+  { n: '1', title: '读取文件', detail: '文本与 PDF 在你设备上解析；拍照/语音识别前会单独提示' },
   { n: '2', title: '端侧脱敏', detail: '规则引擎遮掉证件号、手机号等' },
   { n: '3', title: '只发摘要', detail: '传给服务端的只有脱敏后的文本' },
-  { n: '4', title: '不留原文', detail: '数据库里没有存原文的字段' },
+  { n: '4', title: '不留原文', detail: '数据库里没有存文本原文的字段' },
 ];
 
 export default function PrivacyPage() {
@@ -60,20 +61,22 @@ export default function PrivacyPage() {
       <PageHeader
         eyebrow="隐私与脱敏"
         title="你的信息，去哪儿了"
-        subtitle="一句话：病历原文不离开这台设备。"
+        subtitle="一句话：文本病历原文默认留在本机；拍照/语音识别是例外，操作前明确告知并先脱敏。"
       />
 
       {/* 核心承诺。用品牌色实心卡而不是 Callout —— 这是陈述事实，不是"未知"或"警告" */}
       <section className="mt-5 rounded-2xl border border-brand-200 bg-brand-50 p-4">
         <div className="flex items-start gap-2.5">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-action text-white">
             <LockIcon size={17} />
           </span>
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-brand-900">原文不出设备</h2>
+            <h2 className="text-sm font-semibold text-brand-900">文本原文默认留在本机</h2>
             <p className="mt-1 text-xs leading-relaxed text-brand-800">
-              脱敏发生在你的浏览器里，而不是服务器上。原文如果先上传到服务端再脱敏，
-              传输和日志里就已经留下痕迹 —— 那样说"保护隐私"是没有意义的。
+              脱敏发生在你的浏览器里，而不是服务器上。文本病历原文如果先上传到服务端再脱敏，
+              传输和日志里就已经留下痕迹。
+              <strong className="font-semibold">拍照识别与语音识别是例外</strong>：图片像素和语音无法在浏览器内完成识别，
+              操作前会单独提示，识别结果回传前也会先脱敏。
             </p>
           </div>
         </div>

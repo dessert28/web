@@ -150,3 +150,4 @@ CREATE INDEX IF NOT EXISTS idx_notice_hospital ON sys_notice (hospital_code, sta
 ALTER TABLE doctor_brief_token ADD COLUMN IF NOT EXISTS member_id BIGINT NULL;
 ALTER TABLE doctor_brief_token ADD COLUMN IF NOT EXISTS booking_id BIGINT NULL;
 ALTER TABLE doctor_brief_token ADD COLUMN IF NOT EXISTS issued_ip VARCHAR(64);
+ALTER TABLE doctor_brief_token ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMP NULL;

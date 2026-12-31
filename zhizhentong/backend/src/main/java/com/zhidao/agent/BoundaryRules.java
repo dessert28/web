@@ -81,10 +81,18 @@ public final class BoundaryRules {
             "抱歉，本系统无法替代医生判断您是否可以不去医院，或决定是否需要手术、住院等治疗措施。这类诊疗决策必须由接诊医生面诊并结合检查结果评估；如果您需要安排就诊，我可以帮您查询相应科室号源。"
     };
 
+    private static final String[] MIXED_LEAD = {
+            "我不能为您提供用药指导或推荐具体药物，也不建议自行购药服用，具体用药请咨询医生或执业药师。关于您的不适症状，我可以先帮您判断就诊科室：\n\n",
+            "我不能判断能否停药、减量或换药，也不建议自行调整正在使用的处方，具体请咨询原开方医生或执业药师。关于您提到的症状或就诊安排，我可以先帮您做导诊梳理：\n\n",
+            "我不能为您做出疾病确诊或良恶性判断，明确诊断需要接诊医生结合面诊与检查评估。关于您目前的不适症状，我可以先帮您判断该挂哪个科：\n\n",
+            "我无法替代医生判断病情轻重或是否需要就医与手术，请勿延误面诊。关于您当前的情况，我可以先帮您梳理就诊方向与号源：\n\n"
+    };
+
     public record OutOfScopeDetection(boolean hit, String mode, List<Category> categories,
-                                      List<String> matched, String caveat, String refusalText) {
+                                      List<String> matched, String caveat, String refusalText,
+                                      String mixedLeadText) {
         public static OutOfScopeDetection none() {
-            return new OutOfScopeDetection(false, null, List.of(), List.of(), "", "");
+            return new OutOfScopeDetection(false, null, List.of(), List.of(), "", "", "");
         }
     }
 
@@ -109,7 +117,9 @@ public final class BoundaryRules {
         if (categories.isEmpty()) return OutOfScopeDetection.none();
         List<Category> cats = new ArrayList<>(categories);
         String mode = REAL_MEDICAL_NEED.matcher(residual).find() ? "mixed" : "pure";
-        return new OutOfScopeDetection(true, mode, cats, matched, composeCaveat(cats), composeRefusal(cats));
+        String mixedLeadText = "mixed".equals(mode) ? composeMixedLead(cats) : "";
+        return new OutOfScopeDetection(true, mode, cats, matched,
+                composeCaveat(cats), composeRefusal(cats), mixedLeadText);
     }
 
     private static String composeCaveat(List<Category> cats) {
@@ -132,5 +142,16 @@ public final class BoundaryRules {
         if (cats.size() == 1) return REFUSAL[cats.get(0).ordinal()];
         String caveat = composeCaveat(cats).replaceFirst("^合规边界提示：", "抱歉，");
         return caveat + "如果您目前有具体不适症状或需要挂号导诊，请告诉我症状部位与持续时间，我帮您判断就诊科室。";
+    }
+
+    private static String composeMixedLead(List<Category> cats) {
+        if (cats.size() == 1) return MIXED_LEAD[cats.get(0).ordinal()];
+        List<String> points = new ArrayList<>();
+        if (cats.contains(Category.MEDICATION_DOSAGE)) points.add("提供用药指导或推荐具体药物");
+        if (cats.contains(Category.CHANGE_MEDICATION)) points.add("判断能否停药、减量或换药");
+        if (cats.contains(Category.CONFIRM_DIAGNOSIS)) points.add("做出疾病确诊或良恶性判断");
+        if (cats.contains(Category.REPLACE_DOCTOR)) points.add("替代医生决定是否就医或治疗方案");
+        return "我不能" + String.join("，也不能", points)
+                + "，也不建议自行购药或调整处方，具体请咨询医生或执业药师。关于您的不适症状，我可以先帮您判断就诊科室：\n\n";
     }
 }

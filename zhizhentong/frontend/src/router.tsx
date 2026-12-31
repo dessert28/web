@@ -131,20 +131,6 @@ export const router = createBrowserRouter([
         },
       },
       {
-        path: 'family',
-        lazy: async () => {
-          const { default: FamilyMembersPage } = await import('./pages/FamilyMembersPage');
-          return { Component: FamilyMembersPage };
-        },
-      },
-      {
-        path: 'care',
-        lazy: async () => {
-          const { default: PatientCarePage } = await import('./pages/PatientCarePage');
-          return { Component: PatientCarePage };
-        },
-      },
-      {
         /*
          * 健康管家。
          *
@@ -156,6 +142,64 @@ export const router = createBrowserRouter([
         lazy: async () => {
           const { default: HealthPage } = await import('./pages/HealthPage');
           return { Component: HealthPage };
+        },
+      },
+      {
+        /*
+         * 医院/科室/医生公开目录：课程要求「首页浏览」入口，供患者先看医生再挂号。
+         */
+        path: 'directory',
+        lazy: async () => {
+          const { default: DirectoryPage } = await import('./pages/DirectoryPage');
+          return { Component: DirectoryPage };
+        },
+      },
+      {
+        path: 'notices',
+        lazy: async () => {
+          const { default: NoticesPage } = await import('./pages/NoticesPage');
+          return { Component: NoticesPage };
+        },
+      },
+      {
+        path: 'consult',
+        lazy: async () => {
+          const { default: PatientConsultPage } = await import('./pages/PatientConsultPage');
+          return { Component: PatientConsultPage };
+        },
+      },
+      {
+        path: 'services',
+        lazy: async () => {
+          const { default: ServicesPage } = await import('./pages/ServicesPage');
+          return { Component: ServicesPage };
+        },
+      },
+      {
+        path: 'evaluations',
+        lazy: async () => {
+          const { default: PatientEvaluationsPage } = await import('./pages/PatientEvaluationsPage');
+          return { Component: PatientEvaluationsPage };
+        },
+      },
+      {
+        /*
+         * 家庭成员：老人/儿童代管档案与当前就诊人切换。
+         */
+        path: 'family',
+        lazy: async () => {
+          const { default: FamilyMembersPage } = await import('./pages/FamilyMembersPage');
+          return { Component: FamilyMembersPage };
+        },
+      },
+      {
+        /*
+         * 随访与消息：患者查看医生开的随访计划与消息。
+         */
+        path: 'care',
+        lazy: async () => {
+          const { default: PatientCarePage } = await import('./pages/PatientCarePage');
+          return { Component: PatientCarePage };
         },
       },
       {
@@ -183,34 +227,6 @@ export const router = createBrowserRouter([
         },
       },
       {
-        path: 'directory',
-        lazy: async () => {
-          const { default: DirectoryPage } = await import('./pages/DirectoryPage');
-          return { Component: DirectoryPage };
-        },
-      },
-      {
-        path: 'notices',
-        lazy: async () => {
-          const { default: NoticesPage } = await import('./pages/NoticesPage');
-          return { Component: NoticesPage };
-        },
-      },
-      {
-        path: 'services',
-        lazy: async () => {
-          const { default: ServicesPage } = await import('./pages/ServicesPage');
-          return { Component: ServicesPage };
-        },
-      },
-      {
-        path: 'consult',
-        lazy: async () => {
-          const { default: PatientConsultPage } = await import('./pages/PatientConsultPage');
-          return { Component: PatientConsultPage };
-        },
-      },
-      {
         /*
          * 管理后台。
          *
@@ -233,6 +249,20 @@ export const router = createBrowserRouter([
         lazy: async () => {
           const { default: AdminUsersPage } = await import('./pages/admin/AdminUsersPage');
           return { Component: AdminUsersPage };
+        },
+      },
+      {
+        path: 'admin/schedules',
+        lazy: async () => {
+          const { default: AdminSchedulesPage } = await import('./pages/admin/AdminSchedulesPage');
+          return { Component: AdminSchedulesPage };
+        },
+      },
+      {
+        path: 'admin/doctors',
+        lazy: async () => {
+          const { default: AdminDoctorsPage } = await import('./pages/admin/AdminDoctorsPage');
+          return { Component: AdminDoctorsPage };
         },
       },
       {
@@ -264,10 +294,10 @@ export const router = createBrowserRouter([
         },
       },
       {
-        path: 'admin/guidance-rules',
+        path: 'admin/roles',
         lazy: async () => {
-          const { default: AdminGuidanceRulesPage } = await import('./pages/admin/AdminGuidanceRulesPage');
-          return { Component: AdminGuidanceRulesPage };
+          const { default: AdminRolesPage } = await import('./pages/admin/AdminRolesPage');
+          return { Component: AdminRolesPage };
         },
       },
       {
@@ -278,17 +308,10 @@ export const router = createBrowserRouter([
         },
       },
       {
-        path: 'admin/doctors',
+        path: 'admin/guidance-rules',
         lazy: async () => {
-          const { default: AdminDoctorsPage } = await import('./pages/admin/AdminDoctorsPage');
-          return { Component: AdminDoctorsPage };
-        },
-      },
-      {
-        path: 'admin/roles',
-        lazy: async () => {
-          const { default: AdminRolesPage } = await import('./pages/admin/AdminRolesPage');
-          return { Component: AdminRolesPage };
+          const { default: AdminGuidanceRulesPage } = await import('./pages/admin/AdminGuidanceRulesPage');
+          return { Component: AdminGuidanceRulesPage };
         },
       },
       {
@@ -332,9 +355,16 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: 'doctor/consultations',
+        lazy: async () => {
+          const { default: DoctorConsultationsPage } = await import('./pages/DoctorConsultationsPage');
+          return { Component: DoctorConsultationsPage };
+        },
+      },
+      {
         /*
-         * 预问诊摘要：后端契约已定但恒定 501。做成状态展示页而不是
-         * 画一个假的输入框，避免演示时让人以为能力已经做完。
+         * 预问诊摘要：后端 /api/doctor/brief/** 已实现一次性脱敏预问诊摘要分享，
+         * 医生通过患者生成的短时口令查看去标识化摘要。
          */
         path: 'doctor/brief',
         lazy: async () => {
@@ -351,13 +381,6 @@ export const router = createBrowserRouter([
         lazy: async () => {
           const { default: DoctorPolicyPage } = await import('./pages/DoctorPolicyPage');
           return { Component: DoctorPolicyPage };
-        },
-      },
-      {
-        path: 'doctor/consultations',
-        lazy: async () => {
-          const { default: DoctorConsultationsPage } = await import('./pages/DoctorConsultationsPage');
-          return { Component: DoctorConsultationsPage };
         },
       },
       {

@@ -24,12 +24,17 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AiDailyBrief } from '../components/home/AiDailyBrief';
 import { AskBar } from '../components/home/AskBar';
+import { JourneyStrip } from '../components/home/JourneyStrip';
 import { NextBookingBanner, type UpcomingBooking } from '../components/home/NextBookingBanner';
 import { NoticeBar } from '../components/home/NoticeBar';
 import { TodayHero } from '../components/home/TodayHero';
+import { TrustStrip } from '../components/home/TrustStrip';
 import { Card } from '../components/ui/Card';
 import { Callout } from '../components/ui/Callout';
+import { ParticleBurst } from '../components/ui/ParticleBurst';
+import { Reveal } from '../components/ui/Reveal';
 import { SectionTitle } from '../components/ui/SectionTitle';
 import {
   ensureLogin,
@@ -56,7 +61,9 @@ import {
   type DoseLog,
   type DoseStatus,
 } from '../lib/health/dose-log';
-import { dedupeByLatest, extractMedications } from '../lib/health/medications';
+import { dedupeByLatest, extractMedications, isInstructionComplete } from '../lib/health/medications';
+import { detectDuplicateExams } from '../lib/exam/duplicate';
+import { useIntroVisibility } from '../hooks/useJudgeMode';
 
 interface State {
   loading: boolean;
@@ -85,6 +92,9 @@ export default function TodayPage() {
    * 后端挂了也该照常显示（患者最需要它的时刻，往往正是别的都不响的时刻）。
    */
   const [doseLog, setDoseLog] = useState<DoseLog>(() => readDoseLog());
+  const [burstBySlot, setBurstBySlot] = useState<Record<string, number>>({});
+  const [celebrateKey, setCelebrateKey] = useState(0);
+  const { show: showIntro } = useIntroVisibility();
 
   const load = useCallback(async () => {
     setState((s) => ({ ...s, loading: true, failure: null }));
@@ -142,14 +152,30 @@ export default function TodayPage() {
     return () => clearInterval(t);
   }, [load]);
 
-  const plan = useMemo(() => {
+  const meds = useMemo(() => {
     const all = state.records.flatMap((r) =>
       extractMedications(r.ocrText ?? '', r.hospitalCode, r.visitDate),
     );
-    return buildDosePlan(dedupeByLatest(all));
+    return dedupeByLatest(all);
   }, [state.records]);
+  const plan = useMemo(() => buildDosePlan(meds), [meds]);
+
+  const duplicateCount = useMemo(() => detectDuplicateExams(state.records).length, [state.records]);
+  const hospitalCount = useMemo(
+    () => new Set(state.records.map((r) => r.hospitalCode)).size,
+    [state.records],
+  );
+  const medsToAskCount = useMemo(
+    () => meds.filter((m) => !isInstructionComplete(m)).length,
+    [meds],
+  );
 
   const today = todayStr(now);
+  const dueReminderCount = useMemo(
+    () =>
+      state.reminders.filter((r) => r.status === 'PENDING' && r.dueAt.slice(0, 10) <= today).length,
+    [state.reminders, today],
+  );
   const todayStatus = getDayStatus(doseLog, today);
   const progress = summarizeProgress(
     plan.slots.map((s) => s.id),
@@ -164,13 +190,27 @@ export default function TodayPage() {
    */
   const markSlot = useCallback(
     (slotId: string, next: DoseStatus | null) => {
+      const slotIds = plan.slots.map((s) => s.id);
+      const todayKey = todayStr(new Date());
       setDoseLog((prev) => {
-        const updated = setDoseStatus(prev, todayStr(new Date()), slotId, next);
+        const updated = setDoseStatus(prev, todayKey, slotId, next);
         writeDoseLog(updated);
+        if (next === 'taken') {
+          const prevProg = summarizeProgress(slotIds, getDayStatus(prev, todayKey));
+          const nextProg = summarizeProgress(slotIds, getDayStatus(updated, todayKey));
+          const prevRecorded = prevProg.taken + prevProg.skipped;
+          const nextRecorded = nextProg.taken + nextProg.skipped;
+          if (slotIds.length > 0 && nextRecorded >= slotIds.length && prevRecorded < slotIds.length) {
+            setCelebrateKey((k) => k + 1);
+          }
+        }
         return updated;
       });
+      if (next === 'taken') {
+        setBurstBySlot((prev) => ({ ...prev, [slotId]: (prev[slotId] ?? 0) + 1 }));
+      }
     },
-    [],
+    [plan.slots],
   );
 
   /** 今天与明天要处理的事项 */
@@ -301,12 +341,13 @@ export default function TodayPage() {
        * 骨架必须包含英雄区，且高度接近。
        * 原来这里是 3 个 h-24，内容一到位整页会往下跳一截 ——
        * 滑到一半被顶开比"多看一眼骨架"更难受。
+       * .skeleton 的扫光说明"正在读"，比纯灰块更像内容马上就来。
        */
       <div className="space-y-5">
-        <div className="h-[300px] animate-pulse rounded-3xl bg-gray-100" />
+        <div className="skeleton h-[300px] rounded-3xl" />
         <div className="space-y-2">
           {[0, 1].map((i) => (
-            <div key={i} className="h-20 animate-pulse rounded-xl bg-gray-100" />
+            <div key={i} className="skeleton h-20 rounded-xl" />
           ))}
         </div>
       </div>
@@ -348,66 +389,122 @@ export default function TodayPage() {
   const medCount = countDistinctMeds(plan.slots);
   // 只算「今天」：明天有预约不代表今天有安排，标题不能替用户把话说满
   const hasAnything = plan.slots.length > 0 || agenda.todayItems.length > 0;
+  const hasRecords = state.records.length > 0;
 
   return (
     <>
       {/*
-        pb-20：给底部那条悬浮的「问一句」留位置。
-        不留的话，最后一行说明会被它压住 —— 而那行字恰好是免责说明，
-        是这个产品最不能含糊的一句话。
+        pb-28：给底部那条悬浮的「问一句」留足安全区，避免压住卡片底部与免责说明。
+        stagger-1：前三个区块错峰入场，视线从上往下落，不整屏一起闪。
+        桌面端两列：左列是定位、AI 简报与叙事，右列是今天的药与待办。
       */}
-      <div className="space-y-5 pb-20">
+      <div className="stagger-1 intro-page-settle space-y-5 pb-28">
         {/* 公告放在英雄区之前：院方停诊/时间调整这类信息，先于"今天吃什么药" */}
         <NoticeBar />
 
         {nextBooking ? <NextBookingBanner booking={nextBooking} /> : null}
 
-        <TodayHero
-          now={now}
-          slotsTotal={plan.slots.length}
-          medCount={medCount}
-          taken={progress.taken}
-          skipped={progress.skipped}
-          todayCount={agenda.todayItems.length}
-          hasAnything={hasAnything}
-          hasVisitToday={nextBooking?.today ?? false}
-          hasUpcomingBooking={nextBooking != null}
-        />
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:items-start">
+          <div className="space-y-5">
+            <TodayHero
+              now={now}
+              slotsTotal={plan.slots.length}
+              medCount={medCount}
+              taken={progress.taken}
+              skipped={progress.skipped}
+              todayCount={agenda.todayItems.length}
+              hasAnything={hasAnything}
+              hasRecords={hasRecords}
+              hasVisitToday={nextBooking?.today ?? false}
+              hasUpcomingBooking={nextBooking != null}
+              celebrateKey={celebrateKey}
+            />
 
-      {/* 空态不再单独占一张卡 —— 英雄区已经说了"今天没有安排"并给出唯一动作，
-          两张卡说同一句话只会让人以为漏翻了什么 */}
+            {/*
+              差异化叙事与信任边界：首次访问或评审模式完整展示，
+              日常模式只留一行「了解隐私边界」入口，首页回到今天要做什么。
+            */}
+            {showIntro ? (
+              <>
+                <TrustStrip />
+                <JourneyStrip />
+              </>
+            ) : (
+              <p className="text-xs leading-relaxed text-gray-600">
+                文本病历原文留在本机，发送前先脱敏。
+                <Link to="/privacy" className="ml-1 font-medium text-brand-700 underline underline-offset-2">
+                  了解隐私边界
+                </Link>
+              </p>
+            )}
+          </div>
 
-      {/* 今天的药 */}
-      {plan.slots.length > 0 ? (
-        <DoseSection
-          slots={plan.slots}
-          now={now}
-          status={todayStatus}
-          onMark={markSlot}
-          progressText={progress.text}
-        />
-      ) : null}
+          <div className="space-y-5">
+            <AiDailyBrief
+              recordsCount={state.records.length}
+              hospitalCount={hospitalCount}
+              medCount={meds.length}
+              duplicateCount={duplicateCount}
+              dueReminderCount={dueReminderCount}
+              medsToAskCount={medsToAskCount}
+            />
 
-      {/* 用法未记录的药：单独列出，不猜 */}
-      {plan.unscheduled.length > 0 ? (
-        <Callout tone="neutral" title="病历里未具体说明这些药的用法" dense>
-          {plan.unscheduled.map((u) => u.name).join('、')}
-          —— 建议按药盒说明服用，有疑问问医生或药师。
-        </Callout>
-      ) : null}
+            {/* 今天的药 */}
+            {plan.slots.length > 0 ? (
+              <Reveal delay={40}>
+                <DoseSection
+                  slots={plan.slots}
+                  now={now}
+                  status={todayStatus}
+                  onMark={markSlot}
+                  progressText={progress.text}
+                  burstBySlot={burstBySlot}
+                />
+              </Reveal>
+            ) : null}
 
-      {/* 今天 + 接下来 */}
-      {agenda.todayItems.length > 0 ? (
-        <AgendaSection title="今天" items={agenda.todayItems} highlight />
-      ) : null}
-      {agenda.soonItems.length > 0 ? (
-        <AgendaSection title="接下来" items={agenda.soonItems} />
-      ) : null}
+            {/* 固定间隔给药：q8h 等按间隔排，不套三餐 */}
+            {plan.intervalScheduled.length > 0 ? (
+              <Callout tone="neutral" title="按固定间隔服药，未套三餐" dense>
+                {plan.intervalScheduled
+                  .map((u) => `${u.name}（${u.frequency}）`)
+                  .join('、')}
+                —— 已按固定间隔排入时间表；具体起始时间请以医嘱或你的作息为准。
+              </Callout>
+            ) : null}
 
-        {/* 底部入口不再重复导航 —— 六个快捷入口已经在英雄区里 */}
+            {/* 用法不完整：只排病历写明的时段，不替医生补其余剂量 */}
+            {plan.incomplete.length > 0 ? (
+              <Callout tone="neutral" title="这些药的用法不完整，没有替你补时间" dense>
+                {plan.incomplete
+                  .map((u) => `${u.name}（${u.frequency}，只写了「${u.timing}」）`)
+                  .join('、')}
+                —— 其余剂量没有说明具体时段，建议按药盒说明服用，有疑问问医生或药师。
+              </Callout>
+            ) : null}
+
+            {/* 用法未能排入时间表的药：单独列出，不猜 */}
+            {plan.unscheduled.length > 0 ? (
+              <Callout tone="neutral" title="这些药的用法未能排入时间表" dense>
+                {plan.unscheduled.map((u) => u.name).join('、')}
+                —— 建议按药盒说明服用，有疑问问医生或药师。
+              </Callout>
+            ) : null}
+
+            {/* 今天 + 接下来 */}
+            {agenda.todayItems.length > 0 ? (
+              <AgendaSection title="今天" items={agenda.todayItems} highlight />
+            ) : null}
+            {agenda.soonItems.length > 0 ? (
+              <AgendaSection title="接下来" items={agenda.soonItems} />
+            ) : null}
+          </div>
+        </div>
+
         <p className="text-xs leading-relaxed text-gray-500">
           服药时间来自病历上的频次与时机。病历只写「饭后」「睡前」时，这里给的是一段时间
           （如早饭后），不是某个钟点 —— 按你那天实际的吃饭时间把握即可。
+          写「每 N 小时一次」的按固定间隔排，起始时间以医嘱为准。
           「已服用」只是你的自记，留在本机，不会上传，也不代替医嘱。
         </p>
       </div>
@@ -476,12 +573,14 @@ function DoseSection({
   status,
   onMark,
   progressText,
+  burstBySlot,
 }: {
   slots: DoseSlot[];
   now: Date;
   status: Record<string, DoseStatus>;
   onMark: (slotId: string, next: DoseStatus | null) => void;
   progressText: string;
+  burstBySlot: Record<string, number>;
 }) {
   const tips = doseTips(slots);
 
@@ -518,7 +617,8 @@ function DoseSection({
         <p className="mb-2 text-xs leading-relaxed text-gray-500">{progressText}</p>
       ) : null}
 
-      <div className="stagger-1 space-y-2">
+      {/* 时间轴：把"一天里的几档药"从三张并列卡片变成一条可读的时间线 */}
+      <div className="stagger-1 relative space-y-2 pl-4 before:absolute before:bottom-4 before:left-[5px] before:top-3 before:w-px before:bg-gray-200">
         {slots.map((slot) => {
           const state = status[slot.id];
           const temporal = slotTemporal(slot, now);
@@ -535,8 +635,19 @@ function DoseSection({
           const tone = done ? 'muted' : temporal === 'now' ? 'brand' : 'neutral';
 
           return (
-            <Card key={slot.id} as="div" pad="sm" tone={tone} accent={!done && temporal === 'now'}>
-              <div className="flex gap-3">
+            <div key={slot.id} className="relative">
+              <span
+                aria-hidden="true"
+                className={`absolute -left-[15px] top-5 h-2.5 w-2.5 rounded-full border-2 border-surface ${
+                  done
+                    ? 'bg-gray-300'
+                    : temporal === 'now'
+                      ? 'bg-brand-500 ring-[3px] ring-brand-100'
+                      : 'bg-brand-300'
+                }`}
+              />
+              <Card as="div" pad="sm" tone={tone} accent={!done && temporal === 'now'}>
+                <div className="flex gap-3">
                 <div className="w-16 shrink-0">
                   {slot.kind === 'exact' ? (
                     <div
@@ -600,23 +711,41 @@ function DoseSection({
                       按时间显隐按钮的话，"早上忘了点、晚上想起来"就再也补记不了 ——
                       而补记恰恰是最常见的真实情况。
                     */}
-                    <button
-                      type="button"
-                      onClick={() => onMark(slot.id, state === 'taken' ? null : 'taken')}
-                      aria-pressed={state === 'taken'}
-                      className={`rounded-lg border px-2 py-0.5 text-xs ${
-                        state === 'taken'
-                          ? 'border-action bg-action text-white'
-                          : 'border-gray-300 bg-surface text-gray-600 hover:border-brand-400 hover:text-brand-700'
-                      }`}
-                    >
-                      已服用
-                    </button>
+                    <span className="relative inline-flex">
+                      <ParticleBurst burstKey={burstBySlot[slot.id] ?? 0} intensity="soft" />
+                      <button
+                        type="button"
+                        onClick={() => onMark(slot.id, state === 'taken' ? null : 'taken')}
+                        aria-pressed={state === 'taken'}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs transition-[background-color,border-color,color,transform] duration-150 ease-spring active:scale-95 ${
+                          state === 'taken'
+                            ? 'animate-check-pop border-action bg-action text-white shadow-sm'
+                            : 'border-gray-300 bg-surface text-gray-600 hover:border-brand-400 hover:text-brand-700'
+                        }`}
+                      >
+                        {state === 'taken' ? (
+                          <svg
+                            width="11"
+                            height="11"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M3 8.5 6.5 12 13 4.5" className="check-draw-path animate-check-draw" />
+                          </svg>
+                        ) : null}
+                        已服用
+                      </button>
+                    </span>
                     <button
                       type="button"
                       onClick={() => onMark(slot.id, state === 'skipped' ? null : 'skipped')}
                       aria-pressed={state === 'skipped'}
-                      className={`rounded-lg border px-2 py-0.5 text-xs ${
+                      className={`rounded-lg border px-2 py-0.5 text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-95 ${
                         state === 'skipped'
                           ? 'border-gray-400 bg-gray-200 text-gray-700'
                           : 'border-gray-200 bg-surface text-gray-500 hover:border-gray-400'
@@ -627,7 +756,8 @@ function DoseSection({
                   </div>
                 </div>
               </div>
-            </Card>
+              </Card>
+            </div>
           );
         })}
       </div>

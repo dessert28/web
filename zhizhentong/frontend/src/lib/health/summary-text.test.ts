@@ -1,5 +1,10 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { buildSummaryText, genderLabel, type SummaryInput } from './summary-text';
+import {
+  buildCompactSummaryText,
+  buildSummaryText,
+  genderLabel,
+  type SummaryInput,
+} from './summary-text';
 import { rememberHospitalCatalog, type PatientProfile } from '../api';
 import type { MarkerTrend } from './markers';
 
@@ -169,5 +174,61 @@ describe('摘要文本', () => {
       }),
     );
     expect(t).not.toMatch(/undefined|null/);
+  });
+});
+
+describe('医生版 5 行速览', () => {
+  it('严格输出 5 行并汇总关键信息', () => {
+    const t = buildCompactSummaryText(
+      input({
+        medications: [
+          { name: '二甲双胍缓释片', dose: '0.5g', frequency: '每日2次', timing: '餐后' },
+        ],
+        trends: [
+          trend('糖化血红蛋白', 7.8, '%', 'high'),
+          trend('空腹血糖', 5.2, 'mmol/L', 'normal'),
+        ],
+        records: [
+          { visitDate: '2026-09-12', hospitalCode: 'MOCK-A', department: '内分泌科', diagnosisBrief: '早' },
+          { visitDate: '2026-11-10', hospitalCode: 'Z2-JFL', department: '内分泌科', diagnosisBrief: '晚' },
+          { visitDate: '2026-10-20', hospitalCode: 'MOCK-B', department: '心内科', diagnosisBrief: '中' },
+        ],
+      }),
+      '2026-12-13',
+    );
+    const lines = t.split('\n');
+    expect(lines).toHaveLength(5);
+    expect(lines[0]).toContain('【患者速览】61岁·男 (整理 2026-12-13，3 家医院 3 份记录)');
+    expect(lines[1]).toBe('过敏：青霉素 ｜ 慢病：高血压、2型糖尿病');
+    expect(lines[2]).toBe('在用药：二甲双胍缓释片 0.5g');
+    expect(lines[3]).toBe('近期指标：糖化血红蛋白 7.8%(偏高)；空腹血糖 5.2mmol/L');
+    expect(lines[4]).toContain('2026-11-10 浙大二院（解放路院区） 内分泌科 晚');
+    expect(lines[4]).toContain('2026-10-20 演示市中心医院 心内科 中');
+    expect(lines[4]).not.toContain('2026-09-12');
+  });
+
+  it('空数据时也有清晰兜底且固定 5 行', () => {
+    const t = buildCompactSummaryText(input({ profile: null }), '2026-12-13');
+    const lines = t.split('\n');
+    expect(lines).toHaveLength(5);
+    expect(lines[1]).toBe('过敏：无已知记录 ｜ 慢病：无已知记录');
+    expect(lines[2]).toBe('在用药：无记录');
+    expect(lines[3]).toBe('近期指标：无记录');
+    expect(lines[4]).toBe('近期就诊：无记录');
+  });
+
+  it('指标 points 为空时不崩溃并正常输出指标值', () => {
+    const emptyTrend: MarkerTrend = {
+      name: '空腹血糖',
+      unit: 'mmol/L',
+      points: [],
+      latest: 5.8,
+      delta: null,
+      trendText: '',
+    };
+    const t = buildCompactSummaryText(input({ trends: [emptyTrend] }), '2026-12-13');
+    const lines = t.split('\n');
+    expect(lines).toHaveLength(5);
+    expect(lines[3]).toBe('近期指标：空腹血糖 5.8mmol/L');
   });
 });

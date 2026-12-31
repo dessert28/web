@@ -1,14 +1,13 @@
 /* ------------------------------------------------------------------
- * 首页六个快捷入口
+ * 首页快捷入口
  *
- * ============ 为什么是六个，且第一个是实心的 ============
+ * ============ 分组保持两列节奏，且第一个是实心的 ============
  *
- * 导航收到五项之后，"健康管家/病历/摘要"这些资料型入口需要另一个
- * 落脚点 —— 就是这里。六个是两列的整数倍，也刚好覆盖全站所有高频动作。
+ * 导航收到五项之后，"健康管家/病历/摘要/目录/咨询"这些入口需要另一个
+ * 落脚点 —— 就是这里。每组都是两列的整数倍，视觉节奏不被打断。
  *
  * 只有第一项用实心色标：它代表"今天最该做的那件事"。
- * 六个都上色等于六个都在喊，而首页已经有一个主行动（英雄区右下角），
- * 所以这里只做"轻量提示"，真正的重点留给那颗按钮。
+ * 其余都只做"轻量提示"，真正的重点留给英雄区右下角的主按钮。
  *
  * ============ 图标为什么手写 ============
  *
@@ -21,6 +20,8 @@ import { Link } from 'react-router-dom';
 import {
   CalendarCheckIcon,
   ChatIcon,
+  ChevronRightIcon,
+  GuideIcon,
   HeartIcon,
   PinIcon,
   ReportIcon,
@@ -37,43 +38,72 @@ interface QuickItem {
 }
 
 /*
- * 顺序按"患者今天最可能做的事"排：
- * 拿到化验单先看报告 → 不舒服就问 → 约号 → 到了医院 → 长期管理 → 打印一页纸。
+ * 按「AI / 去医院 / 长期管理」分组，AI 导诊用暖赭点睛，其余为线框入口。
+ * 一个屏幕只保留英雄区底部那颗实心主按钮，这里不再抢焦点。
  */
-const ITEMS: QuickItem[] = [
-  { to: '/records', label: '报告解读', Icon: ReportIcon, primary: true },
-  { to: '/chat', label: 'AI 问诊', Icon: ChatIcon },
-  { to: '/booking', label: '预约挂号', Icon: CalendarCheckIcon },
-  { to: '/visit', label: '到院导航', Icon: PinIcon },
-  { to: '/health', label: '健康管家', Icon: HeartIcon },
-  { to: '/summary', label: '就诊摘要', Icon: SheetIcon },
-  { to: '/directory', label: '医院与医生', Icon: PinIcon },
-  { to: '/consult', label: '在线咨询', Icon: ChatIcon },
-  { to: '/notices', label: '公告与周报', Icon: ReportIcon },
-  { to: '/services', label: '院内服务', Icon: HeartIcon },
+const GROUPS: Array<{ title: string; items: QuickItem[] }> = [
+  {
+    title: 'AI',
+    items: [
+      { to: '/chat', label: 'AI 导诊', Icon: ChatIcon, primary: true },
+      { to: '/records', label: '上传病历', Icon: ReportIcon },
+    ],
+  },
+  {
+    title: '去医院',
+    items: [
+      { to: '/directory', label: '医院目录', Icon: GuideIcon },
+      { to: '/booking', label: '预约挂号', Icon: CalendarCheckIcon },
+      { to: '/visit', label: '到院导航', Icon: PinIcon },
+      { to: '/consult', label: '在线咨询', Icon: ChatIcon },
+    ],
+  },
+  {
+    title: '长期管理',
+    items: [
+      { to: '/health', label: '健康管家', Icon: HeartIcon },
+      { to: '/summary', label: '给医生的一页纸', Icon: SheetIcon },
+    ],
+  },
 ];
 
 export function QuickActions() {
   return (
-    <div className="relative mt-4 grid grid-cols-2 gap-2.5">
-      {ITEMS.map(({ to, label, Icon, primary }) => (
-        <Link
-          key={to}
-          to={to}
-          className="flex items-center gap-2 rounded-[15px] border border-gray-200/90 bg-gradient-to-b from-surface to-gray-50/60 px-3 py-2.5 text-sm font-medium text-gray-900 transition-[transform,border-color,box-shadow] duration-150 hover:-translate-y-px hover:border-brand-200 hover:shadow-card"
-        >
-          <span
-            className={
-              'flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ' +
-              (primary
-                ? 'bg-gradient-to-br from-brand-500 to-brand-700 text-white'
-                : 'bg-brand-50 text-brand-700')
-            }
-          >
-            <Icon size={15} />
-          </span>
-          {label}
-        </Link>
+    <div className="relative mt-4 space-y-2.5">
+      {GROUPS.map((group) => (
+        <div key={group.title}>
+          <div className="mb-1 text-2xs font-medium tracking-wide text-gray-500">{group.title}</div>
+          <div className="grid grid-cols-2 gap-2">
+            {group.items.map(({ to, label, Icon, primary }) => (
+              <Link
+                key={to}
+                to={to}
+                className={
+                  'group flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition-[transform,border-color,box-shadow,color] duration-200 ease-spring hover:-translate-y-0.5 hover:shadow-apple active:scale-[0.98] ' +
+                  (primary
+                    ? 'border-accent/40 bg-accent-soft/90 text-accent-strong hover:border-accent'
+                    : 'border-gray-200/80 bg-surface/90 text-gray-800 hover:border-brand-300 hover:text-brand-700')
+                }
+              >
+                <span
+                  className={
+                    'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105 ' +
+                    (primary
+                      ? 'bg-accent text-white'
+                      : 'bg-brand-50 text-brand-700 group-hover:bg-brand-100')
+                  }
+                >
+                  <Icon size={16} />
+                </span>
+                <span className="min-w-0 leading-snug">{label}</span>
+                <ChevronRightIcon
+                  size={12}
+                  className="ml-auto hidden shrink-0 text-brand-500 opacity-0 transition-all duration-150 group-hover:translate-x-0.5 group-hover:opacity-100 sm:block"
+                />
+              </Link>
+            ))}
+          </div>
+        </div>
       ))}
     </div>
   );

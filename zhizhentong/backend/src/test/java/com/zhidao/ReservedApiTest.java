@@ -1,5 +1,6 @@
 package com.zhidao;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -106,6 +107,43 @@ class ReservedApiTest {
 
         String body = r.getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(json.readTree(body).path("code").asInt()).isEqualTo(40300);
+    }
+
+    @Test
+    @DisplayName("公开知识库：匿名可读，支持 q 与 department，完整 docId 排最前")
+    void publicKbAnonymousRead() throws Exception {
+        String all = mvc.perform(get("/api/kb"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode allData = json.readTree(all);
+        int total = allData.path("total").asInt();
+        assertThat(total).as("静态 45 条 + 院方动态同步文档").isGreaterThanOrEqualTo(45);
+        assertThat(allData.path("count").asInt()).isEqualTo(total);
+        assertThat(allData.path("docs").size()).isEqualTo(total);
+        assertThat(allData.path("departments").toString()).contains("内分泌科");
+
+        String byQuery = mvc.perform(get("/api/kb").param("q", "血糖"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode queryData = json.readTree(byQuery);
+        assertThat(queryData.path("count").asInt()).isGreaterThan(0);
+        assertThat(queryData.path("docs").get(0).path("docId").asText()).isEqualTo("kb-001");
+
+        String byId = mvc.perform(get("/api/kb").param("q", "kb-002"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(json.readTree(byId).path("docs").get(0).path("docId").asText())
+                .isEqualTo("kb-002");
+
+        String byDept = mvc.perform(get("/api/kb").param("department", "内分泌科"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode deptData = json.readTree(byDept);
+        int filtered = deptData.path("count").asInt();
+        assertThat(filtered).isGreaterThan(0).isLessThan(total);
+        assertThat(deptData.path("docs").size()).isEqualTo(filtered);
+        deptData.path("docs").forEach(doc ->
+                assertThat(doc.path("departments").toString()).contains("内分泌科"));
     }
 
     @Test

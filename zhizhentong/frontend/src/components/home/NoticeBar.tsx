@@ -19,6 +19,7 @@
  * ------------------------------------------------------------------ */
 
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { getNotices, type Notice } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { ChevronRightIcon } from '../ui/icons';
@@ -63,7 +64,20 @@ export function NoticeBar() {
 
   return (
     <section aria-label="院内公告">
-      <SectionTitle count={`${notices.length} 条`}>院内公告</SectionTitle>
+      <SectionTitle
+        count={`${notices.length} 条`}
+        action={
+          <Link
+            to="/notices"
+            className="inline-flex items-center gap-0.5 text-2xs font-medium text-brand-700 hover:underline"
+          >
+            全部公告
+            <ChevronRightIcon size={11} />
+          </Link>
+        }
+      >
+        院内公告
+      </SectionTitle>
 
       <ul className="overflow-hidden rounded-2xl border border-gray-200/80 bg-surface shadow-card">
         {notices.map((n) => {

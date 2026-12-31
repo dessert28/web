@@ -102,12 +102,24 @@ const EMPTY_PLACE: PlaceForm = {
 
 export default function AdminHospitalsPage() {
   const [hospitals, setHospitals] = useState<AdminHospital[]>([]);
-  const [platformAdmin, setPlatformAdmin] = useState(true);
   const [hospitalLoading, setHospitalLoading] = useState(true);
   const [hospitalError, setHospitalError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  /** 院区管理员不能新建/删除院区，只能维护自己院区的地点与信息 */
+  const [platform, setPlatform] = useState(true);
 
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const r = await getAdminScope();
+      if (alive && r.ok) setPlatform(r.data.platform);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const [places, setPlaces] = useState<AdminPlace[]>([]);
   const [placeLoading, setPlaceLoading] = useState(false);
@@ -123,17 +135,6 @@ export default function AdminHospitalsPage() {
   const [placeFormOpen, setPlaceFormOpen] = useState(false);
   const [placeFormError, setPlaceFormError] = useState<string | null>(null);
   const [placeSaving, setPlaceSaving] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    void (async () => {
-      const r = await getAdminScope();
-      if (alive && r.ok) setPlatformAdmin(r.data.platform);
-    })();
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   /* ---------------- 主表：院区列表 ---------------- */
   useEffect(() => {
@@ -314,7 +315,7 @@ export default function AdminHospitalsPage() {
     <AdminShell
       title="院区与科室"
       subtitle="左边选院区，右边维护院内地点 —— 患者导航直接读这张表"
-      action={platformAdmin ? <Button onClick={openNewHospital}>新建院区</Button> : undefined}
+      action={platform ? <Button onClick={openNewHospital}>新建院区</Button> : undefined}
     >
       {hospitalFormOpen ? (
         <Card className="mb-3">
@@ -471,7 +472,7 @@ export default function AdminHospitalsPage() {
                     <Button size="sm" variant="secondary" onClick={() => openEditHospital(selected)}>
                       编辑院区
                     </Button>
-                    {platformAdmin ? (
+                    {platform ? (
                       <Button size="sm" variant="danger" onClick={() => void removeHospital(selected)}>
                         删除
                       </Button>

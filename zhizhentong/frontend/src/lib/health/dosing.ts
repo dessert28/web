@@ -73,6 +73,22 @@ const SCHEDULE_BY_FREQUENCY: Record<number, string[]> = {
   4: ['08:00', '12:00', '16:00', '20:00'],
 };
 
+/**
+ * 固定间隔给药的默认起始时刻。
+ *
+ * <p>「每 8 小时一次」不是「每天 3 次」：前者要求间隔恒定，后者按三餐排。
+ * 映射到早中晚三餐会让夜间间隔拉到 13.5 小时，药效波动明显。这里按
+ * 24 小时均分给出一组固定间隔，起始时间仍以医嘱或患者作息为准，界面上
+ * 会把这类药单独标出来，不冒充医生定的钟点。
+ */
+const SCHEDULE_BY_INTERVAL_HOURS: Record<number, string[]> = {
+  24: ['08:00'],
+  12: ['08:00', '20:00'],
+  8: ['06:00', '14:00', '22:00'],
+  6: ['00:00', '06:00', '12:00', '18:00'],
+  4: ['00:00', '04:00', '08:00', '12:00', '16:00', '20:00'],
+};
+
 /* ============================ 时段 / 时段划分 ============================ */
 
 /**
@@ -209,14 +225,24 @@ export function parseFrequencyCount(frequency: string | null): number | null {
   // 特殊频次
   if (/每晚|qn/i.test(s)) return 1;
   if (/每周/.test(s)) return null; // 每周给药不进每日清单
-  const m4 = s.match(/每\s*(\d+)\s*小时/);
-  if (m4) {
-    const h = Number(m4[1]);
-    if (h > 0) return clampCount(Math.round(24 / h));
-    return null;
-  }
 
   return null;
+}
+
+/**
+ * 解析固定间隔频次（q8h / 每 8 小时 1 次），返回间隔小时数。
+ *
+ * <p>间隔给药不折算成「每天几次」—— 折算后套三餐模板会改变真实间隔，
+ * 由 {@link buildDosePlan} 走单独的间隔时间表。解析不出返回 null。
+ */
+export function parseIntervalHours(frequency: string | null): number | null {
+  if (!frequency) return null;
+  const s = frequency.trim();
+  const m = s.match(/每\s*(\d+)\s*小时/) ?? s.match(/^q\s*(\d+)\s*h$/i);
+  if (!m) return null;
+  const h = Number(m[1]);
+  if (!Number.isFinite(h) || h < 1 || h > 24) return null;
+  return h;
 }
 
 function cnToNum(c: string): number {
@@ -343,17 +369,31 @@ export interface DosePlan {
   slots: DoseSlot[];
   /** 频次无法解析、不进时间表的药 */
   unscheduled: Array<{ name: string; frequency: string | null }>;
+  /** 按固定间隔（q8h/q6h 等）排入时间表的药，与按三餐推算的频次区分展示 */
+  intervalScheduled: Array<{ name: string; frequency: string; hours: number }>;
+  /**
+   * 病历写明了具体时段、但频次多于已明确的剂量：
+   * 只排病历明确写出的那一档，其余剂量不替医生补时间。
+   */
+  incomplete: Array<{
+    name: string;
+    frequency: string;
+    timing: string;
+    scheduled: number;
+  }>;
 }
 
 /**
  * 把一批用药信息排成一天的服药时间表。
  *
- * <p>四种输入，四种处理，顺序不能乱：
+ * <p>六种输入，六种处理，顺序不能乱：
  * <pre>
  *   ① 病历写了钟点（atTime）      → 精确时间，直接用。医嘱优先，不套模板
- *   ② 频次解析不出                → unscheduled，不猜
- *   ③ 时机指向某个时段（早饭后…） → 模糊时间，落在这一段里
- *   ④ 其余                        → 按频次推精确时间
+ *   ② 固定间隔（q8h / 每 8 小时） → 按固定间隔均分，绝不套三餐模板
+ *   ③ 频次解析不出                → unscheduled，不猜
+ *   ④ 时机指向具体时段（晚饭前…） → 模糊时间，只落这一段；其余剂量进 incomplete
+ *   ④' 时机只写裸「饭前/饭后」    → 按频次摊到常见几餐
+ *   ⑤ 其余                        → 按频次推精确时间
  * </pre>
  *
  * <p>同一时间点的多种药合并到一个 slot，患者看一档就知道「现在该吃哪几片」，
@@ -362,6 +402,8 @@ export interface DosePlan {
 export function buildDosePlan(meds: MedInput[]): DosePlan {
   const byKey = new Map<string, DoseSlot>();
   const unscheduled: Array<{ name: string; frequency: string | null }> = [];
+  const intervalScheduled: DosePlan['intervalScheduled'] = [];
+  const incomplete: DosePlan['incomplete'] = [];
 
   const addMeds = (
     key: string,
@@ -392,42 +434,55 @@ export function buildDosePlan(meds: MedInput[]): DosePlan {
       continue;
     }
 
+    // ② 固定间隔给药：按间隔均分，不折算成「每天几次」套三餐模板
+    const intervalHours = parseIntervalHours(med.frequency);
+    if (intervalHours !== null) {
+      const times = SCHEDULE_BY_INTERVAL_HOURS[intervalHours];
+      if (!times) {
+        // 如每 5 小时、每 3 小时：不能在一天内均匀落地，不硬凑时间表
+        unscheduled.push({ name: med.name, frequency: med.frequency });
+        continue;
+      }
+      for (const time of times) {
+        addMeds(`t:${time}`, time, time, 'exact', null, med);
+      }
+      intervalScheduled.push({
+        name: med.name,
+        frequency: med.frequency ?? `每 ${intervalHours} 小时 1 次`,
+        hours: intervalHours,
+      });
+      continue;
+    }
+
     const count = parseFrequencyCount(med.frequency);
     const period = parsePeriod(med.timing);
 
-    // ② 没有频次：不猜
+    // ④ 没有频次：不猜
     if (count === null) {
       unscheduled.push({ name: med.name, frequency: med.frequency });
       continue;
     }
 
     /*
-     * ③ 时机指向某个时段 → 模糊时间。
+     * ⑤ 时机指向具体时段（早饭后 / 晚饭前 / 睡前…）→ 模糊时间。
      *
-     * 落在哪几段，按"频次有没有指定到具体哪一餐"决定：
-     *   · 每天 1 次 + 早饭后 → 就是早饭后这一档
-     *   · 每天 2 次 + 饭后   → 文献里没说是哪天饭后，
-     *                          按次数落到早、晚两餐（排版选择，不是药理论断）
-     *
-     * 模糊档不落钟点 —— 患者那天早饭吃得晚，这一档就顺延，
-     * 这正是它比「08:30」更贴合真实生活的地方。
-     */
-    /*
-     * ③ 时机指向某个时段 → 模糊时间。
-     *
-     * 落在哪几段，按"频次有没有指定到具体哪一餐"决定：
-     *   · 每天 1 次 + 早饭后 → 就是早饭后这一档
-     *   · 每天 2 次 + 饭后   → 文献里没说是哪天饭后，
-     *                          按次数落到早、晚两餐（排版选择，不是药理论断）
+     * 只把病历明确写出的时段落成一档。频次多于 1 时，其余剂量
+     * 没有说具体是哪一餐/哪一时刻 —— 按默认作息补齐等于替医生
+     * 改用法，所以单独列为「用法不完整」，不猜。
      *
      * 模糊档不落钟点 —— 患者那天早饭吃得晚，这一档就顺延，
      * 这正是它比「08:30」更贴合真实生活的地方。
      */
     if (period) {
-      const keys = count === 1 ? [period.key] : defaultPeriodsFor(count, 'after');
-      for (const key of keys) {
-        const p = SLOT_PERIODS.find((x) => x.key === key);
-        if (p) addMeds(`p:${key}`, p.label, null, 'fuzzy', p.window, med);
+      const p = SLOT_PERIODS.find((x) => x.key === period.key);
+      if (p) addMeds(`p:${period.key}`, p.label, null, 'fuzzy', p.window, med);
+      if (count > 1) {
+        incomplete.push({
+          name: med.name,
+          frequency: med.frequency ?? `每天 ${count} 次`,
+          timing: med.timing ?? period.label,
+          scheduled: 1,
+        });
       }
       continue;
     }
@@ -447,7 +502,7 @@ export function buildDosePlan(meds: MedInput[]): DosePlan {
       continue;
     }
 
-    // ④ 按频次推精确时间
+    // ⑥ 按频次推精确时间
     const base = SCHEDULE_BY_FREQUENCY[count] ?? ['08:00'];
     for (const time of applyTiming(base, med.timing)) {
       addMeds(`t:${time}`, time, time, 'exact', null, med);
@@ -457,7 +512,7 @@ export function buildDosePlan(meds: MedInput[]): DosePlan {
   // 排序：模糊档按它在一天中的窗口起点排，精确档按钟点排 ——
   // 「早饭后」必须排在「10:00」前面，否则患者从下往上读会吃错顺序
   const slots = [...byKey.values()].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
-  return { slots, unscheduled };
+  return { slots, unscheduled, intervalScheduled, incomplete };
 }
 
 function sortKey(s: DoseSlot): string {

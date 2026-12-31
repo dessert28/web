@@ -96,6 +96,37 @@ describe('病历号', () => {
   });
 });
 
+describe('姓名', () => {
+  it('带标签的中文姓名被遮蔽，保留标签与后续信息', () => {
+    const r1 = redact('患者姓名：王小明 女');
+    expect(r1.text).toBe('患者姓名：［姓名已遮蔽］ 女');
+    expect(r1.hits.map((h) => h.type)).toEqual(['name']);
+
+    const r2 = redact('姓名：张三');
+    expect(r2.text).toBe('姓名：［姓名已遮蔽］');
+    expect(r2.hits.map((h) => h.type)).toEqual(['name']);
+
+    const r3 = redact('患者：张三 男 45岁');
+    expect(r3.text).toBe('患者：［姓名已遮蔽］ 男 45岁');
+    expect(r3.hits.map((h) => h.type)).toEqual(['name']);
+  });
+
+  it('自述姓名被遮蔽', () => {
+    const r = redact('我叫李华，头疼两天');
+    expect(r.text).toBe('我叫［姓名已遮蔽］，头疼两天');
+    expect(r.hits.map((h) => h.type)).toEqual(['name']);
+  });
+
+  it('不误伤日常用语和病情描述', () => {
+    expect(redact('我叫不上来哪里疼').text).toBe('我叫不上来哪里疼');
+    expect(redact('患者说头晕').text).toBe('患者说头晕');
+    expect(redact('本人是高血压患者').text).toBe('本人是高血压患者');
+    expect(hasPii('我叫不上来哪里疼')).toBe(false);
+    expect(hasPii('患者说头晕')).toBe(false);
+    expect(hasPii('本人是高血压患者')).toBe(false);
+  });
+});
+
 describe('不误伤医疗文本', () => {
   const medicalTexts = [
     '血压 140/90，心率 78',

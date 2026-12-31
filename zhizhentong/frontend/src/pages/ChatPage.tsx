@@ -10,6 +10,7 @@ import { usePatientFacts } from '../hooks/usePatientFacts';
 import { useRedaction } from '../hooks/useRedaction';
 import { TurnView } from '../components/EventRenderer';
 import { RedactionPreview } from '../components/RedactionPreview';
+import { usePointerGlow } from '../hooks/usePointerGlow';
 import { prepareOutbound } from '../lib/privacy/outbound';
 import { needsHealthContext } from '../lib/health/context-relevance';
 
@@ -153,14 +154,14 @@ export default function ChatPage() {
 
   return (
     /*
-      高度用 dvh - header(56) - main 的上下 padding(48)，把输入区稳定压在底部。
-      之前算的是 8rem（=128px），比实际可用高度少了一截，
-      结果输入区下面还留着一条空白，而屏幕底部又什么都没接住，
-      在 800px 高的窗口里看起来像"内容漂在半空"。
+      高度用 dvh - 顶栏(--app-header-h) - main 的上下 padding(3.5rem) - 底部 Tab 栏(--app-tabbar-h)，
+      把输入区稳定压在底部。顶栏与底栏高度都随安全区和断点变化，
+      所以必须跟着 CSS 变量走：写死高度，手机上输入区下面会多出一截空白，
+      屏幕底部又什么都没接住，看起来像"内容漂在半空"。
       dvh 而不是 vh：移动端浏览器的地址栏收起/展开会改变可视高度，
       用 vh 会让输入框被地址栏遮住半截。
     */
-    <div className="flex min-h-[calc(100dvh-7rem)] flex-col">
+    <div className="flex min-h-[calc(100dvh-var(--app-header-h)-3.5rem-var(--app-tabbar-h))] flex-col">
       {turns.length === 0 ? (
         <div className="flex flex-1 flex-col justify-center py-8">
           <h1 className="text-xl font-semibold tracking-tight text-gray-900">
@@ -184,19 +185,16 @@ export default function ChatPage() {
             </p>
           ) : null}
 
+          {/* 错峰入场：每张卡比上一张晚 45ms，Apple Bento 随鼠标光学微光 */}
           <div className="mt-6 grid gap-2 sm:grid-cols-2">
-            {EXAMPLES.map((e) => (
-              <button
+            {EXAMPLES.map((e, idx) => (
+              <ExampleCard
                 key={e.label}
-                type="button"
-                onClick={() => void submit(e.text)}
-                className="group animate-fade-up rounded-xl border border-gray-200 bg-surface p-3 text-left transition-all duration-150 hover:-translate-y-px hover:border-brand-300 hover:shadow-sm"
-              >
-                <div className="text-2xs font-medium uppercase tracking-wider text-brand-700">
-                  {e.label}
-                </div>
-                <div className="mt-1 text-sm leading-relaxed text-gray-700">{e.text}</div>
-              </button>
+                label={e.label}
+                text={e.text}
+                delayMs={idx * 45}
+                onSelect={() => void submit(e.text)}
+              />
             ))}
           </div>
 
@@ -221,50 +219,32 @@ export default function ChatPage() {
         </div>
       )}
 
-      {pendingOffline ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
-        >
-          <span>
-            离线消息已保留（已脱敏）：{pendingOffline.question || pendingOffline.text}
-          </span>
-          <span className="ml-auto flex items-center gap-2">
-            {online ? (
-              <button
-                type="button"
-                onClick={() => void resendOffline()}
-                disabled={busy}
-                className="rounded-md bg-action px-2.5 py-1 text-xs font-medium text-white disabled:bg-gray-300"
-              >
-                立即发送
-              </button>
-            ) : null}
-            <button type="button" onClick={dismissOffline} className="text-xs underline">
-              取消
-            </button>
-          </span>
-        </div>
-      ) : null}
-
-      {/* 输入区：固定在底部，移动端不遮挡 */}
-      <div className="sticky bottom-0 -mx-4 mt-4 border-t border-gray-100 bg-gray-50/95 px-4 py-3 backdrop-blur">
+      {/* 输入区：Apple Liquid Glass 悬浮底座，聆听态亮起 Apple Intelligence 流光框 */}
+      <div
+        className={
+          'apple-glass sticky bottom-[var(--app-tabbar-h)] -mx-4 mt-4 rounded-t-3xl border-t border-gray-200/70 px-4 py-3 transition-shadow duration-300 ease-apple ' +
+          'focus-within:shadow-[0_-4px_24px_-8px_rgb(var(--brand-400)/0.25)]'
+        }
+      >
         {input.trim() ? (
           <div className="mb-2">
             <RedactionPreview raw={input} hits={view.hits} model={view.model} />
           </div>
         ) : null}
 
-        {/* 语音状态：正在听 / 出错。两种都要给可见反馈，否则用户以为按钮坏了 */}
+        {/* 语音聆听态：Dynamic Island 风格胶囊 + 7 根对称 Siri 律动声波 */}
         {speech.listening ? (
-          <div className="mb-2 flex items-center gap-2 rounded-lg bg-brand-50 px-3 py-2">
-            <span className="flex gap-0.5" aria-hidden="true">
-              <span className="h-3 w-0.5 animate-pulse bg-action" />
-              <span className="h-3 w-0.5 animate-pulse bg-action [animation-delay:150ms]" />
-              <span className="h-3 w-0.5 animate-pulse bg-action [animation-delay:300ms]" />
+          <div className="apple-intelligence-rim mb-2 flex animate-scale-in items-center gap-3 rounded-full bg-gray-900/92 px-4 py-2 text-white shadow-apple-lg dark:bg-brand-900/90">
+            <span className="relative z-10 flex h-5 items-center gap-[3px]" aria-hidden="true">
+              <span className="h-2 w-[3px] origin-center animate-siri-wave rounded-full bg-gradient-to-t from-brand-400 to-brand-300" />
+              <span className="h-3.5 w-[3px] origin-center animate-siri-wave rounded-full bg-gradient-to-t from-brand-400 to-sky-300 [animation-delay:110ms]" />
+              <span className="h-4 w-[3px] origin-center animate-siri-wave rounded-full bg-gradient-to-t from-brand-300 to-sky-300 [animation-delay:220ms]" />
+              <span className="h-5 w-[3px] origin-center animate-siri-wave rounded-full bg-gradient-to-t from-brand-400 via-sky-300 to-amber-300 [animation-delay:330ms]" />
+              <span className="h-4 w-[3px] origin-center animate-siri-wave rounded-full bg-gradient-to-t from-sky-300 to-amber-300 [animation-delay:440ms]" />
+              <span className="h-3.5 w-[3px] origin-center animate-siri-wave rounded-full bg-gradient-to-t from-brand-400 to-sky-300 [animation-delay:550ms]" />
+              <span className="h-2 w-[3px] origin-center animate-siri-wave rounded-full bg-gradient-to-t from-brand-400 to-brand-300 [animation-delay:660ms]" />
             </span>
-            <span className="text-xs text-brand-800">
+            <span className="relative z-10 min-w-0 flex-1 truncate text-xs font-medium text-white/95">
               {speech.interim ? `正在听：${speech.interim}` : '正在听，请说话…'}
             </span>
           </div>
@@ -295,7 +275,55 @@ export default function ChatPage() {
           <p className="mb-2 text-2xs leading-relaxed text-gray-400">{SPEECH_PRIVACY_NOTICE}</p>
         ) : null}
 
-        <div className="flex items-end gap-2">
+        {pendingOffline ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className={
+              'mb-2 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ' +
+              (online
+                ? 'border-brand-200 bg-brand-50 text-brand-900'
+                : 'border-amber-200 bg-amber-50 text-amber-900')
+            }
+          >
+            <span className="min-w-0 flex-1 leading-relaxed">
+              {online
+                ? '网络已恢复，可一键重发刚才离线暂存的咨询'
+                : '已暂存脱敏后的描述，恢复联网后可一键重发'}
+            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              {online ? (
+                <button
+                  type="button"
+                  onClick={() => void resendOffline()}
+                  disabled={busy}
+                  className="rounded-md bg-action px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-action-hover disabled:cursor-not-allowed disabled:bg-gray-300"
+                >
+                  立即发送
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={dismissOffline}
+                className={
+                  'text-xs underline ' +
+                  (online
+                    ? 'text-brand-700 hover:text-brand-900'
+                    : 'text-amber-700 hover:text-amber-900')
+                }
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <div
+          className={
+            'apple-intelligence-rim apple-intelligence-rim-hover flex items-end gap-2 rounded-2xl p-1 transition-shadow duration-200 ' +
+            (speech.listening ? 'shadow-[0_0_0_3px_rgb(var(--brand-400)/0.28)]' : '')
+          }
+        >
           {/*
             语音按钮放在发送左侧、拇指热区（docs/04 §7.4）。
             不支持时**不禁用**：禁用只会让人以为是 bug，
@@ -312,12 +340,18 @@ export default function ChatPage() {
                 : '语音输入（Chrome / Edge）。声音会交给浏览器的识别服务，识别后的文字仍在本机脱敏'
             }
             className={
-              'flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors ' +
+              'relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors ' +
               (speech.listening
-                ? 'border-action bg-action text-white'
+                ? 'border-action bg-action text-white ring-4 ring-brand-200/70'
                 : 'border-gray-200 bg-surface text-gray-500 hover:border-brand-300 hover:text-brand-700')
             }
           >
+            {speech.listening ? (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 animate-ping rounded-xl bg-brand-400/35 motion-reduce:hidden"
+              />
+            ) : null}
             <MicIcon />
           </button>
 
@@ -369,6 +403,35 @@ export default function ChatPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+function ExampleCard({
+  label,
+  text,
+  delayMs,
+  onSelect,
+}: {
+  label: string;
+  text: string;
+  delayMs: number;
+  onSelect: () => void;
+}) {
+  const glow = usePointerGlow<HTMLButtonElement>();
+  return (
+    <button
+      ref={glow.ref}
+      {...glow.handlers}
+      type="button"
+      onClick={onSelect}
+      style={{ animationDelay: `${delayMs}ms` }}
+      className="apple-spotlight group animate-fade-up overflow-hidden rounded-2xl border border-gray-200/80 bg-surface/90 p-3.5 text-left shadow-card transition-[transform,border-color,box-shadow] duration-200 ease-spring hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-apple active:scale-[0.985]"
+    >
+      <div className="relative z-10 text-2xs font-semibold tracking-wider text-brand-700">
+        {label}
+      </div>
+      <div className="relative z-10 mt-1 text-sm leading-relaxed text-gray-700">{text}</div>
+    </button>
   );
 }
 

@@ -17,6 +17,7 @@
  * ------------------------------------------------------------------ */
 
 import type { TermHit } from './glossary';
+import { apiUrl } from '../server-url';
 
 export type ReportInterpretFailure = 'rate_limited' | 'bad_input' | 'failed' | 'network';
 
@@ -155,7 +156,7 @@ export async function fetchReportInterpretation(
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
 
   try {
-    const res = await fetch('/api/report/interpret', {
+    const res = await fetch(apiUrl('/api/report/interpret'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, known, fileName: opts.fileName ?? undefined }),

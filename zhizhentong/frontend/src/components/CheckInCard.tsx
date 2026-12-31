@@ -20,7 +20,8 @@
  * ------------------------------------------------------------------ */
 
 import { useState } from 'react';
-import { checkInBooking, type BookingOrder } from '../lib/api';
+import { checkInBooking, undoCheckInBooking, type BookingOrder } from '../lib/api';
+import { ParticleBurst } from './ui/ParticleBurst';
 
 type Phase = 'idle' | 'submitting' | 'done' | 'error';
 
@@ -34,6 +35,9 @@ export function CheckInCard({
 }) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [message, setMessage] = useState('');
+  /** 撤销到院记录的提交状态与失败原因 */
+  const [undoing, setUndoing] = useState(false);
+  const [undoError, setUndoError] = useState('');
 
   const alreadyCheckedIn = Boolean(order.checkinAt);
   const cancelled = order.status === 'CANCELLED';
@@ -58,10 +62,30 @@ export function CheckInCard({
     );
   };
 
+  const undo = async () => {
+    setUndoing(true);
+    setUndoError('');
+    const r = await undoCheckInBooking(order.id);
+    setUndoing(false);
+
+    if (r.ok) {
+      setPhase('idle');
+      onCheckedIn(r.data);
+      return;
+    }
+    setUndoError(
+      r.failure.kind === 'unreachable'
+        ? '撤销服务连不上，请稍后重试。'
+        : 'message' in r.failure
+          ? r.failure.message
+          : '撤销到院记录失败，请稍后重试。',
+    );
+  };
+
   /* 已取消 / 已完成：不显示签到按钮，也不假装能签 */
   if (cancelled) {
     return (
-      <section className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+      <section className="rounded-xl border border-gray-200 bg-surface p-4">
         <div className="text-sm text-gray-500">这个预约已经取消，不需要签到。</div>
       </section>
     );
@@ -69,11 +93,27 @@ export function CheckInCard({
 
   if (alreadyCheckedIn || phase === 'done') {
     return (
-      <section className="rounded-xl border border-green-200 bg-green-50 p-4">
+      <section className="animate-fade-up rounded-2xl border border-gray-200 border-l-4 border-l-done bg-surface p-4 shadow-apple">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium text-green-800">已记录到院</span>
+          <span className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-done-solid text-white">
+            <ParticleBurst burstKey={phase === 'done' ? 1 : 0} intensity="soft" />
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3 8.5 6.5 12 13 4.5" className="check-draw-path animate-check-draw" />
+            </svg>
+          </span>
+          <span className="text-sm font-medium text-done">已记录到院</span>
           {order.checkinAt ? (
-            <span className="text-xs text-green-700">
+            <span className="text-xs tabular-nums text-gray-500">
               {order.checkinAt.slice(11, 16)}
             </span>
           ) : null}
@@ -82,28 +122,46 @@ export function CheckInCard({
           这句话是整张卡的重点。签到只是"我们知道你到了"，
           不是"院方知道你到了"。不说清楚，患者会在诊室门口干等。
         */}
-        <p className="mt-1.5 text-xs leading-relaxed text-green-800">
+        <p className="mt-1.5 text-xs leading-relaxed text-gray-600">
           还需要在自助机或科室分诊台正式报到，那一步才算进院方的排队。
           这一条只是让我们知道你已经到了，可以给你更准的等待提示。
         </p>
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <button
+            type="button"
+            disabled={undoing}
+            onClick={() => void undo()}
+            className="text-xs text-gray-500 underline underline-offset-2 hover:text-gray-800 disabled:opacity-50"
+          >
+            {undoing ? '正在撤销…' : '我还没到院，撤销到院记录'}
+          </button>
+          <span className="text-xs leading-relaxed text-gray-400">
+            只清除本页记录；已在自助机或分诊台报到的，院方排队不受影响。
+          </span>
+        </div>
+        {undoError ? (
+          <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
+            {undoError}
+          </p>
+        ) : null}
       </section>
     );
   }
 
   if (completed) {
     return (
-      <section className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+      <section className="rounded-2xl border border-gray-200 bg-surface p-4 shadow-card">
         <div className="text-sm text-gray-500">这次就诊已完成。</div>
       </section>
     );
   }
 
   return (
-    <section className="rounded-xl border-2 border-brand-500 bg-brand-50 p-4">
-      <div className="text-sm font-medium text-brand-800">到了医院，先签个到</div>
-      <p className="mt-1 text-xs leading-relaxed text-brand-900/80">
+    <section className="rounded-2xl border border-gray-200/80 bg-surface p-4 shadow-apple">
+      <div className="text-sm font-medium text-gray-900">到了医院，先签个到</div>
+      <p className="mt-1 text-xs leading-relaxed text-gray-600">
         点一下之后，这页会告诉你现在该去哪、还要等多久。
-        <b className="font-medium">正式报到仍要在自助机或分诊台完成</b>
+        <b className="font-medium text-gray-900">正式报到仍要在自助机或分诊台完成</b>
         —— 那一步才算进院方的排队。
       </p>
 
@@ -117,7 +175,7 @@ export function CheckInCard({
         type="button"
         onClick={() => void submit()}
         disabled={phase === 'submitting'}
-        className="mt-3 h-10 rounded-lg bg-action px-5 text-sm font-medium text-white transition-colors hover:bg-action-hover disabled:cursor-not-allowed disabled:bg-gray-300"
+        className="mt-3 h-10 rounded-xl bg-action px-5 text-sm font-medium text-white shadow-sm transition-[transform,background-color] duration-150 ease-spring hover:bg-action-hover active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-gray-300"
       >
         {phase === 'submitting' ? '正在记录…' : '我已到院'}
       </button>

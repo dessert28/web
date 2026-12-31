@@ -1,25 +1,15 @@
 /* ------------------------------------------------------------------
- * SubPageHeader —— 资料区的统一页头（返回 + 标题 + 兄弟页切换）
+ * SubPageHeader —— 资料区的统一页头（返回 + 标题 + iOS 分段弹簧滑块）
  *
- * ============ 为什么需要它 ============
+ * ============ 跨路由滑动白块 ============
  *
- * 病历 / 健康管家 / 就诊摘要 收进「我的」之后暴露了一个真问题：
- * 点进去就出不来了。顶栏的「我的」虽然一直是选中的，但那看起来
- * 只是"当前在哪"，没人会想到它同时是返回键 —— 尤其在长页面里
- * 已经滚到中间的时候。
- *
- * 所以这里给一条明确的返回路径（← 我的），并且把三个兄弟页做成
- * 一条切换条：它们本来就是同一件事的三个切面，看完指标想翻病历，
- * 不该先回到「我的」再点一次。
- *
- * ============ 切换条为什么吸顶 ============
- *
- * 病历页滚到时间轴还剩半屏，此时最常做的两个动作是"切去看指标"
- * 和"回到我的"。这两个动作都在这条带上，所以它得跟着走。
- * `top-14` 正好让开高度 56px 的顶栏，滚动时不会叠在一起。
+ * /records、/health、/summary 是三个独立路由。每次切换都会重新挂载
+ * SubPageHeader。通过模块级记录 lastTabIdx，滑块从上一个 Tab 位置
+ * 起步并在下一帧按苹果弹簧曲线滑向当前 Tab，达成原生 iOS Segmented
+ * Control 般的跨页连贯手感。
  * ------------------------------------------------------------------ */
 
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   ChevronLeftIcon,
@@ -28,7 +18,6 @@ import {
   SheetIcon,
   type IconProps,
 } from './icons';
-import type { ComponentType } from 'react';
 
 interface Tab {
   to: string;
@@ -36,15 +25,19 @@ interface Tab {
   Icon: ComponentType<IconProps>;
 }
 
-/*
- * 三个兄弟页。顺序 = 从"原始记录"到"加工后的结论"再到"带出去的东西"，
- * 和患者脑子里那件事的推进方向一致。
- */
 const TABS: Tab[] = [
   { to: '/records', label: '病历', Icon: RecordsIcon },
   { to: '/health', label: '健康管家', Icon: HeartIcon },
   { to: '/summary', label: '摘要', Icon: SheetIcon },
 ];
+
+/** 记录上一个选中的分页索引，实现跨路由平滑滑行 */
+let lastTabIdx: number | null = null;
+
+/** 仅用于单元测试复位跨页滑块记忆 */
+export function resetSubHeaderTabForTest(): void {
+  lastTabIdx = null;
+}
 
 export interface SubPageHeaderProps {
   title: ReactNode;
@@ -55,15 +48,45 @@ export interface SubPageHeaderProps {
 
 export function SubPageHeader({ title, subtitle, action }: SubPageHeaderProps) {
   const { pathname } = useLocation();
+  const activeIdx = Math.max(
+    0,
+    TABS.findIndex((t) => pathname === t.to || pathname.startsWith(`${t.to}/`)),
+  );
+
+  // 若跨页切换且有上一页记录，先落在上一格，下一帧弹簧滑入当前格
+  const [slideIdx, setSlideIdx] = useState<number>(() =>
+    lastTabIdx !== null && lastTabIdx !== activeIdx ? lastTabIdx : activeIdx,
+  );
+  const [shouldAnimate, setShouldAnimate] = useState<boolean>(
+    () => lastTabIdx !== null && lastTabIdx !== activeIdx,
+  );
+
+  useEffect(() => {
+    const prev = lastTabIdx;
+    lastTabIdx = activeIdx;
+    if (prev !== null && prev !== activeIdx) {
+      setShouldAnimate(true);
+      const raf = window.requestAnimationFrame(() => {
+        setSlideIdx(activeIdx);
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+    setSlideIdx(activeIdx);
+    setShouldAnimate(false);
+    return undefined;
+  }, [activeIdx]);
 
   return (
     <div className="mb-4">
       {/* 返回。写「我的」而不是「返回」：让人知道会回到哪，比一个箭头可靠 */}
       <Link
         to="/mine"
-        className="-ml-1 inline-flex items-center gap-0.5 rounded-lg py-1 pr-2 text-xs font-medium text-gray-500 transition-colors hover:text-brand-700"
+        className="group -ml-1 inline-flex items-center gap-0.5 rounded-lg py-1 pr-2 text-xs font-medium text-gray-500 transition-colors hover:text-brand-700"
       >
-        <ChevronLeftIcon size={15} />
+        <ChevronLeftIcon
+          size={15}
+          className="transition-transform duration-150 ease-apple group-hover:-translate-x-0.5"
+        />
         我的
       </Link>
 
@@ -72,35 +95,38 @@ export function SubPageHeader({ title, subtitle, action }: SubPageHeaderProps) {
         {subtitle ? (
           <p className="mt-1.5 text-sm leading-relaxed text-gray-500">{subtitle}</p>
         ) : null}
-        {/*
-          操作放整行，不跟标题挤在一行。
-          「打印 / 存为 PDF」加「复制文字」差不多 230px，并排时会把副标题
-          压成一行四个字的窄柱（500px 屏上实测）。操作本来也是第二顺位的事，
-          另起一行反而更好点。
-        */}
         {action ? <div className="mt-2.5 flex flex-wrap gap-2">{action}</div> : null}
       </div>
 
-      {/*
-        切换条吸顶，并且横跨内容区的整宽（-mx-4 抵消 main 的 px-4）。
-        渐隐背景 + 毛玻璃：滚动时下面的文字不会从缝里透出来。
-      */}
+      {/* 吸顶毛玻璃分段切换槽（iOS Segmented Control） */}
       <nav
         aria-label="健康档案分页"
-        className="sticky top-14 z-10 -mx-4 mt-3 border-b border-gray-100 bg-gray-50/90 px-4 py-2 backdrop-blur-md"
+        className="apple-glass sticky top-[var(--app-header-h)] z-10 -mx-4 mt-3 border-b border-gray-200/70 px-4 py-2"
       >
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-gray-100/80 p-1">
-          {TABS.map(({ to, label, Icon }) => {
-            const active = pathname === to || pathname.startsWith(`${to}/`);
+        <div className="relative grid grid-cols-3 rounded-xl bg-gray-100/85 p-1">
+          <span
+            aria-hidden="true"
+            data-segment-idx={slideIdx}
+            style={{
+              width: 'calc((100% - 0.5rem) / 3)',
+              transform: `translate3d(${slideIdx * 100}%, 0, 0)`,
+            }}
+            className={
+              'pointer-events-none absolute bottom-1 left-1 top-1 rounded-lg bg-surface shadow-apple ' +
+              (shouldAnimate ? 'transition-transform duration-300 ease-spring' : '')
+            }
+          />
+          {TABS.map(({ to, label, Icon }, idx) => {
+            const active = idx === activeIdx;
             return (
               <Link
                 key={to}
                 to={to}
                 aria-current={active ? 'page' : undefined}
                 className={
-                  'flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-sm transition-colors ' +
+                  'relative z-10 flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-sm transition-[color,transform] duration-200 ease-apple active:scale-[0.97] ' +
                   (active
-                    ? 'bg-surface font-semibold text-brand-700 shadow-card'
+                    ? 'font-semibold text-brand-700'
                     : 'text-gray-500 hover:text-gray-900')
                 }
               >

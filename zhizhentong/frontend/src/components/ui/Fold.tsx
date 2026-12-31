@@ -75,12 +75,12 @@ export function Fold({
       >
         <ChevronRightIcon
           size={11}
-          className="shrink-0 text-gray-400 transition-transform duration-150 group-open:rotate-90"
+          className="shrink-0 text-gray-400 transition-transform duration-200 ease-spring group-open:rotate-90"
         />
         <span>{label}</span>
         {hint ? <span className="text-gray-400">· {hint}</span> : null}
       </summary>
-      <div className="mt-1.5">{children}</div>
+      <div className="mt-1.5 group-open:animate-slide-down">{children}</div>
     </details>
   );
 }
@@ -129,9 +129,22 @@ export function Clamp<T>({
   return (
     <>
       <div className={gap}>
-        {shown.map((it) => (
-          <div key={itemKey(it)}>{render(it)}</div>
-        ))}
+        {shown.map((it, idx) => {
+          const revealExtra = open && !forceOpen && idx >= initial;
+          return (
+            <div
+              key={itemKey(it)}
+              className={revealExtra ? 'animate-fade-up' : undefined}
+              style={
+                revealExtra
+                  ? { animationDelay: `${Math.min(idx - initial, 5) * 35}ms` }
+                  : undefined
+              }
+            >
+              {render(it)}
+            </div>
+          );
+        })}
       </div>
 
       {rest > 0 ? (
@@ -139,15 +152,18 @@ export function Clamp<T>({
           type="button"
           onClick={() => setOpen((v) => !v)}
           className={
-            'no-print mt-1.5 flex w-full items-center justify-center gap-1 rounded-lg border ' +
+            'no-print mt-1.5 flex w-full items-center justify-center gap-1 rounded-xl border ' +
             'border-dashed border-gray-300 bg-surface/60 py-2 text-xs text-gray-600 ' +
-            'transition-colors hover:border-brand-300 hover:text-brand-700'
+            'transition-[transform,border-color,color] duration-150 ease-apple hover:border-brand-300 hover:text-brand-700 active:scale-[0.99]'
           }
         >
           {open ? '收起' : `还有 ${rest} ${unit}，展开`}
           <ChevronRightIcon
             size={11}
-            className={'text-gray-400 transition-transform duration-150 ' + (open ? '-rotate-90' : 'rotate-90')}
+            className={
+              'text-gray-400 transition-transform duration-200 ease-spring ' +
+              (open ? '-rotate-90' : 'rotate-90')
+            }
           />
         </button>
       ) : null}

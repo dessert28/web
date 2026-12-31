@@ -3,7 +3,13 @@
  * ------------------------------------------------------------------ */
 
 import { describe, expect, it } from 'vitest';
-import { judgeResult, parseBounds, parseLabValues, summarizeLabValues } from './lab-values';
+import {
+  judgeResult,
+  parseBounds,
+  parseLabValues,
+  splitLabClauses,
+  summarizeLabValues,
+} from './lab-values';
 
 /** OCR 入库时的标准格式（见 server/ocr/recognize.ts 的 buildOcrText） */
 const OCR_TEXT = [
@@ -80,9 +86,49 @@ describe('parseLabValues', () => {
     expect(rows).toEqual([]);
   });
 
-  it('名字里带数字的连写行不猜', () => {
-    // 门诊记录的写法，不是化验单的写法；猜下去会读出一条不存在的结果
-    expect(parseLabValues('血压152/94mmHg，空腹血糖 7.6 mmol/L（参考范围 3.9-6.1）')).toEqual([]);
+  it('同行逗号/分号/句号分隔的多项指标分别解析', () => {
+    const rows = parseLabValues('空腹血糖 8.4 mmol/L，糖化血红蛋白 7.8%');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ name: '空腹血糖', result: '8.4', unit: 'mmol/L' });
+    expect(rows[1]).toMatchObject({ name: '糖化血红蛋白', result: '7.8', unit: '%' });
+  });
+
+  it('同行多指标带括号参考范围时不被误切且正确比对高低', () => {
+    const rows = parseLabValues(
+      '空腹血糖 7.2 mmol/L（参考范围 3.9-6.1），糖化血红蛋白 7.1%（参考范围 4.0-6.0）',
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      name: '空腹血糖',
+      result: '7.2',
+      unit: 'mmol/L',
+      refText: '3.9-6.1',
+      flag: 'high',
+    });
+    expect(rows[1]).toMatchObject({
+      name: '糖化血红蛋白',
+      result: '7.1',
+      unit: '%',
+      refText: '4.0-6.0',
+      flag: 'high',
+    });
+  });
+
+  it('单位紧贴逗号时不会吞进下一项指标名', () => {
+    const rows = parseLabValues('空腹血糖 8.4mmol/L,糖化血红蛋白 7.8%；甘油三酯 2.1 mmol/L。');
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toMatchObject({ name: '空腹血糖', result: '8.4', unit: 'mmol/L' });
+    expect(rows[1]).toMatchObject({ name: '糖化血红蛋白', result: '7.8', unit: '%' });
+    expect(rows[2]).toMatchObject({ name: '甘油三酯', result: '2.1', unit: 'mmol/L' });
+  });
+
+  it('名字里带数字的连写行不猜，但逗号后的独立指标可正常提取', () => {
+    // 同一子句内名字带数字时不猜，避免把「血压152/94mmHg」拼进后面的项目名
+    expect(parseLabValues('血压152/94mmHg 空腹血糖 7.6 mmol/L（参考范围 3.9-6.1）')).toEqual([]);
+    // 逗号分句后跳过无法解析的血压连写段，只提取后面的独立指标
+    const rows = parseLabValues('血压152/94mmHg，空腹血糖 7.6 mmol/L（参考范围 3.9-6.1）');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ name: '空腹血糖', result: '7.6', unit: 'mmol/L', flag: 'high' });
   });
 
   it('读不出数值时返回空数组，而不是编一条出来', () => {
@@ -108,6 +154,27 @@ describe('parseBounds', () => {
   it('单独一个数字不猜是上限还是下限', () => {
     expect(parseBounds('5')).toBeNull();
     expect(parseBounds('阴性')).toBeNull();
+  });
+});
+
+describe('splitLabClauses', () => {
+  it('按句号/分号/逗号切分子句，但保留括号内的分隔符', () => {
+    expect(
+      splitLabClauses('空腹血糖 7.2 mmol/L（参考范围 3.9-6.1，空腹），糖化血红蛋白 7.1% [4.0-6.0]；甘油三酯 1.9 mmol/L。'),
+    ).toEqual([
+      '空腹血糖 7.2 mmol/L（参考范围 3.9-6.1，空腹）',
+      '糖化血红蛋白 7.1% [4.0-6.0]',
+      '甘油三酯 1.9 mmol/L',
+    ]);
+  });
+
+  it('支持嵌套括号与中文方括号【】', () => {
+    expect(
+      splitLabClauses('总胆固醇 5.6 mmol/L【参考区间(禁食)：<5.2，单位 mmol/L】,高密度脂蛋白 1.2 mmol/L'),
+    ).toEqual([
+      '总胆固醇 5.6 mmol/L【参考区间(禁食)：<5.2，单位 mmol/L】',
+      '高密度脂蛋白 1.2 mmol/L',
+    ]);
   });
 });
 

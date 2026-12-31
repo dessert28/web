@@ -13,6 +13,7 @@
  * ------------------------------------------------------------------ */
 
 import type { BackendFailure } from '../api';
+import { apiUrl } from '../server-url';
 
 /** 界面必须展示的隐私说明。写成常量是为了保证"每处都显示同一句话" */
 export const IMAGE_PRIVACY_NOTICE =
@@ -80,7 +81,7 @@ export async function recognizeImage(file: File): Promise<ImageOcrResult> {
 
   let res: Response;
   try {
-    res = await fetch('/api/ocr/report', {
+    res = await fetch(apiUrl('/api/ocr/report'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ base64, mimeType: file.type, byteSize: file.size }),

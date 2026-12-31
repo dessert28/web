@@ -62,6 +62,62 @@ class DoctorBriefTest {
     }
 
     @Test
+    @DisplayName("兼容端点 brief-shares：签发含 id -> 列表 -> 撤销后状态与撤销时间可见")
+    void briefSharesCompatibilityEndpoint() throws Exception {
+        String issueBody = mvc.perform(post("/api/patient/brief-shares")
+                        .header("Authorization", "Bearer " + patientToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode issueData = json.readTree(issueBody).path("data");
+        long shareId = issueData.path("id").asLong();
+        String rawToken = issueData.path("token").asText();
+        assertThat(shareId).isPositive();
+        assertThat(rawToken).isNotBlank();
+        assertThat(issueData.path("sharePath").asText()).isEqualTo("/doctor/brief?token=" + rawToken);
+        assertThat(issueData.path("expiresAt").asText()).isNotBlank();
+
+        String listBody = mvc.perform(get("/api/patient/brief-shares")
+                        .header("Authorization", "Bearer " + patientToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode found = null;
+        for (JsonNode item : json.readTree(listBody).path("data")) {
+            if (item.path("id").asLong() == shareId) {
+                found = item;
+                break;
+            }
+        }
+        assertThat(found).isNotNull();
+        assertThat(found.path("status").asText()).isEqualTo("ACTIVE");
+        assertThat(found.path("expiresAt").asText()).isNotBlank();
+        assertThat(found.path("createdAt").asText()).isNotBlank();
+
+        mvc.perform(delete("/api/patient/brief-shares/" + shareId)
+                        .header("Authorization", "Bearer " + patientToken))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/doctor/brief/" + rawToken))
+                .andExpect(status().isGone());
+
+        String afterList = mvc.perform(get("/api/patient/brief-shares")
+                        .header("Authorization", "Bearer " + patientToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode revokedItem = null;
+        for (JsonNode item : json.readTree(afterList).path("data")) {
+            if (item.path("id").asLong() == shareId) {
+                revokedItem = item;
+                break;
+            }
+        }
+        assertThat(revokedItem).isNotNull();
+        assertThat(revokedItem.path("status").asText()).isEqualTo("REVOKED");
+        assertThat(revokedItem.path("revokedAt").asText()).isNotBlank();
+    }
+
+    @Test
     @DisplayName("签发分享令牌需要患者登录：未登录返回 401")
     void issueTokenRequiresAuth() throws Exception {
         MvcResult r = mvc.perform(post("/api/patient/brief-token"))

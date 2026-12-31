@@ -20,7 +20,7 @@ import './index.css';
  *
  * 不 await：同步失败不该阻塞首屏（规则模式本身可用）。
  */
- void replaySavedLlmConfig();
+void replaySavedLlmConfig();
 void registerServiceWorker();
 
 const queryClient = new QueryClient({

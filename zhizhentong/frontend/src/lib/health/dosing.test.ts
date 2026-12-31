@@ -4,6 +4,7 @@ import {
   isPast,
   normalizeClock,
   parseFrequencyCount,
+  parseIntervalHours,
   parsePeriod,
   periodState,
   slotTemporal,
@@ -44,9 +45,13 @@ describe('频次解析', () => {
     expect(parseFrequencyCount('qn')).toBe(1);
   });
 
-  it('每 8 小时 → 每天 3 次', () => {
-    expect(parseFrequencyCount('每8小时1次')).toBe(3);
-    expect(parseFrequencyCount('每 6 小时')).toBe(4);
+  it('每 N 小时是间隔给药，不折算成每天次数', () => {
+    expect(parseFrequencyCount('每8小时1次')).toBeNull();
+    expect(parseFrequencyCount('每 6 小时')).toBeNull();
+    expect(parseIntervalHours('每8小时1次')).toBe(8);
+    expect(parseIntervalHours('每 6 小时')).toBe(6);
+    expect(parseIntervalHours('q12h')).toBe(12);
+    expect(parseIntervalHours('每天 3 次')).toBeNull();
   });
 
   it('每周给药不进每日清单', () => {
@@ -90,6 +95,45 @@ describe('服药时间表', () => {
     expect(times).toContain('18:30');
   });
 
+  it('每 8 小时按固定间隔排，不套早中晚三餐', () => {
+    const { slots, intervalScheduled } = buildDosePlan([
+      med({ frequency: '每 8 小时 1 次' }),
+    ]);
+    expect(slots.map((s) => s.time)).toEqual(['06:00', '14:00', '22:00']);
+    expect(slots.map((s) => s.time)).not.toContain('12:30');
+    expect(intervalScheduled).toEqual([
+      { name: '二甲双胍缓释片', frequency: '每 8 小时 1 次', hours: 8 },
+    ]);
+  });
+
+  it('每 8 小时即使写了餐后，也按固定间隔排而不是摊三餐', () => {
+    const { slots, intervalScheduled } = buildDosePlan([
+      med({ frequency: '每 8 小时 1 次', timing: '餐后' }),
+    ]);
+    expect(slots.every((s) => s.kind === 'exact')).toBe(true);
+    expect(slots.map((s) => s.time)).toEqual(['06:00', '14:00', '22:00']);
+    expect(intervalScheduled[0]!.hours).toBe(8);
+  });
+
+  it('每 12 小时 → 08:00 / 20:00；每 6 小时 → 四档固定间隔', () => {
+    expect(buildDosePlan([med({ frequency: 'q12h' })]).slots.map((s) => s.time)).toEqual([
+      '08:00',
+      '20:00',
+    ]);
+    expect(buildDosePlan([med({ frequency: '每 6 小时 1 次' })]).slots.map((s) => s.time)).toEqual([
+      '00:00',
+      '06:00',
+      '12:00',
+      '18:00',
+    ]);
+  });
+
+  it('无法均分的间隔（如每 5 小时）进 unscheduled，不硬凑时间表', () => {
+    const { slots, unscheduled } = buildDosePlan([med({ frequency: '每 5 小时 1 次' })]);
+    expect(slots).toHaveLength(0);
+    expect(unscheduled).toEqual([{ name: '二甲双胍缓释片', frequency: '每 5 小时 1 次' }]);
+  });
+
   it('睡前服用落成「睡前」这一段，不给假钟点', () => {
     const { slots } = buildDosePlan([med({ frequency: '每天 1 次', timing: '睡前' })]);
     expect(slots[0]!.kind).toBe('fuzzy');
@@ -110,6 +154,32 @@ describe('服药时间表', () => {
   it('餐后服用顺延到饭后半小时', () => {
     const { slots } = buildDosePlan([med({ frequency: '每天 2 次', timing: '餐后' })]);
     expect(slots.map((s) => s.label)).toEqual(['早饭后', '晚饭后']);
+  });
+
+  it('每天 2 次 + 晚饭前：只排晚饭前，不静默改成早/晚饭后', () => {
+    const { slots, incomplete } = buildDosePlan([
+      med({ frequency: '每天 2 次', timing: '晚饭前' }),
+    ]);
+    const labels = slots.map((s) => s.label);
+    expect(labels).toEqual(['晚饭前']);
+    expect(labels).not.toContain('早饭后');
+    expect(labels).not.toContain('晚饭后');
+    expect(incomplete).toEqual([
+      { name: '二甲双胍缓释片', frequency: '每天 2 次', timing: '晚饭前', scheduled: 1 },
+    ]);
+  });
+
+  it('每天 2 次 + 睡前：只排睡前，不静默改成早/晚饭后', () => {
+    const { slots, incomplete } = buildDosePlan([
+      med({ frequency: '每天 2 次', timing: '睡前' }),
+    ]);
+    const labels = slots.map((s) => s.label);
+    expect(labels).toEqual(['睡前']);
+    expect(labels).not.toContain('早饭后');
+    expect(labels).not.toContain('晚饭后');
+    expect(incomplete).toEqual([
+      { name: '二甲双胍缓释片', frequency: '每天 2 次', timing: '睡前', scheduled: 1 },
+    ]);
   });
 
   it('中饭后 / 晚饭前 这类说法能落到具体时段', () => {
@@ -171,7 +241,12 @@ describe('服药时间表', () => {
   });
 
   it('空输入不崩', () => {
-    expect(buildDosePlan([])).toEqual({ slots: [], unscheduled: [] });
+    expect(buildDosePlan([])).toEqual({
+      slots: [],
+      unscheduled: [],
+      intervalScheduled: [],
+      incomplete: [],
+    });
   });
 
   it('保留剂量信息，界面能显示吃几片', () => {

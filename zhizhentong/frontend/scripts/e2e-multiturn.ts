@@ -1,7 +1,8 @@
 /**
- * 多轮对话端到端测试脚本（对真实运行中的 BFF 发请求）
+ * 多轮对话端到端测试脚本（对真实运行中的 Spring Boot 后端发请求）
  *
  * 用法：node --import tsx scripts/e2e-multiturn.ts
+ *       （默认 http://localhost:8080，可用 ZHIDAO_BACKEND_URL 覆盖）
  *
  * 覆盖的场景按"极端程度"递增：
  *   A. 正常三轮（用户原本的报告路径）
@@ -15,7 +16,53 @@
  * 判定标准写在每个 check 里，失败会打印实际值，不做"看起来对"的判断。
  */
 
-const BASE = 'http://localhost:5173/api/chat';
+import { z } from 'zod';
+
+const BACKEND = process.env.ZHIDAO_BACKEND_URL ?? 'http://localhost:8080';
+const BASE = `${BACKEND}/api/chat`;
+
+const RetrySchema = z.object({ retryAfterSec: z.number().optional() }).passthrough();
+const SseEventSchema = z.object({ type: z.string() }).passthrough();
+const PlanSchema = z.object({ type: z.literal('plan'), decision: z.string(), reason: z.string() });
+const ClarifySchema = z.object({
+  type: z.literal('clarify'),
+  question: z.string(),
+  missing: z.array(z.string()).optional(),
+});
+const DepartmentSchema = z.object({ name: z.string(), confidence: z.number(), reason: z.string() });
+const DepartmentCardSchema = z.object({
+  type: z.literal('department_card'),
+  departments: z.array(DepartmentSchema),
+});
+const TokenSchema = z.object({ type: z.literal('token'), text: z.string() });
+const DoneSchema = z.object({
+  type: z.literal('done'),
+  session: z.object({ round: z.number(), slots: z.record(z.string()) }),
+});
+
+/** 默认限流是每 IP 每分钟 20 次；E2E 场景会超过它，遇到 429 按 Retry-After 等一轮再继续。 */
+async function readRetryAfter(res: Response): Promise<number> {
+  const body: unknown = await res.json().catch(() => null);
+  const parsed = RetrySchema.safeParse(body);
+  return parsed.success ? (parsed.data.retryAfterSec ?? 60) : 60;
+}
+
+async function postChat(body: Record<string, unknown>): Promise<Response> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(BASE, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (res.status !== 429) return res;
+    const waitMs = Math.min(Math.max((await readRetryAfter(res)) + 1, 1), 120) * 1000;
+    console.warn(`  … 触发对话限流，等待 ${Math.ceil(waitMs / 1000)}s 后重试`);
+    const { promise, resolve } = Promise.withResolvers<void>();
+    setTimeout(resolve, waitMs);
+    await promise;
+  }
+  throw new Error('对话接口连续触发限流（429），请调大 ZHIDAO_CHAT_RATE_PER_MIN 或稍后重试');
+}
 
 interface TurnResult {
   events: Array<{ type: string; [k: string]: unknown }>;
@@ -27,33 +74,42 @@ interface TurnResult {
 }
 
 async function turn(text: string, session?: TurnResult['session']): Promise<TurnResult> {
-  const res = await fetch(BASE, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      text,
-      knownSlots: session?.slots ?? {},
-      round: session?.round ?? 0,
-    }),
+  const res = await postChat({
+    text,
+    knownSlots: session?.slots ?? {},
+    round: session?.round ?? 0,
   });
   const raw = await res.text();
   const out: TurnResult = { events: [], tokens: [] };
 
   for (const block of raw.split('\n\n')) {
-    const dataLine = block.split('\n').find((l) => l.startsWith('data: '));
+    const dataLine = block.split('\n').find((l) => l.startsWith('data:'));
     if (!dataLine) continue;
-    let e: any;
+    let rawEvent: unknown;
     try {
-      e = JSON.parse(dataLine.slice(6));
+      rawEvent = JSON.parse(dataLine.slice(5).trim());
     } catch {
       continue;
     }
+    const parsed = SseEventSchema.safeParse(rawEvent);
+    if (!parsed.success) continue;
+    const e = parsed.data;
     out.events.push(e);
-    if (e.type === 'plan') out.plan = e;
-    if (e.type === 'clarify') out.clarify = e;
-    if (e.type === 'department_card') out.departments = e.departments;
-    if (e.type === 'token') out.tokens.push(e.text);
-    if (e.type === 'done') out.session = e.session;
+    const plan = PlanSchema.safeParse(e);
+    if (plan.success) out.plan = { decision: plan.data.decision, reason: plan.data.reason };
+    const clarify = ClarifySchema.safeParse(e);
+    if (clarify.success) out.clarify = { question: clarify.data.question, missing: clarify.data.missing ?? [] };
+    const departmentCard = DepartmentCardSchema.safeParse(e);
+    if (departmentCard.success) out.departments = departmentCard.data.departments;
+    const token = TokenSchema.safeParse(e);
+    if (token.success) out.tokens.push(token.data.text);
+    const done = DoneSchema.safeParse(e);
+    if (done.success) {
+      out.session = {
+        slots: done.data.session.slots,
+        round: done.data.session.round,
+      };
+    }
   }
   return out;
 }
@@ -191,11 +247,17 @@ async function scenarioG() {
   const t2 = await turn('头疼', t1.session);
   const t3 = await turn('头疼', t2.session);
   const t4 = await turn('头疼', t3.session);
-  check('重复输入不导致崩溃', [t2, t3, t4].every((t) => t.events.length > 0));
+  const turns = [t1, t2, t3, t4];
+  check('重复输入不导致崩溃', turns.every((t) => t.events.length > 0));
   check(
-    '轮次会推进（不会无限停在 round 1）',
-    (t4.session?.round ?? 0) >= 3 || Boolean(t4.departments),
-    `round=${t4.session?.round} dept=${t4.departments?.length}`,
+    '重复追问有上限并最终给出科室',
+    turns.some((t) => (t.departments?.length ?? 0) > 0),
+    `各轮 dept=${turns.map((t) => t.departments?.length ?? 0).join('/')}`,
+  );
+  check(
+    '追问轮次不会无限增长（round <= 2）',
+    turns.every((t) => (t.session?.round ?? 0) <= 2),
+    `各轮 round=${turns.map((t) => t.session?.round ?? 0).join('/')}`,
   );
 }
 

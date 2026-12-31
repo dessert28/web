@@ -2,6 +2,22 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Apple Intelligence 流光边框角度属性（必须置于顶层，不能嵌套在 @layer 内） */
+@property --ai-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes ai-rim-rotate {
+  from {
+    --ai-angle: 0deg;
+  }
+  to {
+    --ai-angle: 360deg;
+  }
+}
+
 /* ==================================================================
  * 调色板变量
  *
@@ -18,24 +34,30 @@
     --gray-100: 243 244 246;
     --gray-200: 229 231 235;
     --gray-300: 209 213 219;
-    --gray-400: 156 163 175;
-    --gray-500: 107 114 128;
-    --gray-600: 75 85 99;
+    /* 浅色辅助文字至少 4.5:1（#6B7280 on white ≈ 4.83，on gray-50 ≈ 4.6） */
+    --gray-400: 107 114 128;
+    --gray-500: 87 96 110;
+    --gray-600: 68 78 92;
     --gray-700: 55 65 81;
     --gray-800: 31 41 55;
     --gray-900: 17 24 39;
 
-    /* 品牌青绿 */
+    /* 品牌青绿：加深以托住白字，500 仅用于图形/装饰 */
     --brand-50: 240 253 250;
     --brand-100: 204 251 241;
     --brand-200: 153 246 228;
     --brand-300: 94 234 212;
     --brand-400: 45 212 191;
-    --brand-500: 20 184 166;
-    --brand-600: 13 148 136;
-    --brand-700: 15 118 110;
-    --brand-800: 17 94 89;
-    --brand-900: 19 78 74;
+    --brand-500: 26 154 142;
+    --brand-600: 18 117 108;
+    --brand-700: 15 91 84;
+    --brand-800: 14 75 70;
+    --brand-900: 11 59 56;
+
+    /* 暖赭点睛：只做 AI 洞察/标题强调，不做错误/警示 */
+    --accent-soft: 246 231 221;
+    --accent: 176 81 46;
+    --accent-strong: 154 62 31;
 
     /* 提醒琥珀 */
     --amber-50: 255 251 235;
@@ -78,9 +100,9 @@
     /* 卡片面：替代 bg-white。
        不能把 white 本身变量化 —— 那样 38 处按钮上的 text-white 会一起翻转 */
     --surface: 255 255 255;
-    /* 主按钮底：恒定深青绿，白字 5.5:1 */
-    --action: 15 118 110;
-    --action-hover: 17 94 89;
+    /* 主按钮底：深青绿 #0F5B54，白字 7.94:1 */
+    --action: 15 91 84;
+    --action-hover: 14 75 70;
     /* 深色实心标签的底（原 bg-gray-800） */
     --ink-strong: 31 41 55;
 
@@ -108,35 +130,46 @@
     --done-soft: 240 253 244;
     --done-line: 187 247 208;
     --done: 21 128 61;
-    --done-solid: 22 163 74;
+    --done-solid: 21 128 61;
 
     --neutral-soft: 248 250 252;
     --neutral-line: 229 231 235;
     --neutral: 71 85 105;
 
     color-scheme: light;
+
+    /* 患者端顶栏高度：单行 3.5rem + 顶部安全区。
+       SubPageHeader 吸顶与 ChatPage 的 min-h 都引用它，避免三处各写一个 56px。 */
+    --app-header-h: calc(3.5rem + env(safe-area-inset-top, 0px));
+    /* 底部 Tab 栏占位：≥640px 不显示，只留底部安全区；
+       <640px 为 Tab 栏高度 4rem + 1px 顶边框 + 底部安全区。 */
+    --app-tabbar-h: env(safe-area-inset-bottom, 0px);
+  }
+
+  @media (max-width: 639px) {
+    :root {
+      --app-tabbar-h: calc(4rem + 1px + env(safe-area-inset-bottom, 0px));
+    }
   }
 
   /* ------------------------------------------------------------------
-   * 深色 —— 刻意不用纯黑。
+   * 深色 —— 绿黑而不是蓝黑，与品牌深青统一。
    *
-   * 页面底 #161d26 / 卡片面 #1d2530 之间只差约 3% 亮度：
+   * 页面底 #0F1B19 / 卡片面 #162623 之间只差约 3% 亮度：
    * 靠层次而不是靠阴影区分卡片，长时间看也不压眼。
-   * 深色下辅助文字反而更合规（#93a3b3 on #1d2530 ≈ 6:1，
-   * 而它在浅色下只有 2.5:1）。
    * ------------------------------------------------------------------ */
   @media screen {
     html.dark {
-      --gray-50: 22 29 38;
-      --gray-100: 31 40 51;
-      --gray-200: 46 58 72;
-      --gray-300: 60 74 90;
-      --gray-400: 147 163 179;
-      --gray-500: 168 183 196;
-      --gray-600: 182 194 206;
-      --gray-700: 207 216 225;
-      --gray-800: 226 232 239;
-      --gray-900: 233 238 244;
+      --gray-50: 15 27 25;
+      --gray-100: 22 38 35;
+      --gray-200: 38 58 54;
+      --gray-300: 55 76 71;
+      --gray-400: 168 184 179;
+      --gray-500: 190 204 199;
+      --gray-600: 205 217 213;
+      --gray-700: 222 232 229;
+      --gray-800: 232 240 237;
+      --gray-900: 240 246 244;
 
       --brand-50: 15 47 44;
       --brand-100: 18 63 58;
@@ -144,10 +177,14 @@
       --brand-300: 31 90 84;
       --brand-400: 45 212 191;
       --brand-500: 45 212 191;
-      --brand-600: 13 148 136;
+      --brand-600: 45 212 191;
       --brand-700: 94 234 212;
       --brand-800: 153 246 228;
       --brand-900: 204 251 241;
+
+      --accent-soft: 51 34 26;
+      --accent: 224 138 95;
+      --accent-strong: 240 176 140;
 
       --amber-50: 42 33 19;
       --amber-100: 51 40 18;
@@ -183,10 +220,10 @@
       --orange-100: 51 34 15;
       --orange-700: 253 186 116;
 
-      --surface: 29 37 48;
-      --action: 15 118 110;
-      --action-hover: 17 94 89;
-      --ink-strong: 15 22 32;
+      --surface: 22 38 35;
+      --action: 18 117 108;
+      --action-hover: 15 91 84;
+      --ink-strong: 8 16 14;
 
       --appt-soft: 19 35 56;
       --appt-line: 30 58 95;
@@ -211,11 +248,11 @@
       --done-soft: 18 36 26;
       --done-line: 31 66 48;
       --done: 134 239 172;
-      --done-solid: 22 163 74;
+      --done-solid: 21 128 61;
 
-      --neutral-soft: 27 37 49;
-      --neutral-line: 47 61 77;
-      --neutral: 168 183 196;
+      --neutral-soft: 22 34 32;
+      --neutral-line: 47 61 57;
+      --neutral: 190 204 199;
 
       color-scheme: dark;
     }
@@ -224,7 +261,7 @@
     html.dark *,
     html.dark *::before,
     html.dark *::after {
-      --tw-ring-offset-color: #1d2530;
+      --tw-ring-offset-color: #162623;
     }
   }
 
@@ -247,7 +284,7 @@
   }
 
   body {
-    @apply bg-gray-50 text-gray-900;
+    @apply bg-gray-50 text-gray-900 transition-colors duration-300;
     font-feature-settings: 'tnum';
   }
 
@@ -257,9 +294,10 @@
     line-height: 1.7;
   }
 
-  /* 焦点可见性：键盘用户必须能看出焦点在哪（无障碍基本要求） */
+  /* 焦点可见性：键盘用户必须能看出焦点在哪（无障碍基本要求）。
+     浅色 brand-700 #0F5B54 on white ≈ 7.9:1；深色对应亮青。 */
   :focus-visible {
-    @apply outline-none ring-2 ring-brand-500 ring-offset-2;
+    @apply outline-none ring-2 ring-brand-700 ring-offset-2;
   }
 
   /* 尊重系统的减少动画偏好 */
@@ -272,10 +310,33 @@
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
+
+    .apple-reveal {
+      opacity: 1 !important;
+      transform: none !important;
+      filter: none !important;
+    }
   }
 }
 
 @layer utilities {
+  /*
+   * 旧组件里仍残留 focus:border-brand-400 / ring-brand-100 字样，
+   * 统一在样式层收敛到 WCAG 可见的焦点色，避免逐文件漏改。
+   */
+  .focus\:border-brand-400:focus,
+  .focus-within\:border-brand-400:focus-within {
+    border-color: rgb(var(--brand-700));
+  }
+  .focus\:ring-brand-100:focus,
+  .focus-within\:ring-brand-100:focus-within {
+    --tw-ring-color: rgb(var(--brand-700) / 0.55);
+  }
+  .focus\:border-brand-300:focus,
+  .focus-within\:border-brand-300:focus-within {
+    border-color: rgb(var(--brand-700));
+  }
+
   /*
    * 页面底纹。
    *
@@ -341,6 +402,629 @@
       transparent 78%
     );
     filter: blur(30px);
+    animation: hero-aura 9s ease-in-out infinite alternate;
+  }
+
+  @keyframes hero-aura {
+    0% {
+      transform: translate3d(0, 0, 0) scale(1);
+      opacity: 0.9;
+    }
+    100% {
+      transform: translate3d(-14px, 10px, 0) scale(1.08);
+      opacity: 1;
+    }
+  }
+
+  /* ------------------------------------------------------------------
+   * Apple 设计语言原语：Liquid Glass / Aurora / Intelligence Rim / Spotlight
+   * ------------------------------------------------------------------ */
+
+  /* 高饱和毛玻璃（顶部带细腻镜面高光线） */
+  .apple-glass {
+    background: rgb(var(--surface) / 0.74);
+    backdrop-filter: blur(22px) saturate(185%);
+    -webkit-backdrop-filter: blur(22px) saturate(185%);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.62);
+  }
+
+  .apple-glass-pill {
+    background: rgb(var(--surface) / 0.78);
+    backdrop-filter: blur(26px) saturate(195%);
+    -webkit-backdrop-filter: blur(26px) saturate(195%);
+    box-shadow:
+      0 2px 6px rgb(16 40 40 / 0.06),
+      0 18px 40px -14px rgb(16 40 40 / 0.24),
+      inset 0 1px 0 rgb(255 255 255 / 0.78),
+      inset 0 -1px 0 rgb(var(--brand-200) / 0.25);
+  }
+
+  @media screen {
+    html.dark .apple-glass {
+      background: rgb(var(--surface) / 0.7);
+      box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+    }
+
+    html.dark .apple-glass-pill {
+      background: rgb(var(--surface) / 0.74);
+      box-shadow:
+        0 4px 12px rgb(0 0 0 / 0.28),
+        0 20px 44px -16px rgb(0 0 0 / 0.5),
+        inset 0 1px 0 rgb(255 255 255 / 0.1),
+        inset 0 -1px 0 rgb(var(--brand-400) / 0.14);
+    }
+  }
+
+  /* Apple Intelligence 1.5px 流光虹彩边框 */
+  .apple-intelligence-rim {
+    position: relative;
+  }
+
+  .apple-intelligence-rim::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    padding: 1.5px;
+    pointer-events: none;
+    background: conic-gradient(
+      from var(--ai-angle, 0deg),
+      rgb(var(--brand-400) / 0.65),
+      rgb(var(--appt-solid) / 0.52),
+      rgb(var(--accent) / 0.58),
+      rgb(var(--brand-300) / 0.7),
+      rgb(var(--brand-500) / 0.55),
+      rgb(var(--brand-400) / 0.65)
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    opacity: 0.72;
+    transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: ai-rim-rotate 6.5s linear infinite;
+  }
+
+  .apple-intelligence-rim-hover::before {
+    opacity: 0;
+  }
+
+  .apple-intelligence-rim-hover:hover::before,
+  .apple-intelligence-rim-hover:focus-within::before {
+    opacity: 0.85;
+  }
+
+  /* 迷你 Siri / Apple Intelligence 流体呼吸光球 */
+  .apple-orb {
+    position: relative;
+    border-radius: 9999px;
+    background: conic-gradient(
+      from 20deg,
+      rgb(var(--brand-500)),
+      rgb(var(--appt-solid)),
+      rgb(var(--accent)),
+      rgb(var(--brand-300)),
+      rgb(var(--brand-500))
+    );
+    box-shadow:
+      0 0 12px rgb(var(--brand-400) / 0.42),
+      inset 0 1px 2px rgb(255 255 255 / 0.7);
+    animation: orb-spin 4.5s ease-in-out infinite;
+  }
+
+  .apple-orb::after {
+    content: '';
+    position: absolute;
+    inset: 22%;
+    border-radius: 9999px;
+    background: radial-gradient(circle at 32% 28%, rgb(255 255 255 / 0.92), transparent 68%);
+    pointer-events: none;
+  }
+
+  /* 双层流体极光色域（替代单团 hero-glow） */
+  .apple-aurora::before,
+  .apple-aurora::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    border-radius: 9999px;
+    filter: blur(42px);
+    will-change: transform, opacity;
+  }
+
+  .apple-aurora::before {
+    top: -32%;
+    right: -10%;
+    width: 390px;
+    height: 310px;
+    background: radial-gradient(
+      closest-side,
+      rgb(var(--brand-300) / 0.34) 0%,
+      rgb(var(--appt-solid) / 0.14) 50%,
+      transparent 82%
+    );
+    animation: aurora-drift-a 11s ease-in-out infinite alternate;
+  }
+
+  .apple-aurora::after {
+    bottom: -36%;
+    left: 16%;
+    width: 340px;
+    height: 260px;
+    background: radial-gradient(
+      closest-side,
+      rgb(var(--accent) / 0.15) 0%,
+      rgb(var(--brand-200) / 0.2) 52%,
+      transparent 82%
+    );
+    animation: aurora-drift-b 14s ease-in-out infinite alternate;
+  }
+
+  @keyframes aurora-drift-a {
+    0% {
+      transform: translate3d(0, 0, 0) scale(1);
+      opacity: 0.85;
+    }
+    100% {
+      transform: translate3d(-24px, 18px, 0) scale(1.12);
+      opacity: 1;
+    }
+  }
+
+  @keyframes aurora-drift-b {
+    0% {
+      transform: translate3d(0, 0, 0) scale(1.02);
+      opacity: 0.72;
+    }
+    100% {
+      transform: translate3d(26px, -16px, 0) scale(0.92);
+      opacity: 0.95;
+    }
+  }
+
+  /* Apple.com Bento 卡片随鼠标光学高光 */
+  .apple-spotlight {
+    position: relative;
+  }
+
+  .apple-spotlight::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: radial-gradient(
+      340px circle at var(--mx, 50%) var(--my, 50%),
+      rgb(var(--brand-300) / 0.18) 0%,
+      rgb(255 255 255 / 0.08) 38%,
+      transparent 72%
+    );
+    opacity: var(--glow-opacity, 0);
+    transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Apple.com 滚动平滑浮现（不加 blur，保证中文字体与矢量全程锐利） */
+  .apple-reveal {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.988);
+    transition:
+      opacity 520ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+    will-change: opacity, transform;
+  }
+
+  .apple-reveal[data-visible='true'] {
+    opacity: 1;
+    transform: none;
+  }
+
+  /* Apple Pay 风格手绘 SVG 勾描边预设 */
+  .check-draw-path {
+    stroke-dasharray: 28;
+    stroke-dashoffset: 28;
+  }
+
+  /* ------------------------------------------------------------------
+   * 二级核心业务页 Apple 动效原语（趋势曲线 / 隐私扫描 / 导航流线 / 二维码对焦）
+   * ------------------------------------------------------------------ */
+
+  /* 健康管家指标趋势折线：一笔顺滑绘出 */
+  .sparkline-draw {
+    stroke-dasharray: 100;
+    stroke-dashoffset: 100;
+    animation: sparkline-draw 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  @keyframes sparkline-draw {
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  /* 趋势折线下方渐变面积淡入 */
+  .sparkline-area {
+    opacity: 0;
+    animation: sparkline-area-in 520ms ease-out 180ms forwards;
+  }
+
+  @keyframes sparkline-area-in {
+    to {
+      opacity: 1;
+    }
+  }
+
+  /* 病历上传端侧脱敏/OCR 扫描光束（上下柔和往返） */
+  .privacy-laser-beam {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 2px;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgb(var(--brand-400) / 0.85) 35%,
+      rgb(var(--brand-500)) 50%,
+      rgb(var(--brand-400) / 0.85) 65%,
+      transparent 100%
+    );
+    box-shadow: 0 0 12px 2px rgb(var(--brand-400) / 0.45);
+    animation: privacy-laser-sweep 1.6s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite alternate;
+  }
+
+  @keyframes privacy-laser-sweep {
+    0% {
+      top: 10%;
+      opacity: 0.65;
+    }
+    50% {
+      opacity: 1;
+    }
+    100% {
+      top: 86%;
+      opacity: 0.65;
+    }
+  }
+
+  /* 院内导航纵向流动引导线 */
+  .nav-flow-track {
+    background-image: linear-gradient(
+      180deg,
+      rgb(var(--brand-500) / 0.22) 0%,
+      rgb(var(--brand-500) / 0.9) 50%,
+      rgb(var(--brand-500) / 0.22) 100%
+    );
+    background-size: 100% 200%;
+    animation: nav-flow-down 1.8s linear infinite;
+  }
+
+  @keyframes nav-flow-down {
+    0% {
+      background-position: 0 -200%;
+    }
+    100% {
+      background-position: 0 200%;
+    }
+  }
+
+  /* 就诊摘要二维码四角取景对焦动画 */
+  .qr-viewfinder-corner {
+    animation: qr-viewfinder-focus 380ms cubic-bezier(0.34, 1.38, 0.64, 1) both;
+  }
+
+  @keyframes qr-viewfinder-focus {
+    0% {
+      opacity: 0;
+      transform: scale(1.14);
+    }
+    100% {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* ------------------------------------------------------------------
+   * 首页图标进场动效（紧扣 /logo-mark.svg：圆角十字新芽 + 三段渐变色）
+   * 色值与真实 Logo 严格对齐：#1a9aba（晴海蓝）→ #409c88（翡翠青）→ #e3d144（晨光暖黄）
+   * ------------------------------------------------------------------ */
+
+  .intro-aurora {
+    background:
+      radial-gradient(closest-side at 24% 38%, rgb(26 154 186 / 0.22), transparent 72%),
+      radial-gradient(closest-side at 50% 50%, rgb(64 156 136 / 0.16), transparent 74%),
+      radial-gradient(closest-side at 76% 62%, rgb(227 209 68 / 0.2), transparent 72%);
+    filter: blur(56px);
+    animation: intro-aurora-bloom 1100ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  @keyframes intro-aurora-bloom {
+    0% {
+      opacity: 0;
+      transform: scale(0.75);
+    }
+    100% {
+      opacity: 1;
+      transform: scale(1.06);
+    }
+  }
+
+  .intro-medallion {
+    animation: intro-medallion-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes intro-medallion-in {
+    0% {
+      opacity: 0;
+      transform: scale(0.84) translate3d(0, 12px, 0);
+    }
+    100% {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* 真实 /logo-mark.svg 矢量蒙版生长：十字一笔勾勒 → 新芽抽枝 → 露珠点亮 → 边缘补全 */
+  .logo-mask-cross {
+    stroke-dasharray: 100;
+    stroke-dashoffset: 100;
+    animation: logo-mask-draw 860ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards;
+  }
+
+  .logo-mask-leaf {
+    stroke-dasharray: 100;
+    stroke-dashoffset: 100;
+    animation: logo-mask-draw 760ms cubic-bezier(0.22, 1, 0.36, 1) 380ms forwards;
+  }
+
+  @keyframes logo-mask-draw {
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  .logo-mask-fill {
+    opacity: 0;
+    animation: logo-mask-reveal 320ms ease-out 960ms forwards;
+  }
+
+  @keyframes logo-mask-reveal {
+    to {
+      opacity: 1;
+    }
+  }
+
+  .logo-dew-pop {
+    transform-box: fill-box;
+    transform-origin: center;
+    opacity: 0;
+    transform: scale(0.2);
+    animation: logo-dew-pop 460ms cubic-bezier(0.34, 1.56, 0.64, 1) 720ms forwards;
+  }
+
+  @keyframes logo-dew-pop {
+    0% {
+      opacity: 0;
+      transform: scale(0.2);
+    }
+    65% {
+      opacity: 1;
+      transform: scale(1.22);
+    }
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  .logo-dew-ripple {
+    transform-box: fill-box;
+    transform-origin: center;
+    opacity: 0;
+    animation: logo-dew-ripple 960ms cubic-bezier(0.16, 1, 0.3, 1) 760ms forwards;
+  }
+
+  @keyframes logo-dew-ripple {
+    0% {
+      opacity: 0.85;
+      transform: scale(0.4);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(2.8);
+    }
+  }
+
+  .logo-guide-spark {
+    stroke-dasharray: 100;
+    stroke-dashoffset: 100;
+    opacity: 0;
+    animation: logo-guide-spark 900ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards;
+  }
+
+  @keyframes logo-guide-spark {
+    0% {
+      stroke-dashoffset: 100;
+      opacity: 0;
+    }
+    20% {
+      opacity: 0.78;
+    }
+    75% {
+      stroke-dashoffset: 0;
+      opacity: 0.52;
+    }
+    100% {
+      stroke-dashoffset: 0;
+      opacity: 0;
+    }
+  }
+
+  .intro-stroke-path {
+    stroke-dasharray: 420;
+    stroke-dashoffset: 420;
+    animation: intro-stroke-draw 880ms cubic-bezier(0.22, 1, 0.36, 1) 120ms forwards;
+  }
+
+  @keyframes intro-stroke-draw {
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  .intro-sheen::after {
+    content: '';
+    position: absolute;
+    inset: -35%;
+    width: 48%;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgb(255 255 255 / 0.62) 50%,
+      transparent 100%
+    );
+    transform: translateX(-160%) rotate(25deg);
+    animation: intro-sheen-sweep 780ms cubic-bezier(0.22, 1, 0.36, 1) 920ms forwards;
+  }
+
+  @keyframes intro-sheen-sweep {
+    0% {
+      transform: translateX(-160%) rotate(25deg);
+      opacity: 0;
+    }
+    25% {
+      opacity: 1;
+    }
+    100% {
+      transform: translateX(260%) rotate(25deg);
+      opacity: 0;
+    }
+  }
+
+  .intro-halo {
+    animation: intro-halo-pulse 1280ms cubic-bezier(0.16, 1, 0.3, 1) 360ms forwards;
+    will-change: transform, opacity;
+  }
+
+  @keyframes intro-halo-pulse {
+    0% {
+      opacity: 0;
+      transform: scale(0.92);
+    }
+    20% {
+      opacity: 0.68;
+    }
+    100% {
+      opacity: 0;
+      transform: scale(1.48);
+    }
+  }
+
+  .intro-mote {
+    animation: intro-mote-drift 1150ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    will-change: transform, opacity;
+  }
+
+  @keyframes intro-mote-drift {
+    0% {
+      opacity: 0;
+      transform: translate(-50%, -50%) translate3d(0, 0, 0) scale(0.35);
+    }
+    22% {
+      opacity: 0.95;
+    }
+    100% {
+      opacity: 0;
+      transform: translate(-50%, -50%) translate3d(var(--mx, 0px), var(--my, -56px), 0) scale(1);
+    }
+  }
+
+  .intro-wordmark {
+    animation: intro-wordmark-in 600ms cubic-bezier(0.22, 1, 0.36, 1) 460ms both;
+  }
+
+  @keyframes intro-wordmark-in {
+    0% {
+      opacity: 0;
+      letter-spacing: 0.24em;
+      transform: translate3d(0, 10px, 0);
+    }
+    100% {
+      opacity: 1;
+      letter-spacing: 0.1em;
+      transform: none;
+    }
+  }
+
+  .intro-page-settle {
+    animation: intro-page-settle 620ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+  }
+
+  @keyframes intro-page-settle {
+    0% {
+      transform: scale(0.988);
+    }
+    100% {
+      transform: none;
+    }
+  }
+
+  /* 屏幕上才需要的多院流光虚线 */
+  .flow-dash {
+    stroke-dasharray: 8 10;
+    animation: flow-dash 2.4s linear infinite;
+  }
+
+  @keyframes flow-dash {
+    from {
+      stroke-dashoffset: 36;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  /* 打卡 / 达成目标微粒子绽放 */
+  .particle-burst-dot {
+    animation: burst-out 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    will-change: transform, opacity;
+  }
+
+  @keyframes burst-out {
+    0% {
+      opacity: 0;
+      transform: translate(-50%, -50%) translate3d(0, 0, 0) scale(0.35) rotate(0deg);
+    }
+    18% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      transform: translate(-50%, -50%)
+        translate3d(var(--bx, 0px), var(--by, -24px), 0)
+        scale(1)
+        rotate(var(--rot, 0deg));
+    }
+  }
+
+  /* 端侧脱敏安全扫光层 */
+  .ai-scan-bar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: 45%;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgb(var(--brand-300) / 0.22) 50%,
+      transparent 100%
+    );
+    animation: scan-sweep 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
   }
 
   /*
@@ -355,6 +1039,29 @@
   }
   .stagger-1 > *:nth-child(3) {
     animation: fade-up 220ms ease-out 90ms both;
+  }
+
+  /* 加载骨架：一层极淡的扫光，表示"在加载"而不是"空白"。
+     用同一组变量色，深色下自动收敛。keyframes 放这里保证不依赖 utility 被扫描。 */
+  .skeleton {
+    @apply rounded-lg bg-gray-100;
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgb(var(--surface) / 0.7) 50%,
+      transparent 100%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.4s ease-in-out infinite;
+  }
+
+  @keyframes shimmer {
+    0% {
+      background-position: 200% 0;
+    }
+    100% {
+      background-position: -200% 0;
+    }
   }
 }
 
@@ -380,6 +1087,15 @@
 
   /* 屏幕上才需要的东西，打印一律不出现 */
   .no-print,
+  .ambient-particles,
+  .particle-burst,
+  .home-intro-overlay,
+  .privacy-laser-beam,
+  .apple-copy-toast,
+  .apple-intelligence-rim::before,
+  .apple-aurora::before,
+  .apple-aurora::after,
+  .apple-spotlight::after,
   header,
   footer,
   nav {

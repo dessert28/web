@@ -50,6 +50,8 @@ class ChatRulesTest {
         assertTrue(rules.isTopicSwitch("我头晕得厉害", Map.of("部位", "肚子", "性质", "胀痛")));
         assertFalse(rules.isTopicSwitch("头晕", Map.of("部位", "头晕", "性质", "晕")),
                 "旧槽位已含'头晕'词根 → 延续，不切换");
+        assertFalse(rules.isTopicSwitch("头疼", Map.of("部位", "头", "性质", "疼")),
+                "槽位拆开存储时，同一句「头疼」也不应被判成新话题");
         assertFalse(rules.isTopicSwitch("好几天了", Map.of("部位", "头")));
     }
 

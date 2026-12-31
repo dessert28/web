@@ -142,6 +142,10 @@ public class ChatOrchestrator {
                 events.add(AgentEvent.token(boundary.refusalText()));
                 return done(events, turnId, started, sessionSlots, sessionRound, false);
             }
+            // mixed：先显式下发正面拒答过渡正文，再按原逻辑下发边界警示 caveat
+            if (boundary.mixedLeadText() != null && !boundary.mixedLeadText().isEmpty()) {
+                events.add(AgentEvent.token(boundary.mixedLeadText()));
+            }
             events.add(AgentEvent.caveat(boundary.caveat()));
         }
 

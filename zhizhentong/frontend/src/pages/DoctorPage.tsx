@@ -35,7 +35,7 @@
  * 不写两套逻辑。
  * ------------------------------------------------------------------ */
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   addDoctorNote,
   completeDoctorVisit,
@@ -53,33 +53,23 @@ import {
   summarizeFollowUpFeedbacks,
   type BackendFailure,
   type CareMessage,
+  type FollowUpFeedback,
+  type FollowUpSummaryResult,
   type DoctorPatientDetail,
   type DoctorPatientRow,
   type DoctorQueueItem,
-  type FollowUpFeedback,
+  type DoctorRecordDetail,
   type FollowUpPlan,
-  type FollowUpSummaryResult,
-  type MedicalRecord,
 } from '../lib/api';
-import {
-  changeDoctorBookingStatus,
-  createDoctorRecord,
-  deleteDoctorRecord,
-  listDoctorPatientBookings,
-  listDoctorPatientRecords,
-  runDoctorAiDiagnosis,
-  type DoctorAiDiagnosis,
-  type DoctorBookingItem,
-  type DoctorRecordItem,
-} from '../lib/api-doctor';
 import { genderLabel } from '../lib/health/summary-text';
 import { cn } from '../lib/utils';
 import { DoctorShell } from '../components/doctor/DoctorShell';
-import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
+import { Button } from '../components/ui/Button';
 import { Callout } from '../components/ui/Callout';
 import { SectionTitle } from '../components/ui/SectionTitle';
 import { ChevronRightIcon } from '../components/ui/icons';
+import { runDoctorAiDiagnosis, type DoctorAiDiagnosis } from '../lib/api-doctor';
 
 export default function DoctorPage() {
   /*
@@ -123,8 +113,6 @@ function Workbench() {
   const [page, setPage] = useState(1);
   /** 改它一次就重发一次请求，供失败时的「重试」用 */
   const [reloadKey, setReloadKey] = useState(0);
-  /** 医生补录病历后只刷新当前患者详情，不清空选中 */
-  const [detailReloadKey, setDetailReloadKey] = useState(0);
   const [list, setList] = useState<ListState>(LIST_EMPTY);
   const [selected, setSelected] = useState<number | null>(null);
   const [detail, setDetail] = useState<DetailState>(DETAIL_EMPTY);
@@ -180,7 +168,7 @@ function Workbench() {
     return () => {
       cancelled = true;
     };
-  }, [selected, detailReloadKey]);
+  }, [selected]);
 
   const totalPages = Math.max(1, Math.ceil(list.total / PAGE_SIZE));
 
@@ -190,23 +178,18 @@ function Workbench() {
     setSelected(null);
   }
 
-  function handleRecordCreated() {
-    setDetailReloadKey((k) => k + 1);
-    setReloadKey((k) => k + 1);
-  }
-
   return (
     <DoctorShell
       title="医生工作台"
-      subtitle="患者授权范围内的就诊资料；可补录病历并使用 AI 辅助诊断参考，不替代面诊。"
+      subtitle="患者授权范围内的就诊资料；接诊记录由医生本人填写，AI 辅助结果仅作参考。"
     >
+      <DoctorQueue />
+
       {/*
         宽屏两栏、窄屏单列。
         md:grid-cols-[336px_1fr] 而不是比例分栏：左栏是"找人"用的，
         固定宽度才稳定，患者名长短不影响右栏宽度。
       */}
-      <DoctorQueuePanel onChanged={() => setReloadKey((k) => k + 1)} />
-
       <div className="md:grid md:grid-cols-[336px_1fr] md:items-start md:gap-4">
         {/* ---------------- 左栏：搜索 + 患者列表 ---------------- */}
         <div className="md:sticky md:top-4">
@@ -308,9 +291,7 @@ function Workbench() {
                         <div className="md:hidden">
                           {open ? (
                             <PatientDetail
-                              key={p.userId}
                               state={detail.forId === p.userId ? detail : DETAIL_EMPTY}
-                              onRecordCreated={handleRecordCreated}
                             />
                           ) : null}
                         </div>
@@ -364,10 +345,8 @@ function Workbench() {
           ) : (
             <Card pad="lg">
               <PatientDetail
-                key={selected}
                 state={detail.forId === selected ? detail : DETAIL_EMPTY}
                 variant="pane"
-                onRecordCreated={handleRecordCreated}
               />
             </Card>
           )}
@@ -378,6 +357,213 @@ function Workbench() {
         本页仅展示患者已授权的内容，不能替代院内 HIS 系统。
       </p>
     </DoctorShell>
+  );
+}
+
+/* ============================ 今日门诊队列 ============================ */
+
+function DoctorQueue() {
+  const today = new Date().toLocaleDateString('sv-SE');
+  const [date, setDate] = useState(today);
+  const [items, setItems] = useState<DoctorQueueItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [noteId, setNoteId] = useState<number | null>(null);
+  const [diagnosisBrief, setDiagnosisBrief] = useState('');
+  const [note, setNote] = useState('');
+  const [noteBusy, setNoteBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    void (async () => {
+      const r = await getDoctorQueue(date);
+      if (!alive) return;
+      if (r.ok) setItems(r.data);
+      else {
+        setItems([]);
+        setError(failureMessage(r.failure));
+      }
+      setLoading(false);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [date, reloadKey]);
+
+  async function complete(id: number) {
+    setBusyId(id);
+    setMessage(null);
+    const r = await completeDoctorVisit(id);
+    setBusyId(null);
+    if (!r.ok) {
+      setMessage(failureMessage(r.failure));
+      return;
+    }
+    setMessage('已标记为完成就诊。');
+    setReloadKey((k) => k + 1);
+  }
+
+  async function saveNote(id: number) {
+    if (!diagnosisBrief.trim()) {
+      setMessage('诊断摘要不能为空。');
+      return;
+    }
+    setNoteBusy(true);
+    setMessage(null);
+    const r = await addDoctorNote(id, {
+      diagnosisBrief: diagnosisBrief.trim(),
+      note: note.trim() || undefined,
+    });
+    setNoteBusy(false);
+    if (!r.ok) {
+      setMessage(failureMessage(r.failure));
+      return;
+    }
+    setNoteId(null);
+    setDiagnosisBrief('');
+    setNote('');
+    setMessage('接诊记录已写入患者档案。');
+    setReloadKey((k) => k + 1);
+  }
+
+  return (
+    <Card className="mb-4" pad="md">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <SectionTitle>今日门诊</SectionTitle>
+          <p className="mt-0.5 text-2xs text-gray-400">
+            本人名下预约，按就诊时间排序。完成就诊与接诊记录由医生本人操作。
+          </p>
+        </div>
+        <label className="flex items-center gap-2 text-xs text-gray-500">
+          日期
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className="h-8 rounded-lg border border-gray-200 bg-surface px-2 text-xs text-gray-800 outline-none focus:border-brand-400"
+          />
+        </label>
+      </div>
+
+      {message ? (
+        <p className="mt-2 rounded-lg bg-brand-50 px-3 py-1.5 text-xs text-brand-800">
+          {message}
+        </p>
+      ) : null}
+
+      {loading ? (
+        <p className="mt-3 text-xs text-gray-400">读取中…</p>
+      ) : error ? (
+        <div className="mt-3">
+          <Callout tone="neutral" dense title="读不到今日门诊">
+            {error}
+          </Callout>
+        </div>
+      ) : items.length === 0 ? (
+        <p className="mt-3 text-xs text-gray-400">这一天没有归属于你的预约。</p>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {items.map((it) => {
+            const st = bookingStatus(it.status);
+            const terminal = it.status === 'COMPLETED' || it.status === 'CANCELLED';
+            const editing = noteId === it.bookingId;
+            return (
+              <li
+                key={it.bookingId}
+                className="rounded-xl border border-gray-200 bg-surface px-3 py-2.5"
+              >
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <span className="text-xs font-medium tabular-nums text-gray-900">
+                    {it.visitTime.slice(11, 16)}
+                  </span>
+                  <span className="text-xs text-gray-700">
+                    {it.patientName?.trim() || `患者 #${it.userId}`}
+                  </span>
+                  <span className="text-2xs text-gray-400">
+                    {it.hospitalCode} · {it.department}
+                  </span>
+                  <span className={cn('ml-auto rounded px-1.5 py-0.5 text-2xs', st.cls)}>
+                    {st.label}
+                  </span>
+                  {it.checkinAt ? (
+                    <span className="text-2xs text-done">已到院 {it.checkinAt.slice(11, 16)}</span>
+                  ) : null}
+                </div>
+                {!terminal ? (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={busyId === it.bookingId}
+                      onClick={() => void complete(it.bookingId)}
+                      className="rounded-lg border border-gray-300 bg-surface px-2.5 py-1 text-xs text-gray-700 hover:border-gray-400 disabled:opacity-50"
+                    >
+                      {busyId === it.bookingId ? '处理中…' : '完成就诊'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNoteId(editing ? null : it.bookingId)
+                      }
+                      className="rounded-lg border border-brand-300 bg-brand-50 px-2.5 py-1 text-xs text-brand-700"
+                    >
+                      {editing ? '收起接诊记录' : '写接诊记录'}
+                    </button>
+                  </div>
+                ) : null}
+                {editing ? (
+                  <div className="mt-2 space-y-2 rounded-lg bg-gray-50 p-2.5">
+                    <label className="block text-2xs text-gray-500">
+                      诊断摘要（必填，显示在患者时间轴）
+                      <input
+                        value={diagnosisBrief}
+                        onChange={(e) => setDiagnosisBrief(e.target.value)}
+                        maxLength={500}
+                        placeholder="例如：上呼吸道感染，建议休息多饮水"
+                        className="mt-1 h-9 w-full rounded-lg border border-gray-200 bg-surface px-2.5 text-xs text-gray-800 outline-none focus:border-brand-400"
+                      />
+                    </label>
+                    <label className="block text-2xs text-gray-500">
+                      接诊记录正文（选填）
+                      <textarea
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                        rows={3}
+                        placeholder="医生填写的复诊建议/注意事项；不要写身份证、手机号等个人信息"
+                        className="mt-1 w-full rounded-lg border border-gray-200 bg-surface px-2.5 py-2 text-xs text-gray-800 outline-none focus:border-brand-400"
+                      />
+                    </label>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={noteBusy}
+                        onClick={() => void saveNote(it.bookingId)}
+                        className="rounded-lg bg-action px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+                      >
+                        {noteBusy ? '保存中…' : '保存接诊记录'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={noteBusy}
+                        onClick={() => setNoteId(null)}
+                        className="rounded-lg border border-gray-300 bg-surface px-3 py-1 text-xs text-gray-600 disabled:opacity-50"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
   );
 }
 
@@ -396,171 +582,36 @@ function Workbench() {
 function PatientDetail({
   state,
   variant = 'inline',
-  onRecordCreated,
 }: {
   state: DetailState;
   variant?: 'inline' | 'pane';
-  onRecordCreated?: () => void;
 }) {
   const shell = variant === 'pane' ? '' : 'border-t border-gray-100 bg-gray-50/60 px-3.5 py-3';
-
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
-  const [aiResult, setAiResult] = useState<DoctorAiDiagnosis | null>(null);
-
-  const [recordOpen, setRecordOpen] = useState(false);
-  const [visitDate, setVisitDate] = useState(todayIso());
-  const [hospitalCode, setHospitalCode] = useState('Z2-JFL');
-  const [department, setDepartment] = useState('');
-  const [diagnosisBrief, setDiagnosisBrief] = useState('');
-  const [ocrText, setOcrText] = useState('');
+  const [recordOpen, setRecordOpen] = useState<number | null>(null);
+  const [recordDetail, setRecordDetail] = useState<DoctorRecordDetail | null>(null);
+  const [recordLoading, setRecordLoading] = useState(false);
   const [recordError, setRecordError] = useState<string | null>(null);
-  const [recordSaving, setRecordSaving] = useState(false);
 
-  /* 完整病历/预约列表：默认展示详情里的最近 10 条，点「查看全部」再按页拉全量 */
-  const [allRecords, setAllRecords] = useState<DoctorRecordItem[] | null>(null);
-  const [allBookings, setAllBookings] = useState<DoctorBookingItem[] | null>(null);
-  const [listLoading, setListLoading] = useState<'records' | 'bookings' | null>(null);
-  const [manageError, setManageError] = useState<string | null>(null);
-  const [manageBusy, setManageBusy] = useState<string | null>(null);
-  const [openRecord, setOpenRecord] = useState<MedicalRecord | null>(null);
-  const [recordDetailLoading, setRecordDetailLoading] = useState<number | null>(null);
-  const [recordDetailError, setRecordDetailError] = useState<string | null>(null);
-
-  async function loadAllRecords(patientId: number) {
-    setManageError(null);
-    setListLoading('records');
-    const r = await listDoctorPatientRecords(patientId, { size: 100 });
-    setListLoading(null);
-    if (!r.ok) {
-      setManageError(failureMessage(r.failure));
-      return;
-    }
-    setAllRecords(r.data.records);
-  }
-
-  async function loadAllBookings(patientId: number) {
-    setManageError(null);
-    setListLoading('bookings');
-    const r = await listDoctorPatientBookings(patientId, { size: 100 });
-    setListLoading(null);
-    if (!r.ok) {
-      setManageError(failureMessage(r.failure));
-      return;
-    }
-    setAllBookings(r.data.records);
-  }
-
-   async function handleRecordDetail(patientId: number, recordId: number) {
-    setRecordDetailError(null);
-    setRecordDetailLoading(recordId);
-    const r = await getDoctorRecordDetail(patientId, recordId);
-    setRecordDetailLoading(null);
-    if (!r.ok) {
-      setRecordDetailError(failureMessage(r.failure));
-      return;
-    }
-    setOpenRecord(r.data);
-  }
-
-  async function handleDeleteRecord(patientId: number, recordId: number) {
-    if (!window.confirm('确定删除这条病历记录吗？删除后患者端也不再展示。')) return;
-    setManageError(null);
-    setManageBusy(`record-${recordId}`);
-    const r = await deleteDoctorRecord(patientId, recordId);
-    setManageBusy(null);
-    if (!r.ok) {
-      setManageError(failureMessage(r.failure));
-      return;
-    }
-    if (allRecords !== null) await loadAllRecords(patientId);
-    onRecordCreated?.();
-  }
-
-  async function handleBookingStatus(
-    patientId: number,
-    bookingId: number,
-    target: 'CONFIRMED' | 'COMPLETED' | 'CANCELLED',
-  ) {
-    if (target === 'CANCELLED' && !window.confirm('确定取消这条预约吗？')) return;
-    setManageError(null);
-    setManageBusy(`booking-${bookingId}`);
-    const r = await changeDoctorBookingStatus(patientId, bookingId, target);
-    setManageBusy(null);
-    if (!r.ok) {
-      setManageError(failureMessage(r.failure));
-      return;
-    }
-    if (allBookings !== null) await loadAllBookings(patientId);
-    onRecordCreated?.();
-  }
-
-  async function handleAiDiagnosis() {
-    const patientId = state.data?.userId;
-    if (patientId == null) return;
-    setAiLoading(true);
-    setAiError(null);
-    const r = await runDoctorAiDiagnosis(patientId);
-    setAiLoading(false);
-    if (!r.ok) {
-      setAiError(failureMessage(r.failure));
-      setAiResult(null);
-      return;
-    }
-    setAiResult(r.data);
-  }
-
-  async function handleSaveRecord(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const patientId = state.data?.userId;
-    if (patientId == null) return;
+  useEffect(() => {
+    setRecordOpen(null);
+    setRecordDetail(null);
     setRecordError(null);
+  }, [state.data?.userId]);
 
-    const date = visitDate.trim();
-    const code = hospitalCode.trim();
-    const brief = diagnosisBrief.trim();
-    if (!date) {
-      setRecordError('请选择就诊日期');
+  async function toggleRecord(userId: number, recordId: number) {
+    if (recordOpen === recordId) {
+      setRecordOpen(null);
+      setRecordDetail(null);
       return;
     }
-    if (!code) {
-      setRecordError('院区编码不能为空');
-      return;
-    }
-    if (!brief) {
-      setRecordError('诊断摘要不能为空');
-      return;
-    }
-    if (brief.length > 500) {
-      setRecordError('诊断摘要不能超过 500 个字符');
-      return;
-    }
-    if (ocrText.trim().length > 10000) {
-      setRecordError('原文/备注不能超过 10000 个字符');
-      return;
-    }
-
-    setRecordSaving(true);
-    const r = await createDoctorRecord(patientId, {
-      visitDate: date,
-      hospitalCode: code,
-      department: department.trim() || null,
-      diagnosisBrief: brief,
-      ocrText: ocrText.trim() || null,
-    });
-    setRecordSaving(false);
-    if (!r.ok) {
-      setRecordError(failureMessage(r.failure));
-      return;
-    }
-
-    setRecordOpen(false);
-    setDiagnosisBrief('');
-    setDepartment('');
-    setOcrText('');
+    setRecordOpen(recordId);
+    setRecordDetail(null);
     setRecordError(null);
-    setAllRecords(null);
-    onRecordCreated?.();
+    setRecordLoading(true);
+    const r = await getDoctorRecordDetail(userId, recordId);
+    setRecordLoading(false);
+    if (r.ok) setRecordDetail(r.data);
+    else setRecordError(failureMessage(r.failure));
   }
 
   if (state.loading) {
@@ -585,9 +636,6 @@ function PatientDetail({
 
   const d = state.data;
   if (!d) return null;
-
-  const shownRecords = allRecords ?? d.records;
-  const shownBookings = allBookings ?? d.bookings;
 
   return (
     <div className={shell}>
@@ -614,221 +662,61 @@ function PatientDetail({
         <InfoRow label="在用药" value={joinOrUnrecorded(d.medications)} />
       </dl>
 
-      {manageError ? (
-        <Callout tone="neutral" dense className="mt-3">
-          {manageError}
-        </Callout>
-      ) : null}
+      <PatientAiPanel patientId={d.userId} />
 
       <div className="mt-3">
-        <SectionTitle
-          emphasis={false}
-          count={
-            allRecords
-              ? `${allRecords.length} 条（全部）`
-              : recentCountLabel(d.records.length, d.recordCount)
-          }
-          action={
-            d.recordCount > d.records.length || allRecords ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                type="button"
-                disabled={listLoading === 'records'}
-                onClick={() =>
-                  allRecords ? setAllRecords(null) : void loadAllRecords(d.userId)
-                }
-              >
-                {listLoading === 'records' ? '加载中…' : allRecords ? '收起' : '查看全部'}
-              </Button>
-            ) : undefined
-          }
-        >
+        <SectionTitle emphasis={false} count={recentCountLabel(d.records.length, d.recordCount)}>
           就诊记录
         </SectionTitle>
-        {shownRecords.length === 0 ? (
+        {d.records.length === 0 ? (
           <p className="text-xs text-gray-400">授权范围内没有就诊记录。</p>
         ) : (
           <ul className="space-y-1.5">
-            {shownRecords.map((r) => (
-              <li key={r.id} className="rounded-xl border border-gray-200 bg-surface px-2.5 py-2">
-                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className="text-xs font-medium tabular-nums text-gray-900">
-                    {shortDate(r.visitDate)}
-                  </span>
-                  {/* 院区显示编码：拿到院方目录前不乱猜中文名，猜错会指向错误的医院 */}
-                  <span className="text-2xs text-gray-500">{r.hospitalCode}</span>
-                  <span className="ml-auto text-2xs text-gray-400">
-                    {r.department ?? '科室未记录'}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-xs leading-relaxed text-gray-600">
-                  {r.diagnosisBrief ?? '这份病历没写诊断'}
-                </p>
-                <div className="mt-1 flex justify-end gap-1">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    type="button"
-                    disabled={recordDetailLoading === r.id}
-                    onClick={() => void handleRecordDetail(d.userId, r.id)}
-                  >
-                    {recordDetailLoading === r.id ? '读取中…' : '查看详情'}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    type="button"
-                    disabled={manageBusy === `record-${r.id}`}
-                    onClick={() => void handleDeleteRecord(d.userId, r.id)}
-                  >
-                    {manageBusy === `record-${r.id}` ? '删除中…' : '删除'}
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        {recordDetailError ? (
-          <Callout tone="neutral" dense className="mt-2">
-            {recordDetailError}
-          </Callout>
-        ) : null}
-        {openRecord ? (
-          <div className="mt-2 rounded-xl border border-brand-100 bg-brand-50/40 p-2.5">
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="text-xs font-medium text-gray-900">
-                病历详情 #{openRecord.id}
-              </div>
-              <button
-                type="button"
-                onClick={() => setOpenRecord(null)}
-                className="text-2xs text-gray-500 hover:text-gray-800"
-              >
-                关闭
-              </button>
-            </div>
-            <dl className="mt-1.5 space-y-1 text-xs leading-relaxed">
-              <div className="flex gap-2">
-                <dt className="w-16 shrink-0 text-gray-400">就诊日期</dt>
-                <dd className="text-gray-800">{openRecord.visitDate}</dd>
-              </div>
-              <div className="flex gap-2">
-                <dt className="w-16 shrink-0 text-gray-400">院区 / 科室</dt>
-                <dd className="text-gray-800">
-                  {openRecord.hospitalCode} · {openRecord.department ?? '未记录'}
-                </dd>
-              </div>
-              <div className="flex gap-2">
-                <dt className="w-16 shrink-0 text-gray-400">来源</dt>
-                <dd className="text-gray-800">{openRecord.source}</dd>
-              </div>
-              <div className="flex gap-2">
-                <dt className="w-16 shrink-0 text-gray-400">诊断摘要</dt>
-                <dd className="text-gray-800">{openRecord.diagnosisBrief ?? '未记录'}</dd>
-              </div>
-              <div className="flex gap-2">
-                <dt className="w-16 shrink-0 text-gray-400">原文 / 备注</dt>
-                <dd className="whitespace-pre-wrap break-words text-gray-800">
-                  {openRecord.ocrText ?? '未记录'}
-                </dd>
-              </div>
-              {openRecord.fileName ? (
-                <div className="flex gap-2">
-                  <dt className="w-16 shrink-0 text-gray-400">文件</dt>
-                  <dd className="text-gray-800">{openRecord.fileName}</dd>
-                </div>
-              ) : null}
-            </dl>
-          </div>
-        ) : null}
-      </div>
-
-      <div className="mt-3">
-        <SectionTitle
-          emphasis={false}
-          count={
-            allBookings
-              ? `${allBookings.length} 条（全部）`
-              : recentCountLabel(d.bookings.length, d.bookingCount)
-          }
-          action={
-            d.bookingCount > d.bookings.length || allBookings ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                type="button"
-                disabled={listLoading === 'bookings'}
-                onClick={() =>
-                  allBookings ? setAllBookings(null) : void loadAllBookings(d.userId)
-                }
-              >
-                {listLoading === 'bookings' ? '加载中…' : allBookings ? '收起' : '查看全部'}
-              </Button>
-            ) : undefined
-          }
-        >
-          预约记录
-        </SectionTitle>
-        {shownBookings.length === 0 ? (
-          <p className="text-xs text-gray-400">没有预约记录。</p>
-        ) : (
-          <ul className="space-y-1.5">
-            {shownBookings.map((b) => {
-              const st = bookingStatus(b.status);
+            {d.records.map((r) => {
+              const open = recordOpen === r.id;
               return (
-                <li
-                  key={b.id}
-                  className="rounded-xl border border-gray-200 bg-surface px-2.5 py-2"
-                >
-                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                    <span className="text-xs font-medium tabular-nums text-gray-900">
-                      {shortDate(b.visitTime)} {b.visitTime.slice(11, 16)}
-                    </span>
-                    <span className="text-2xs text-gray-500">{b.department ?? '科室未记录'}</span>
-                    <span className={cn('ml-auto rounded px-1.5 py-0.5 text-2xs', st.cls)}>
-                      {st.label}
-                    </span>
-                  </div>
-                  {b.status === 'CREATED' || b.status === 'CONFIRMED' ? (
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {b.status === 'CREATED' ? (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          type="button"
-                          disabled={manageBusy === `booking-${b.id}`}
-                          onClick={() =>
-                            void handleBookingStatus(d.userId, b.id, 'CONFIRMED')
-                          }
-                        >
-                          确认预约
-                        </Button>
+                <li key={r.id} className="rounded-xl border border-gray-200 bg-surface px-2.5 py-2">
+                  <button
+                    type="button"
+                    onClick={() => void toggleRecord(d.userId, r.id)}
+                    className="block w-full text-left"
+                    aria-expanded={open}
+                  >
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span className="text-xs font-medium tabular-nums text-gray-900">
+                        {shortDate(r.visitDate)}
+                      </span>
+                      {/* 院区显示编码：拿到院方目录前不乱猜中文名，猜错会指向错误的医院 */}
+                      <span className="text-2xs text-gray-500">{r.hospitalCode}</span>
+                      <span className="ml-auto text-2xs text-gray-400">
+                        {r.department ?? '科室未记录'}
+                        {open ? ' · 收起' : ' · 查看详情'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs leading-relaxed text-gray-600">
+                      {r.diagnosisBrief ?? '这份病历没写诊断'}
+                    </p>
+                  </button>
+                  {open ? (
+                    <div className="mt-2 rounded-lg bg-gray-50 px-2.5 py-2 text-xs leading-relaxed text-gray-600">
+                      {recordLoading ? (
+                        '读取中…'
+                      ) : recordError ? (
+                        <span className="text-amber-700">{recordError}</span>
+                      ) : recordDetail ? (
+                        <>
+                          {recordDetail.ocrText ? (
+                            <p className="whitespace-pre-line">{recordDetail.ocrText}</p>
+                          ) : (
+                            <p className="text-gray-400">这份记录没有脱敏正文。</p>
+                          )}
+                          {recordDetail.fileName ? (
+                            <p className="mt-1 text-2xs text-gray-400">
+                              来源：{recordDetail.source ?? '—'} · {recordDetail.fileName}
+                            </p>
+                          ) : null}
+                        </>
                       ) : null}
-                      {b.status === 'CONFIRMED' ? (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          type="button"
-                          disabled={manageBusy === `booking-${b.id}`}
-                          onClick={() =>
-                            void handleBookingStatus(d.userId, b.id, 'COMPLETED')
-                          }
-                        >
-                          完成就诊
-                        </Button>
-                      ) : null}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        type="button"
-                        disabled={manageBusy === `booking-${b.id}`}
-                        onClick={() =>
-                          void handleBookingStatus(d.userId, b.id, 'CANCELLED')
-                        }
-                      >
-                        取消预约
-                      </Button>
                     </div>
                   ) : null}
                 </li>
@@ -840,358 +728,116 @@ function PatientDetail({
 
       <PatientCarePanel patientId={d.userId} />
 
-      <div className="mt-4 border-t border-gray-100 pt-3">
-        <SectionTitle
-          emphasis={false}
-          count={aiResult ? (aiResult.source === 'LLM' ? '模型生成' : '规则兜底') : undefined}
-          action={
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void handleAiDiagnosis()}
-              disabled={aiLoading}
-            >
-              {aiLoading ? '分析中…' : 'AI 辅助诊断'}
-            </Button>
-          }
-        >
-          AI 辅助诊断
+      <div className="mt-3">
+        <SectionTitle emphasis={false} count={recentCountLabel(d.bookings.length, d.bookingCount)}>
+          预约记录
         </SectionTitle>
-        <p className="text-2xs leading-relaxed text-gray-400">
-          仅作辅助参考，不能替代医生诊断，不得作为确诊或处方依据。
-        </p>
-
-        {aiError ? (
-          <Callout tone="neutral" dense className="mt-2">
-            {aiError}
-          </Callout>
-        ) : null}
-
-        {aiResult ? (
-          <div className="mt-2 space-y-2 rounded-xl border border-clinical-line bg-clinical-soft/50 p-3">
-            <div>
-              <div className="text-2xs font-medium text-gray-500">摘要</div>
-              <p className="mt-0.5 text-xs leading-relaxed text-gray-900">{aiResult.summary}</p>
-            </div>
-
-            {aiResult.suggestedDepartments.length > 0 ? (
-              <div>
-                <div className="text-2xs font-medium text-gray-500">建议就诊方向</div>
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {aiResult.suggestedDepartments.map((dep) => (
-                    <span
-                      key={dep}
-                      className="rounded border border-brand-200 bg-brand-50 px-1.5 py-0.5 text-2xs text-brand-700"
-                    >
-                      {dep}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-
-            {aiResult.alerts.length > 0 ? (
-              <div>
-                <div className="text-2xs font-medium text-gray-500">需关注</div>
-                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs leading-relaxed text-gray-800">
-                  {aiResult.alerts.map((a, i) => (
-                    <li key={`${i}-${a}`}>{a}</li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-
-            {aiResult.suggestions.length > 0 ? (
-              <div>
-                <div className="text-2xs font-medium text-gray-500">辅助建议</div>
-                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs leading-relaxed text-gray-800">
-                  {aiResult.suggestions.map((s, i) => (
-                    <li key={`${i}-${s}`}>{s}</li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-
-            <p className="border-t border-clinical-line pt-1.5 text-2xs leading-relaxed text-clinical">
-              {aiResult.disclaimer}
-            </p>
-          </div>
-        ) : null}
-      </div>
-
-      <div className="mt-4 border-t border-gray-100 pt-3">
-        <SectionTitle
-          emphasis={false}
-          action={
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setRecordOpen((o) => !o)}
-              disabled={recordSaving}
-            >
-              {recordOpen ? '收起表单' : '新增病历记录'}
-            </Button>
-          }
-        >
-          医生补录
-        </SectionTitle>
-
-        {recordOpen ? (
-          <form
-            onSubmit={(e) => void handleSaveRecord(e)}
-            className="mt-2 space-y-2 rounded-xl border border-gray-200 bg-gray-50/60 p-3"
-          >
-            <div className="grid gap-2 sm:grid-cols-3">
-              <label className="block text-2xs text-gray-500">
-                就诊日期
-                <input
-                  type="date"
-                  value={visitDate}
-                  onChange={(e) => setVisitDate(e.target.value)}
-                  aria-label="就诊日期"
-                  className="mt-1 h-9 w-full rounded-lg border border-gray-200 bg-surface px-2 text-sm text-gray-900 outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-100"
-                />
-              </label>
-              <label className="block text-2xs text-gray-500">
-                院区编码
-                <input
-                  value={hospitalCode}
-                  onChange={(e) => setHospitalCode(e.target.value)}
-                  aria-label="院区编码"
-                  placeholder="Z2-JFL"
-                  className="mt-1 h-9 w-full rounded-lg border border-gray-200 bg-surface px-2 text-sm text-gray-900 outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-100"
-                />
-              </label>
-              <label className="block text-2xs text-gray-500">
-                科室（可选）
-                <input
-                  value={department}
-                  onChange={(e) => setDepartment(e.target.value)}
-                  aria-label="补录科室"
-                  placeholder="例如 内分泌科"
-                  className="mt-1 h-9 w-full rounded-lg border border-gray-200 bg-surface px-2 text-sm text-gray-900 outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-100"
-                />
-              </label>
-            </div>
-
-            <label className="block text-2xs text-gray-500">
-              诊断摘要
-              <input
-                value={diagnosisBrief}
-                onChange={(e) => setDiagnosisBrief(e.target.value)}
-                aria-label="诊断摘要"
-                maxLength={500}
-                placeholder="脱敏后的诊断摘要，必填"
-                className="mt-1 h-9 w-full rounded-lg border border-gray-200 bg-surface px-2 text-sm text-gray-900 outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-100"
-              />
-            </label>
-
-            <label className="block text-2xs text-gray-500">
-              原文 / 备注（可选，仅填脱敏后文本）
-              <textarea
-                value={ocrText}
-                onChange={(e) => setOcrText(e.target.value)}
-                aria-label="病历原文或备注"
-                rows={2}
-                maxLength={10000}
-                placeholder="脱敏后的补充说明"
-                className="mt-1 w-full rounded-lg border border-gray-200 bg-surface px-2 py-1.5 text-sm text-gray-900 outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-100"
-              />
-            </label>
-
-            {recordError ? (
-              <Callout tone="critical" dense>
-                {recordError}
-              </Callout>
-            ) : null}
-
-            <div className="flex flex-wrap gap-1.5">
-              <Button type="submit" size="sm" disabled={recordSaving}>
-                {recordSaving ? '保存中…' : '保存病历'}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => setRecordOpen(false)}
-                disabled={recordSaving}
-              >
-                取消
-              </Button>
-            </div>
-          </form>
-        ) : null}
+        {d.bookings.length === 0 ? (
+          <p className="text-xs text-gray-400">没有预约记录。</p>
+        ) : (
+          <ul className="space-y-1.5">
+            {d.bookings.map((b) => {
+              const st = bookingStatus(b.status);
+              return (
+                <li
+                  key={b.id}
+                  className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-xl border border-gray-200 bg-surface px-2.5 py-2"
+                >
+                  <span className="text-xs font-medium tabular-nums text-gray-900">
+                    {shortDate(b.visitTime)} {b.visitTime.slice(11, 16)}
+                  </span>
+                  <span className="text-2xs text-gray-500">{b.department ?? '科室未记录'}</span>
+                  <span className={cn('ml-auto rounded px-1.5 py-0.5 text-2xs', st.cls)}>
+                    {st.label}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
     </div>
   );
 }
 
-function DoctorQueuePanel({ onChanged }: { onChanged: () => void }) {
-  const [date, setDate] = useState(todayIso());
-  const [items, setItems] = useState<DoctorQueueItem[] | null>(null);
+function PatientAiPanel({ patientId }: { patientId: number }) {
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [noteFor, setNoteFor] = useState<number | null>(null);
-  const [brief, setBrief] = useState('');
-  const [note, setNote] = useState('');
-  const [noteError, setNoteError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setError(null);
-    const r = await getDoctorQueue(date);
-    if (!r.ok) {
-      setItems([]);
-      setError(failureMessage(r.failure));
-      return;
-    }
-    setItems(r.data);
-  }, [date]);
+  const [result, setResult] = useState<DoctorAiDiagnosis | null>(null);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    setLoading(false);
+    setError(null);
+    setResult(null);
+  }, [patientId]);
 
-  async function complete(item: DoctorQueueItem) {
-    setBusy(`complete-${item.bookingId}`);
-    const r = await completeDoctorVisit(item.bookingId);
-    setBusy(null);
+  async function run() {
+    setLoading(true);
+    setError(null);
+    const r = await runDoctorAiDiagnosis(patientId);
+    setLoading(false);
     if (!r.ok) {
       setError(failureMessage(r.failure));
+      setResult(null);
       return;
     }
-    await load();
-    onChanged();
-  }
-
-  async function saveNote(bookingId: number) {
-    setNoteError(null);
-    if (!brief.trim()) {
-      setNoteError('诊断摘要不能为空');
-      return;
-    }
-    setBusy(`note-${bookingId}`);
-    const r = await addDoctorNote(bookingId, {
-      diagnosisBrief: brief.trim(),
-      note: note.trim() || null,
-    });
-    setBusy(null);
-    if (!r.ok) {
-      setNoteError(failureMessage(r.failure));
-      return;
-    }
-    setNoteFor(null);
-    setBrief('');
-    setNote('');
-    await load();
-    onChanged();
+    setResult(r.data);
   }
 
   return (
-    <section className="mb-4 rounded-2xl border border-gray-200 bg-surface p-3">
-      <SectionTitle
-        count={items ? `${items.length} 位` : '读取中'}
-        action={
-          <input
-            type="date"
-            aria-label="队列日期"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="h-8 rounded-lg border border-gray-200 bg-surface px-2 text-xs text-gray-700 outline-none focus:border-brand-400"
-          />
-        }
-      >
-        今日门诊队列
-      </SectionTitle>
+    <div className="mt-3 rounded-2xl border border-brand-200/70 bg-brand-50/40 p-3">
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <SectionTitle emphasis={false} as="h3">
+            AI 辅助诊断（仅作参考）
+          </SectionTitle>
+          <p className="text-2xs leading-relaxed text-gray-500">
+            基于授权范围内的病历与档案整理，供医生面诊时参考；不替代医生判断，不直接给出处方或剂量。
+          </p>
+        </div>
+        <Button size="sm" variant="secondary" onClick={() => void run()} disabled={loading}>
+          {loading ? '分析中…' : result ? '重新分析' : '生成辅助参考'}
+        </Button>
+      </div>
+
       {error ? (
         <Callout tone="neutral" dense className="mt-2">
           {error}
         </Callout>
       ) : null}
-      {items && items.length === 0 ? (
-        <p className="text-xs text-gray-400">这一天没有本人名下的预约。</p>
+
+      {result ? (
+        <div className="mt-3 space-y-2 border-t border-brand-200/70 pt-3 text-xs leading-relaxed text-gray-700">
+          {result.alerts.length > 0 ? (
+            <div className="rounded-xl border border-alert-line bg-alert-soft px-2.5 py-2 text-alert">
+              {result.alerts.map((a) => (
+                <p key={a}>· {a}</p>
+              ))}
+            </div>
+          ) : null}
+          <p className="whitespace-pre-line">{result.summary}</p>
+          {result.suggestedDepartments.length > 0 ? (
+            <p>
+              <span className="font-medium text-gray-900">建议关注科室：</span>
+              {result.suggestedDepartments.join('、')}
+            </p>
+          ) : null}
+          {result.suggestions.length > 0 ? (
+            <ul className="space-y-1">
+              {result.suggestions.map((s) => (
+                <li key={s} className="flex gap-1.5">
+                  <span aria-hidden="true" className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-brand-500" />
+                  <span>{s}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <p className="text-2xs text-gray-500">
+            来源：{result.source === 'LLM' ? '模型辅助' : '规则兜底'} · {result.disclaimer}
+          </p>
+        </div>
       ) : null}
-      {items && items.length > 0 ? (
-        <ul className="mt-2 space-y-1.5">
-          {items.map((item) => {
-            const completed = item.status === 'COMPLETED';
-            const cancelled = item.status === 'CANCELLED';
-            return (
-              <li
-                key={item.bookingId}
-                className="rounded-xl border border-gray-200 bg-gray-50/50 px-2.5 py-2"
-              >
-                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
-                  <span className="font-medium text-gray-900">
-                    {item.patientName || `患者 #${item.userId}`}
-                  </span>
-                  <span className="tabular-nums text-gray-500">
-                    {item.visitTime.slice(11, 16)} · {item.department}
-                  </span>
-                  <span className="text-2xs text-gray-400">{item.hospitalCode}</span>
-                  <span className="ml-auto text-2xs text-gray-500">
-                    {completed ? '已完成' : cancelled ? '已取消' : '待接诊'}
-                  </span>
-                </div>
-                {!completed && !cancelled ? (
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      type="button"
-                      disabled={busy === `complete-${item.bookingId}`}
-                      onClick={() => void complete(item)}
-                    >
-                      {busy === `complete-${item.bookingId}` ? '处理中…' : '完成就诊'}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      type="button"
-                      onClick={() => {
-                        setNoteFor(noteFor === item.bookingId ? null : item.bookingId);
-                        setNoteError(null);
-                      }}
-                    >
-                      {noteFor === item.bookingId ? '收起' : '写接诊记录'}
-                    </Button>
-                  </div>
-                ) : null}
-                {noteFor === item.bookingId ? (
-                  <div className="mt-2 space-y-1.5 rounded-lg border border-gray-200 bg-surface p-2">
-                    <input
-                      value={brief}
-                      onChange={(e) => setBrief(e.target.value)}
-                      aria-label="接诊诊断摘要"
-                      placeholder="诊断摘要（必填）"
-                      maxLength={500}
-                      className="h-8 w-full rounded-lg border border-gray-200 bg-surface px-2 text-xs outline-none focus:border-brand-400"
-                    />
-                    <textarea
-                      value={note}
-                      onChange={(e) => setNote(e.target.value)}
-                      aria-label="接诊记录正文"
-                      placeholder="接诊记录正文（可选，仅填脱敏后内容）"
-                      rows={2}
-                      maxLength={20000}
-                      className="w-full rounded-lg border border-gray-200 bg-surface px-2 py-1.5 text-xs outline-none focus:border-brand-400"
-                    />
-                    {noteError ? <p className="text-2xs text-critical">{noteError}</p> : null}
-                    <Button
-                      size="sm"
-                      type="button"
-                      disabled={busy === `note-${item.bookingId}`}
-                      onClick={() => void saveNote(item.bookingId)}
-                    >
-                      {busy === `note-${item.bookingId}` ? '保存中…' : '保存接诊记录'}
-                    </Button>
-                  </div>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
-    </section>
+    </div>
   );
 }
 
@@ -1306,7 +952,8 @@ function PatientCarePanel({ patientId }: { patientId: number }) {
               {summary ? (
                 <>
                   <p className="mt-0.5 whitespace-pre-line text-xs leading-relaxed text-gray-700">
-                    {summary.summary || '摘要服务暂不可用，请查看下方反馈记录。'}
+                    {summary.summary ||
+                      '摘要服务暂不可用，请查看下方反馈记录。'}
                   </p>
                   <p className="mt-0.5 text-2xs text-gray-400">
                     {summary.source === 'llm' ? 'LLM 整理（已过安全规则）' : '规则拼接'}
@@ -1456,14 +1103,6 @@ function joinOrUnrecorded(list: string[]): string {
   return list.length > 0 ? list.join('、') : '未记录';
 }
 
-/** 本地日期 YYYY-MM-DD（不用 toISOString，避免东八区跨日偏移） */
-function todayIso(): string {
-  const d = new Date();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${d.getFullYear()}-${month}-${day}`;
-}
-
 /**
  * 预约状态。
  *
@@ -1474,7 +1113,7 @@ function bookingStatus(status: string): { label: string; cls: string } {
   const known: Record<string, { label: string; cls: string }> = {
     CREATED: { label: '待确认', cls: 'bg-alert-solid text-white' },
     CONFIRMED: { label: '已确认', cls: 'bg-appt-solid text-white' },
-    COMPLETED: { label: '已完成', cls: 'bg-green-100 text-green-700' },
+    COMPLETED: { label: '已完成', cls: 'bg-action text-white' },
     CANCELLED: { label: '已取消', cls: 'bg-gray-200 text-gray-600' },
   };
   return known[status] ?? { label: status, cls: 'bg-gray-200 text-gray-700' };

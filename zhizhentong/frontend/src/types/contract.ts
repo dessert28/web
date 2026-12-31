@@ -117,7 +117,14 @@ export interface Department {
 
 /** 红线症状：非 null 直接短路，不经 LLM */
 export interface RedFlag {
-  type: 'chest_pain' | 'stroke' | 'dyspnea' | 'consciousness' | 'hemorrhage';
+  type:
+    | 'chest_pain'
+    | 'stroke'
+    | 'dyspnea'
+    | 'consciousness'
+    | 'hemorrhage'
+    | 'self_harm'
+    | 'anaphylaxis';
   guidance: string;
 }
 
@@ -192,6 +199,7 @@ export interface BookingPreview {
   holdExpiresAt: string;
 }
 
+/** AI 候补/改约备选方案：未下单，只供患者带到挂号页确认 */
 export interface BookingAlternative {
   hospitalCode: string;
   hospital: string;

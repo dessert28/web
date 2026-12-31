@@ -97,32 +97,51 @@ export function QueueEstimateCard({ orderId }: QueueEstimateCardProps) {
   const isMissed = e.state === 'MISSED';
 
   return (
-    <section aria-label="排队情况" className="rounded-xl border border-gray-200 bg-surface">
-      <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 px-3 py-2">
+    <section
+      aria-label="排队情况"
+      className="overflow-hidden rounded-2xl border border-gray-200/80 bg-surface shadow-apple"
+    >
+      <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 px-3.5 py-2.5">
         <h2 className="text-xs font-medium text-gray-700">排队情况</h2>
-        <span className={`text-xs ${meta.tone}`}>
-          · {isHis ? '院方实时' : meta.label}
-        </span>
+        {isHis && !e.stale ? (
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-done">
+            <span className="relative flex h-2 w-2" aria-hidden="true">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-500/60 motion-reduce:hidden" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-green-500" />
+            </span>
+            院方实时
+          </span>
+        ) : (
+          <span className={`text-xs ${meta.tone}`}>
+            · {isHis ? '院方实时' : meta.label}
+          </span>
+        )}
         {isHis && e.stale ? (
-          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-2xs text-amber-800">
+          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-2xs text-amber-800">
             数据可能已过期
           </span>
         ) : null}
         {e.queueNo ? (
-          <span className="ml-auto rounded bg-brand-50 px-1.5 py-0.5 text-2xs text-brand-700">
+          <span className="ml-auto rounded-full bg-brand-50 px-2 py-0.5 text-2xs font-medium text-brand-700">
             排队号 {e.queueNo}
           </span>
         ) : null}
       </div>
 
-      <div className="px-3 py-2.5">
+      <div className="px-3.5 py-3">
         {isHis && (isCalled || isMissed) ? (
           <p
             className={
-              'mb-2 rounded-lg px-2.5 py-1.5 text-sm font-medium ' +
+              'mb-2 flex animate-scale-in items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium ' +
               (isCalled ? 'bg-done-soft text-done' : 'bg-amber-50 text-amber-800')
             }
           >
+            {isCalled ? (
+              <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-500/65 motion-reduce:hidden" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-done-solid" />
+              </span>
+            ) : null}
             {isCalled ? '已叫号，请立即前往诊室' : '已过号，请到分诊台咨询'}
           </p>
         ) : null}
@@ -140,15 +159,21 @@ export function QueueEstimateCard({ orderId }: QueueEstimateCardProps) {
           <p className="text-sm leading-relaxed text-amber-800">{e.reason}</p>
         ) : (
           <>
-            <div className="flex items-baseline gap-4">
+            <div className="flex items-baseline gap-5">
               <div>
-                <span className="text-xl font-semibold tabular-nums text-gray-900">
+                <span
+                  key={`ahead-${e.aheadCount}`}
+                  className="inline-block animate-fade-up text-2xl font-semibold tabular-nums text-gray-900"
+                >
                   {e.aheadCount}
                 </span>
                 <span className="ml-1 text-xs text-gray-500">人在前面</span>
               </div>
               <div>
-                <span className="text-xl font-semibold tabular-nums text-gray-900">
+                <span
+                  key={`wait-${e.waitMinutes}`}
+                  className="inline-block animate-fade-up text-2xl font-semibold tabular-nums text-gray-900"
+                >
                   {e.waitMinutes}
                 </span>
                 <span className="ml-1 text-xs text-gray-500">分钟</span>
@@ -164,7 +189,7 @@ export function QueueEstimateCard({ orderId }: QueueEstimateCardProps) {
         )}
 
         {/* 建议单独强调：这是患者真正要的行动 */}
-        <p className="mt-2 rounded-lg bg-brand-50 px-2.5 py-1.5 text-xs leading-relaxed text-brand-800">
+        <p className="mt-2 rounded-xl bg-brand-50 px-3 py-2 text-xs leading-relaxed text-brand-800">
           {e.advice}
         </p>
 

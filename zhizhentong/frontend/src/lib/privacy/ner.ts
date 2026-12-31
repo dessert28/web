@@ -37,6 +37,7 @@
  * ------------------------------------------------------------------ */
 
 import type { PiiType } from './redact';
+import { getServerUrl } from '../server-url';
 
 /** 模型产出的一条实体（相对原文的字符区间） */
 export interface ModelEntity {
@@ -141,6 +142,9 @@ function remoteHost(): string {
     const override = localStorage.getItem('zhidao:hf-mirror');
     if (override) return override;
   }
+  // 安卓版通过配置的 BFF 拉取模型文件
+  const configured = getServerUrl();
+  if (configured) return configured;
   /*
    * 非浏览器环境下没有 location，回退到官方源（Node 侧有代理兜底）。
    *

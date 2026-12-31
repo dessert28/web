@@ -63,16 +63,16 @@ export interface BookingPreviewCardEvent {
   preorder: BookingPreview;
 }
 
-export interface TimelineCardEvent {
-  type: 'timeline_card';
-  tasks: TimelineTask[];
-}
-
 /** AI 候补/改约推荐：原日期无号或该院区无此科时给出备选方案（不自动下单） */
 export interface BookingAlternativesEvent {
   type: 'booking_alternatives';
   reason: string;
   options: BookingAlternative[];
+}
+
+export interface TimelineCardEvent {
+  type: 'timeline_card';
+  tasks: TimelineTask[];
 }
 
 /** 可折叠的"质量评估"面板；action 决定是否触发回退 */

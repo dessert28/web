@@ -1,12 +1,13 @@
 /* ------------------------------------------------------------------
- * Stat —— 统计小卡（标签 + 一个大数字 + 一行说明）
+ * Stat —— Apple Health 风格统计小卡（带阻尼数字递增）
  *
- * 健康管家顶部那三格原来是三段几乎一样的 JSX（只差标签与数字）。
- * 首页英雄区也要用同一种"数字"排版，所以抽出来共用 ——
- * 两处数字的字重、对齐、等宽都要一致，否则一屏里会出现两种"阿拉伯数字"。
+ * 健康管家顶部那三格与管理后台概览四格共用此组件。
+ * 当 value 为有限数字时，在真实浏览器下以 450ms 三次阻尼曲线平滑递增；
+ * 在 jsdom（无 IntersectionObserver）或 prefers-reduced-motion 下直接渲染目标值，
+ * 保证无障碍与同步测试断言零延迟准确。
  * ------------------------------------------------------------------ */
 
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '../../lib/utils';
 import { TONE_TEXT, type Tone } from './tokens';
 
@@ -27,9 +28,71 @@ const TONE_NUM: Partial<Record<Tone, string>> = {
   brand: 'text-brand-700',
 };
 
+function canAnimateNumber(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof IntersectionObserver === 'undefined') return false;
+  if (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function CountUpNumber({ target }: { target: number }) {
+  const isInt = Number.isInteger(target);
+  const [display, setDisplay] = useState<number>(() => (canAnimateNumber() ? 0 : target));
+  const prevRef = useRef<number>(canAnimateNumber() ? 0 : target);
+
+  useEffect(() => {
+    if (!canAnimateNumber()) {
+      prevRef.current = target;
+      setDisplay(target);
+      return;
+    }
+
+    const from = prevRef.current;
+    if (from === target) {
+      setDisplay(target);
+      return;
+    }
+
+    const duration = 450;
+    const start = performance.now();
+    let raf = 0;
+
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      // easeOutCubic 阻尼收敛
+      const eased = 1 - Math.pow(1 - t, 3);
+      const next = from + (target - from) * eased;
+      setDisplay(isInt ? Math.round(next) : Number(next.toFixed(1)));
+      if (t < 1) {
+        raf = window.requestAnimationFrame(tick);
+      } else {
+        prevRef.current = target;
+        setDisplay(target);
+      }
+    };
+
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [target, isInt]);
+
+  return <>{display}</>;
+}
+
 export function Stat({ label, value, hint, tone = 'neutral', className }: StatProps) {
+  const numeric = typeof value === 'number' && Number.isFinite(value);
+
   return (
-    <div className={cn('rounded-xl border border-gray-200 bg-surface p-3', className)}>
+    <div
+      className={cn(
+        'rounded-2xl border border-gray-200/80 bg-surface p-3.5 shadow-apple transition-transform duration-200 ease-apple hover:-translate-y-0.5',
+        className,
+      )}
+    >
       <div className="text-xs text-gray-500">{label}</div>
       <div
         className={cn(
@@ -37,7 +100,7 @@ export function Stat({ label, value, hint, tone = 'neutral', className }: StatPr
           TONE_NUM[tone] ?? TONE_TEXT.neutral,
         )}
       >
-        {value}
+        {numeric ? <CountUpNumber target={value} /> : value}
       </div>
       {hint ? <div className="mt-0.5 text-xs leading-relaxed text-gray-500">{hint}</div> : null}
     </div>

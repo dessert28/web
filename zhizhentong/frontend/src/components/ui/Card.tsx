@@ -51,7 +51,7 @@ export function Card({
       className={cn(
         // 圆角从 xl 提到 2xl：卡片是这一版页面的主要节奏单位，
         // 16px 圆角在密集列表里会显得毛躁，20px 才和英雄区（24px）一个语气
-        'rounded-2xl border shadow-card',
+        'rounded-2xl border shadow-card transition-colors duration-300',
         strong ? TONE_STRONG[tone] : TONE_SURFACE[tone],
         // border-l-* 必须在 accent 打开时才加，否则普通卡片会多一条深色左边线
         accent && ['border-l-[3px]', TONE_BAR[tone]],

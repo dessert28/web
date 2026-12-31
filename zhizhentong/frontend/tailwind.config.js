@@ -16,7 +16,6 @@ export default {
   content: [
     './index.html',
     './src/**/*.{ts,tsx}',
-    './server/**/*.{ts,tsx}',
   ],
   theme: {
     extend: {
@@ -50,16 +49,23 @@ export default {
         // 蓝是"科技感"，但医疗里蓝已经和"挂号 App"绑定；
         // 青绿（teal）更接近"健康/平静"，且与警告红形成清晰对比。
         brand: {
-          50: 'rgb(var(--brand-50) / <alpha-value>)',
-          100: 'rgb(var(--brand-100) / <alpha-value>)',
-          200: 'rgb(var(--brand-200) / <alpha-value>)',
-          300: 'rgb(var(--brand-300) / <alpha-value>)',
-          400: 'rgb(var(--brand-400) / <alpha-value>)',
-          500: 'rgb(var(--brand-500) / <alpha-value>)',
-          600: 'rgb(var(--brand-600) / <alpha-value>)',
-          700: 'rgb(var(--brand-700) / <alpha-value>)',
-          800: 'rgb(var(--brand-800) / <alpha-value>)',
-          900: 'rgb(var(--brand-900) / <alpha-value>)',
+         50: 'rgb(var(--brand-50) / <alpha-value>)',
+         100: 'rgb(var(--brand-100) / <alpha-value>)',
+         200: 'rgb(var(--brand-200) / <alpha-value>)',
+         300: 'rgb(var(--brand-300) / <alpha-value>)',
+         400: 'rgb(var(--brand-400) / <alpha-value>)',
+         500: 'rgb(var(--brand-500) / <alpha-value>)',
+         600: 'rgb(var(--brand-600) / <alpha-value>)',
+         700: 'rgb(var(--brand-700) / <alpha-value>)',
+         800: 'rgb(var(--brand-800) / <alpha-value>)',
+         900: 'rgb(var(--brand-900) / <alpha-value>)',
+        },
+
+        // 暖赭点睛：AI 洞察/标题下划线/品牌强调，不做错误或警示
+        accent: {
+          soft: 'rgb(var(--accent-soft) / <alpha-value>)',
+          DEFAULT: 'rgb(var(--accent) / <alpha-value>)',
+          strong: 'rgb(var(--accent-strong) / <alpha-value>)',
         },
 
         // 下面几套语义色在深色下同样需要反色，否则浅色底块会变成"夜里的一盏灯"
@@ -192,6 +198,10 @@ export default {
       boxShadow: {
         card: '0 1px 2px rgb(16 40 40 / 0.04), 0 6px 16px -12px rgb(16 40 40 / 0.18)',
         lift: '0 10px 30px -14px rgb(16 40 40 / 0.26), 0 1px 2px rgb(16 40 40 / 0.05)',
+        apple:
+          '0 1px 2px rgb(16 40 40 / 0.05), 0 8px 24px -10px rgb(16 40 40 / 0.14), inset 0 1px 0 rgb(255 255 255 / 0.65)',
+        'apple-lg':
+          '0 2px 6px rgb(16 40 40 / 0.06), 0 20px 44px -16px rgb(16 40 40 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.72)',
       },
 
       // 中文行高比拉丁文字需要更大，1.6 是中文正文的舒适区
@@ -207,27 +217,112 @@ export default {
        * 挑这个功能的人恰恰最需要它们变大。
        */
       fontSize: {
-        '3xs': ['0.625rem', { lineHeight: '1rem' }],
-        '2xs': ['0.6875rem', { lineHeight: '1.125rem' }],
+        // 最小信息字号不低于 12px（可读性/适老底线）
+        '3xs': ['0.75rem', { lineHeight: '1.125rem' }],
+        '2xs': ['0.75rem', { lineHeight: '1.125rem' }],
       },
 
       keyframes: {
-        // 位移从 6px 降到 4px：大卡片整体上浮 6px 会显得"跳"
+        // 位移从 6px 降到 4px：动画结束归零 transform: none，避免残留包含块劫持 fixed 定位
         'fade-up': {
           '0%': { opacity: '0', transform: 'translateY(4px)' },
-          '100%': { opacity: '1', transform: 'translateY(0)' },
+          '100%': { opacity: '1', transform: 'none' },
         },
         'fade-in': {
           '0%': { opacity: '0' },
           '100%': { opacity: '1' },
         },
+        // 折叠面板/卡片展开：从 98% 放大到 100%，幅度小才不"跳"
+        'scale-in': {
+          '0%': { opacity: '0', transform: 'scale(0.98)' },
+          '100%': { opacity: '1', transform: 'none' },
+        },
+        // 吸顶条/折叠内容下落
+        'slide-down': {
+          '0%': { opacity: '0', transform: 'translateY(-4px)' },
+          '100%': { opacity: '1', transform: 'none' },
+        },
+        // 路由切换轻量入场（fill-mode 只能用 backwards：both 会在动画结束后
+        // 继续保留插值出的恒等 transform，让 fixed 悬浮条改以路由容器为包含块）
+        'route-enter': {
+          '0%': { opacity: '0', transform: 'translate3d(0, 8px, 0) scale(0.992)' },
+          '100%': { opacity: '1', transform: 'none' },
+        },
+        // 打卡/确认微弹
+        'check-pop': {
+          '0%': { transform: 'scale(0.82)' },
+          '55%': { transform: 'scale(1.1)' },
+          '100%': { transform: 'scale(1)' },
+        },
+        // Apple Pay 风格 SVG 路径手绘对勾
+        'check-draw': {
+          '0%': { strokeDashoffset: '28' },
+          '100%': { strokeDashoffset: '0' },
+        },
+        // Apple Watch 圆环闭环光波扩散
+        'ring-expand': {
+          '0%': { opacity: '0.65', transform: 'translate(-50%, -50%) scale(0.86)' },
+          '100%': { opacity: '0', transform: 'translate(-50%, -50%) scale(1.65)' },
+        },
+        // Apple Intelligence 呼吸光球旋转
+        'orb-spin': {
+          '0%': { transform: 'rotate(0deg) scale(1)' },
+          '50%': { transform: 'rotate(180deg) scale(1.08)' },
+          '100%': { transform: 'rotate(360deg) scale(1)' },
+        },
+        // Siri 正弦律动声波
+        'siri-wave': {
+          '0%, 100%': { transform: 'scaleY(0.28)', opacity: '0.55' },
+          '50%': { transform: 'scaleY(1)', opacity: '1' },
+        },
+        // 语音输入律动声波（保留兼容）
+        'voice-wave': {
+          '0%, 100%': { transform: 'scaleY(0.32)', opacity: '0.65' },
+          '50%': { transform: 'scaleY(1)', opacity: '1' },
+        },
+        // 急症卡温和警示呼吸光环
+        'emergency-pulse': {
+          '0%, 100%': { boxShadow: '0 0 0 0 rgb(var(--red-500) / 0.28)' },
+          '50%': { boxShadow: '0 0 0 8px rgb(var(--red-500) / 0)' },
+        },
+        // 多智能体流水线连接轨道流光
+        'pipeline-flow': {
+          '0%': { backgroundPosition: '200% 0' },
+          '100%': { backgroundPosition: '-200% 0' },
+        },
+        // 安全脱敏扫光
+        'scan-sweep': {
+          '0%': { transform: 'translateX(-120%)' },
+          '100%': { transform: 'translateX(220%)' },
+        },
+        // 轻量慢速悬浮
+        'float-slow': {
+          '0%, 100%': { transform: 'translate3d(0, 0, 0)' },
+          '50%': { transform: 'translate3d(0, -6px, 0)' },
+        },
       },
       animation: {
-        'fade-up': 'fade-up 220ms ease-out both',
+        'fade-up': 'fade-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both',
         'fade-in': 'fade-in 180ms ease-out both',
+        'scale-in': 'scale-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both',
+        'slide-down': 'slide-down 200ms cubic-bezier(0.22, 1, 0.36, 1) both',
+        'route-enter': 'route-enter 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards',
+        'check-pop': 'check-pop 280ms cubic-bezier(0.34, 1.38, 0.64, 1)',
+        'check-draw': 'check-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards',
+        'ring-expand': 'ring-expand 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards',
+        'orb-spin': 'orb-spin 4.5s ease-in-out infinite',
+        'siri-wave': 'siri-wave 1.05s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite',
+        'voice-wave': 'voice-wave 900ms ease-in-out infinite',
+        'emergency-pulse': 'emergency-pulse 2.2s ease-in-out infinite',
+        'pipeline-flow': 'pipeline-flow 1.8s linear infinite',
+        'scan-sweep': 'scan-sweep 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite',
+        'float-slow': 'float-slow 6s ease-in-out infinite',
       },
       transitionTimingFunction: {
         'out-soft': 'cubic-bezier(0.22, 1, 0.36, 1)',
+        apple: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        spring: 'cubic-bezier(0.34, 1.38, 0.64, 1)',
+        glass: 'cubic-bezier(0.16, 1, 0.3, 1)',
       },
     },
   },
