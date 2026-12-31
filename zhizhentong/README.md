@@ -4,8 +4,8 @@
 >
 > 2026 课程大作业交付版 · **Spring Boot 3 单体全栈 + React 18**（原 Node BFF 已下线）
 
-[![backend tests](https://img.shields.io/badge/backend%20tests-405%20passed-brightgreen)]()
-[![frontend tests](https://img.shields.io/badge/frontend%20tests-485%20passed-brightgreen)]()
+[![backend tests](https://img.shields.io/badge/backend%20tests-410%20passed-brightgreen)]()
+[![frontend tests](https://img.shields.io/badge/frontend%20tests-549%20passed-brightgreen)]()
 [![tsc](https://img.shields.io/badge/tsc-strict-blue)]()
 [![eslint](https://img.shields.io/badge/eslint-0%20errors%20%2F%200%20warnings-brightgreen)]()
 [![tables](https://img.shields.io/badge/MySQL%20tables-37-informational)]()
@@ -42,7 +42,7 @@ cd backend && mvn spring-boot:run           # http://localhost:8080
 | 账号 | 角色 | 入口 |
 | --- | --- | --- |
 | `demo` | 患者 | `/` 患者端首页、`/chat`、`/health`、`/care`、`/family`、`/summary` |
-| `doctor` | 医生 | `/doctor` 医生工作台、`/doctor/consultations` |
+| `doctor` | 医生 | `/doctor` 医生工作台、`/doctor/brief` |
 | `admin` | 管理员 | `/admin` 管理后台、`/admin/his` |
 
 ### 已补齐的就诊与备份流程
@@ -70,7 +70,7 @@ HTTP 适配器通过 `ZHIDAO_HOSPITAL_BASE_URL`、`ZHIDAO_HOSPITAL_APP_KEY` 和 
 
 - **患者端**：五 Agent 智能分诊与预约预览、跨院病历时间轴、重复检查提示、自测指标（血压/血糖/体重/体温）、用药计划与用药/过敏核对、医患随访与消息、家庭成员档案与 `X-Member-Id` 隔离、摘要分享/二维码/作废、本地备份导入导出、离线消息重发。
 - **医生端**：30 天接诊窗口校验与审计、今日队列、完成就诊、接诊记录、患者历史与随访摘要、一次性分享令牌。
-- **管理端**：院区数据权限、用户/角色/科室/医生/药品/公告/知识库/导诊规则/周报/资源/聊天室管理、HIS 凭据/推送/调阅审计。
+- **管理端**：院区数据权限、用户、医生档案与排班、院区与科室、公告、导诊知识库、HIS 凭据/推送/调阅审计。
 - **AI 能力**：45 条合规知识库、BM25 + 向量 RRF 混合检索、同义扩展、二阶重排、三层接地检查、低分自检重试、会话记忆摘要、报告循证解读与复查提醒草稿。
 - **安全边界**：7 类红线确定性短路（含自伤/严重过敏提示 120/12356）、11 条注入规则与上下文清洗、越界医疗诉求 pure/mixed 分流、病历出站前脱敏。
 - **院区与 MCP**：Mock/HTTP 院区适配器、HIS 队列快照/叫号、仿真院区故障注入；MCP 2024-11-05 stdio 服务端/客户端与 4 个院方工具。
@@ -145,7 +145,7 @@ pnpm exec vite build
 pnpm verify:mcp
 ```
 
-2026-12-26 实测：后端 **405 tests, 0 failures**；前端 **42 files / 485 tests passed**，tsc/eslint 通过；`pnpm verify:mcp` 返回 4 个工具；MCP stdio 模式下 `/api/chat` 返回预约预览卡且无降级告警。详细记录见 [`docs/20-功能回补与验证记录.md`](docs/20-功能回补与验证记录.md)。
+2026-12-28 实测：前端界面/页面/主题与 `zhidao` 最新 UI 同步（Web 范围，保留 Spring Boot 后端与 Java AI 编排）；后端 **410 tests, 0 failures**；前端 **44 files / 549 tests passed**，tsc/eslint 通过；浏览器实测首页、问诊、挂号、摘要（含一次性分享与医生查阅）、医生工作台、管理端概览/医生档案/排班/知识库均正常。详细历史记录见 [`docs/20-功能回补与验证记录.md`](docs/20-功能回补与验证记录.md)。
 
 ## 项目结构
 
@@ -179,6 +179,7 @@ zhizhentong/
 - 前端模板：[`frontend/.env.example`](frontend/.env.example)（当前无需配置即可运行；模型密钥由后端持有）
 - 后端模板：[`backend/env.example`](backend/env.example)
 - 主要变量：`ZHIDAO_JWT_SECRET`、`ZHIDAO_LLM_API_KEY`、`ZHIDAO_LLM_MODEL`、`ZHIDAO_LLM_BASE_URL`、`EMBEDDING_API_KEY`、`ZHIDAO_HOSPITAL_MODE`、`ZHIDAO_MCP_TRANSPORT`、`ZHIDAO_MCP_COMMAND`、`ZHIDAO_MCP_ARGS`、`H2_URL`、`MYSQL_HOST/PORT/DB/USER/PASSWORD`。
+- `ZHIDAO_JWT_SECRET` 在开发/测试 profile 有演示默认值；生产 profile（`mysql,prod`）为**必填、无默认值，缺失时启动失败**，部署前必须设置为随机值（见 [`backend/env.example`](backend/env.example) 与 [`docs/14-部署与运维.md`](docs/14-部署与运维.md)）。
 - 仓库不包含真实密钥；`.env` 已被 `.gitignore` 排除。
 
 ## 已知边界
@@ -191,6 +192,7 @@ zhizhentong/
 
 ## 文档导航
 
+- [`docs/21-功能说明书.md`](docs/21-功能说明书.md)：当前交付版功能说明书（页面、功能、流程、权限与验证基线）
 - [`docs/19-大作业项目说明书与答辩指南.md`](docs/19-大作业项目说明书与答辩指南.md)：完整项目说明、指标对照与答辩脚本
 - [`docs/20-功能回补与验证记录.md`](docs/20-功能回补与验证记录.md)：本次回补清单、实跑命令与结果
 - [`docs/evidence.html`](docs/evidence.html)：单文件证据页
