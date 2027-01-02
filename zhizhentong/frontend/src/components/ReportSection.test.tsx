@@ -7,7 +7,7 @@
  *   3. 模型补词是「点了才调」，失败也只是退回词库，不能变成报错界面
  * ------------------------------------------------------------------ */
 
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportSection } from './ReportSection';
@@ -46,12 +46,18 @@ const LAB = record({
   fileName: '血常规.pdf',
 });
 
-function renderSection(records: MedicalRecord[]) {
-  return render(
+function renderSection(records: MedicalRecord[], { expand = true } = {}) {
+  const result = render(
     <MemoryRouter>
       <ReportSection records={records} />
     </MemoryRouter>,
   );
+  // 区块默认收起：涉及报告内容的用例先点「展开 N 份」
+  if (expand) {
+    const trigger = screen.queryByRole('button', { name: /^展开 \d+ 份$/ });
+    if (trigger) fireEvent.click(trigger);
+  }
+  return result;
 }
 
 afterEach(() => {
@@ -60,6 +66,18 @@ afterEach(() => {
 });
 
 describe('看懂报告区块', () => {
+  it('默认收起，只给摘要；展开后才显示报告内容', () => {
+    renderSection([CT, LAB], { expand: false });
+
+    expect(screen.queryByText(/建议 3-6 个月复查/)).toBeNull();
+    expect(screen.queryByText('白细胞计数')).toBeNull();
+    expect(screen.getByText(/2 份报告已转成白话/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '展开 2 份' }));
+    expect(screen.getByText(/建议 3-6 个月复查/)).toBeTruthy();
+    expect(screen.getByText('白细胞计数')).toBeTruthy();
+  });
+
   it('影像报告：照录结论，并把术语翻成白话', () => {
     renderSection([CT]);
 

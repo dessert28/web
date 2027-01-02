@@ -21,6 +21,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { SectionTitle } from './ui/SectionTitle';
+import { ChevronRightIcon } from './ui/icons';
 import { Clamp, Fold } from './ui/Fold';
 import type { MedicalRecord } from '../lib/api';
 import { hospitalName } from '../lib/api';
@@ -58,6 +59,8 @@ interface ReportRow {
 }
 
 export function ReportSection({ records }: Props) {
+  const [open, setOpen] = useState(false);
+
   const rows = useMemo<ReportRow[]>(() => {
     const out: ReportRow[] = [];
     for (const r of records) {
@@ -102,9 +105,21 @@ export function ReportSection({ records }: Props) {
   const followUpCount = rows.filter((r) => r.parsed.needsFollowUp).length;
   const termCount = rows.reduce((n, r) => n + r.interp.terms.length, 0);
 
+  const latest = rows[0]!;
+
   return (
     <section>
-      <SectionTitle>
+      <SectionTitle
+        action={
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            className="inline-flex h-10 items-center rounded px-2 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-800"
+          >
+            {open ? '收起' : `展开 ${rows.length} 份`}
+          </button>
+        }
+      >
         看懂报告
         <span className="ml-2 text-xs font-normal text-gray-400">
           {rows.length} 份
@@ -113,17 +128,40 @@ export function ReportSection({ records }: Props) {
         </span>
       </SectionTitle>
 
-      <div className="space-y-2">
-        {rows.map(({ record, parsed, interp, lab }) => (
-          <ReportCard key={record.id} record={record} parsed={parsed} interp={interp} lab={lab} />
-        ))}
-      </div>
+      {!open ? (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="flex w-full items-center gap-2 rounded-xl border border-gray-200 bg-surface px-3.5 py-3 text-left transition-colors hover:border-brand-300"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium text-gray-900">
+              {rows.length} 份报告已转成白话，点开看结论与术语
+            </span>
+            <span className="mt-0.5 block text-xs text-gray-500">
+              最近：{latest.interp.title} · {latest.record.visitDate}
+              {latest.parsed.needsFollowUp ? ' · 建议复查' : ''}
+            </span>
+          </span>
+          <span aria-hidden="true" className="shrink-0 text-gray-300">
+            <ChevronRightIcon size={15} />
+          </span>
+        </button>
+      ) : (
+        <>
+          <div className="space-y-2">
+            {rows.map(({ record, parsed, interp, lab }) => (
+              <ReportCard key={record.id} record={record} parsed={parsed} interp={interp} lab={lab} />
+            ))}
+          </div>
 
-      <p className="mt-2 text-xs leading-relaxed text-gray-400">
-        结论与所见照录报告原文，一字未改。下面的术语注解只解释这个词在医学上指什么，
-        不判断结果轻重。「建议复查」表示报告里出现了检查医生建议随访的表述，
-        具体怎么处理请遵医嘱。
-      </p>
+          <p className="mt-2 text-xs leading-relaxed text-gray-400">
+            结论与所见照录报告原文，一字未改。下面的术语注解只解释这个词在医学上指什么，
+            不判断结果轻重。「建议复查」表示报告里出现了检查医生建议随访的表述，
+            具体怎么处理请遵医嘱。
+          </p>
+        </>
+      )}
     </section>
   );
 }
