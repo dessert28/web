@@ -1,21 +1,14 @@
 /* ------------------------------------------------------------------
- * 「我的」—— 资料与设置的家
+ * 「我的」—— 个人身份、偏好设置、通知与隐私
  *
- * ============ 为什么把病历/管家/摘要收进这里 ============
- *
- * 顶栏那五个入口回答的是"我现在要做什么"：问诊、挂号、到院都是动作。
- * 病历、健康管家、就诊摘要不是动作，是**去翻一下的资料**。
- * 两类东西平铺在顶栏，结果是七个入口挤到必须横滑，最后两个等于不存在。
- *
- * 收进「我的」之后它们并没有变远：首页英雄区里留着六个快捷入口，
- * 高频的那几个仍然一步可达。这一页负责的是"我知道它存在，现在想找它"。
- *
- * ============ 不编姓名 ============
- *
- * PatientProfile 里没有姓名字段。演示版里写过"张伟 / 就诊卡 3201…"，
- * 那是假数据 —— 被问一句"这名字哪来的"就答不上。
- * 所以这里只展示**确实存在**的东西：年龄、性别、慢病条数。
- * 没有档案时就说没有，并给出唯一的下一步动作。
+ * 改版后，高频的问诊、挂号/院内、病历/健康管家已归入
+ * 「导诊」「就医」「档案」三大频道，这里回归干净的个人中心：
+ *   1. 个人档案卡（真实身份摘要 + 家庭成员代管入口 + 3 格档案速览）
+ *   2. 角色工作台（仅医生 / 管理员显示）
+ *   3. 医院通知（公告与周报）
+ *   4. 显示与辅助（字号 / 外观）
+ *   5. 数据与隐私（模型接口与本地备份 / 隐私与脱敏）
+ *   6. 账号（两段式退出确认）
  * ------------------------------------------------------------------ */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -23,18 +16,12 @@ import { Link, useNavigate } from 'react-router-dom';
 import Logo from '../components/ui/Logo';
 import { Callout } from '../components/ui/Callout';
 import {
-  ChatIcon,
-  CheckIcon,
   ChevronRightIcon,
   GearIcon,
-  GuideIcon,
-  HeartIcon,
   LockIcon,
   LogoutIcon,
   MoonIcon,
-  RecordsIcon,
   ReportIcon,
-  SheetIcon,
   SlidersIcon,
   TypeIcon,
   UserIcon,
@@ -50,10 +37,7 @@ import {
   ensureLogin,
   getProfile,
   getRecords,
-  hospitalName,
-  loadHospitalCatalog,
   logout,
-  shortDate,
   type BackendFailure,
   type MedicalRecord,
   type PatientProfile,
@@ -89,23 +73,14 @@ export default function MinePage() {
   const load = useCallback(async () => {
     setState((s) => ({ ...s, loading: true, failure: null }));
 
-    /*
-     * 院区目录也要在这里拉一次。
-     *
-     * <p>hospitalName() 读的是模块级 Map，只有 loadHospitalCatalog()
-     * 成功后才填得上。别的页面拉过就有名字，没拉过就显示成 Z2-JFL ——
-     * 同一个页面在"从挂号页进来"和"直接打开链接"两种情况下长得不一样。
-     * 放进这个 Promise.all 里，等它回来再 setState，渲染时名字一定就位。
-     */
-    let [prof, rec] = await Promise.all([getProfile(), getRecords(), loadHospitalCatalog()]);
+    let [prof, rec] = await Promise.all([getProfile(), getRecords()]);
 
     const unauthorized =
       (!prof.ok && prof.failure.kind === 'unauthorized') ||
       (!rec.ok && rec.failure.kind === 'unauthorized');
     if (unauthorized) {
       const re = await ensureLogin();
-      if (re.ok)
-        [prof, rec] = await Promise.all([getProfile(), getRecords(), loadHospitalCatalog()]);
+      if (re.ok) [prof, rec] = await Promise.all([getProfile(), getRecords()]);
     }
 
     const failure = (!prof.ok && prof.failure) || (!rec.ok && rec.failure) || null;
@@ -141,42 +116,65 @@ export default function MinePage() {
         .join(' · ') || '档案还没填完'
     : '还没有建档 · 上传第一份病历就会生成';
 
-  /*
-   * 「我的」页原来只是三行跳转：标题 + 一句功能说明 + 箭头。
-   * 点进去之前完全不知道里面有什么，于是"资料被收进二级页"这件事
-   * 就变成了"资料被藏起来了"。
-   *
-   * 现在每一格先摆出它最要紧的一两条真实内容 —— 最近一次就诊、
-   * 哪项检查到期、有几家在用药。这三份数据本来就是同一批病历算出来的，
-   * 在这里多算一遍不需要额外请求。
-   */
-  const hub = useMemo(() => {
+  const summary = useMemo(() => {
     const trends = buildTrends(records);
     const checkups = buildCheckupSuggestions(profile?.chronics ?? [], records);
-    const due = checkups.filter((c) => c.status === 'DUE');
-    const meds = dedupeByLatest(
+    const dueCount = checkups.filter((c) => c.status === 'DUE').length;
+    const medsCount = dedupeByLatest(
       records.flatMap((r) =>
         extractMedications(r.ocrText ?? '', r.hospitalCode, r.visitDate),
       ),
-    );
-    const last = [...records].sort((a, b) => b.visitDate.localeCompare(a.visitDate))[0];
-    const hospitals = new Set(records.map((r) => r.hospitalCode)).size;
-    const abnormal = trends.filter((t) => t.points[t.points.length - 1]!.level !== 'normal');
-    return { trends, due, meds, last, hospitals, abnormal };
+    ).length;
+    const abnormalCount = trends.filter(
+      (t) => t.points[t.points.length - 1]!.level !== 'normal',
+    ).length;
+    return { dueCount, medsCount, abnormalCount };
   }, [records, profile]);
 
-  const latestLevel = hub.abnormal[0]?.points.at(-1);
+  const reminderValue =
+    summary.dueCount > 0
+      ? `${summary.dueCount} 项到期`
+      : summary.abnormalCount > 0
+        ? `${summary.abnormalCount} 项异常`
+        : '正常';
+
+  const reminderTone: 'alert' | 'clinical' | 'normal' =
+    summary.dueCount > 0 ? 'alert' : summary.abnormalCount > 0 ? 'clinical' : 'normal';
 
   return (
-    <div className="pb-4">
-      {/* 身份行：说的是这份档案，不是编出来的某个人 */}
-      <header className="flex items-center gap-3 px-1 pb-5 pt-1">
-        <Logo size={52} />
-        <div className="min-w-0">
-          <div className="text-[17px] font-semibold text-gray-900">我的健康档案</div>
-          <div className="mt-0.5 text-xs leading-relaxed text-gray-500">{identity}</div>
-        </div>
-      </header>
+    <div className="space-y-4 pb-4">
+      {/* 个人与家庭档案卡：身份摘要 + 家庭成员代管入口 + 三格健康速览 */}
+      <section className="rounded-2xl border border-gray-200/80 bg-surface p-4 shadow-card">
+        <header className="flex items-center gap-3">
+          <Logo size={48} />
+          <div className="min-w-0 flex-1">
+            <div className="text-[17px] font-semibold text-gray-900">我的健康档案</div>
+            <div className="mt-0.5 text-xs leading-relaxed text-gray-500">{identity}</div>
+          </div>
+          <Link
+            to="/family"
+            title="老人 / 儿童代管档案"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand-200 bg-brand-50 px-3 py-1.5 text-xs font-medium text-brand-700 transition-colors hover:bg-brand-100"
+          >
+            <UserIcon size={13} />
+            <span>家庭成员</span>
+            <ChevronRightIcon size={13} />
+          </Link>
+        </header>
+
+        {!state.loading && !state.failure ? (
+          <div className="mt-3.5 grid grid-cols-3 gap-2 border-t border-gray-100 pt-3">
+            <QuickStat to="/records" label="病历" value={`${records.length} 份`} />
+            <QuickStat
+              to="/health"
+              label="健康提醒"
+              value={reminderValue}
+              tone={reminderTone}
+            />
+            <QuickStat to="/summary" label="在用药" value={`${summary.medsCount} 种`} />
+          </div>
+        ) : null}
+      </section>
 
       {state.loading ? (
         <div className="space-y-2">
@@ -206,346 +204,175 @@ export default function MinePage() {
                 : state.failure.message}
           </span>
         </Callout>
-      ) : (
-        <>
-          <div className="space-y-2.5">
-            <HubCard
-              to="/records"
-              Icon={RecordsIcon}
-              title="我的病历"
-              meta={
-                records.length > 0 ? `${records.length} 份 · ${hub.hospitals} 家医院` : '还没有记录'
-              }
-              lines={
-                hub.last
-                  ? [
-                      {
-                        text: `${hospitalName(hub.last.hospitalCode)} · ${
-                          hub.last.department ?? '未记录科室'
-                        } · ${shortDate(hub.last.visitDate)}`,
-                      },
-                      { text: hub.last.diagnosisBrief ?? '这份病历没写诊断', tone: 'muted' },
-                    ]
-                  : [{ text: '上传第一份病历，跨院时间轴就开始积累了', tone: 'muted' }]
-              }
-            />
+      ) : null}
 
-            <HubCard
-              to="/health"
-              Icon={HeartIcon}
-              title="健康管家"
-              meta={
-                hub.due.length > 0
-                  ? `${hub.due.length} 项检查到期`
-                  : hub.abnormal.length > 0
-                    ? `${hub.abnormal.length} 项指标异常`
-                    : '暂无待办'
-              }
-              lines={
-                hub.due.length > 0
-                  ? [
-                      {
-                        text: `该做：${hub.due
-                          .slice(0, 2)
-                          .map((c) => c.name)
-                          .join('、')}${hub.due.length > 2 ? ` 等 ${hub.due.length} 项` : ''}`,
-                        tone: 'alert',
-                      },
-                    ]
-                  : hub.abnormal[0]
-                    ? [
-                        {
-                          text: `${hub.abnormal[0].name} ${hub.abnormal[0].latest}${
-                            hub.abnormal[0].unit
-                          }，${latestLevel?.level === 'high' ? '偏高' : '偏低'}`,
-                          tone: 'clinical',
-                        },
-                      ]
-                    : [
-                        {
-                          text:
-                            hub.trends.length > 0
-                              ? '最近一次指标都在参考范围内，按计划复查即可'
-                              : '上传化验单后，这里会显示指标趋势和该做的检查',
-                          tone: 'muted',
-                        },
-                      ]
-              }
+      {/*
+        角色入口。插在资料卡之后、显示设置之前：
+        医生/管理员进来第一件事就是找自己的工具，往下翻三屏才看到
+        等于没有。普通患者这两条都不渲染 —— 一个点进去只会 403 的
+        入口比没有更糟。
+      */}
+      {role === 'ADMIN' || role === 'DOCTOR' ? (
+        <Group title="工作台">
+          {role === 'ADMIN' ? (
+            <RowLink
+              to="/admin"
+              Icon={GearIcon}
+              title="管理后台"
+              sub="用户、院区、公告与数据看板"
             />
-
-            <HubCard
-              to="/family"
+          ) : (
+            <RowLink
+              to="/doctor"
               Icon={UserIcon}
-              title="家庭成员"
-              meta="老人 / 儿童代管"
-              cta="管理"
-              lines={[{ text: '添加家庭成员并切换当前就诊人；预约/病历/摘要/提醒按成员归属', tone: 'muted' }]}
+              title="医生工作台"
+              sub="查看患者授权的就诊资料"
             />
+          )}
+        </Group>
+      ) : null}
 
-            <HubCard
-              to="/care"
-              Icon={RecordsIcon}
-              title="随访与消息"
-              meta="医生随访计划 · 消息"
-              cta="查看"
-              lines={[{ text: '查看医生在接诊窗口内开的随访计划与消息', tone: 'muted' }]}
-            />
+      <Group title="医院通知">
+        <RowLink
+          to="/notices"
+          Icon={ReportIcon}
+          title="公告与周报"
+          sub="院方公告、停诊提醒与院区工作周报"
+        />
+      </Group>
 
-            <HubCard
-              to="/summary"
-              Icon={SheetIcon}
-              title="给医生的一页纸"
-              meta={`就诊摘要 · ${hub.hospitals} 家医院`}
-              cta="打印"
-              lines={
-                records.length > 0
-                  ? [
-                      {
-                        text: `在用药 ${hub.meds.length} 种 · 指标 ${hub.trends.length} 项 · 就诊 ${records.length} 次`,
-                      },
-                      { text: '打印出来带去门诊，或复制成文字发给医生', tone: 'muted' },
-                    ]
-                  : [{ text: '还没有内容可打印，先上传病历', tone: 'muted' }]
-              }
-            />
-          </div>
+      <Group title="显示与辅助">
+        <RowControl Icon={TypeIcon} title="字体大小" sub="影响所有页面，下次打开仍然生效">
+          <Seg
+            options={TEXT_SCALE_OPTIONS}
+            value={scale}
+            onChange={(v) => setScale(v)}
+            label="字体大小"
+          />
+        </RowControl>
+        <RowControl Icon={MoonIcon} title="外观" sub="默认跟随系统，系统变暗时自动跟着变">
+          <Seg
+            options={THEME_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+            value={themeMode}
+            onChange={(v) => setThemeMode(v)}
+            label="外观"
+          />
+        </RowControl>
+      </Group>
 
-          <Group title="院务与咨询">
-            <RowLink
-              to="/directory"
-              Icon={GuideIcon}
-              title="医院与医生目录"
-              sub="浏览院区、科室介绍与医生资料"
-            />
-            <RowLink
-              to="/notices"
-              Icon={ReportIcon}
-              title="公告与周报"
-              sub="院方公告、停诊提醒与院区工作周报"
-            />
-            <RowLink
-              to="/consult"
-              Icon={ChatIcon}
-              title="在线咨询"
-              sub="向医生发起咨询，查看和继续沟通"
-            />
-            <RowLink
-              to="/services"
-              Icon={HeartIcon}
-              title="院内服务"
-              sub="就医指南、健康教育资料与院内聊天室"
-            />
-            <RowLink
-              to="/evaluations"
-              Icon={CheckIcon}
-              title="我的预约与就医评价"
-              sub="查看预约记录，为就诊体验评分"
-            />
-          </Group>
+      <Group title={judge ? '评审与数据' : '数据与隐私'}>
+        <RowLink
+          to="/settings"
+          Icon={SlidersIcon}
+          title={judge ? '模型接口与备份（评审模式）' : '模型与本地备份'}
+          sub={
+            judge
+              ? '填写你自己的 API Key，或导出 / 恢复本机病历备份'
+              : '配置模型接口，或导出 / 恢复本机病历备份'
+          }
+        />
+        <RowLink
+          to="/privacy"
+          Icon={LockIcon}
+          title="隐私与脱敏"
+          sub="文本原文留本机；拍照 / 语音识别前单独提示"
+        />
+      </Group>
 
-          {/*
-            角色入口。插在资料卡之后、显示设置之前：
-            医生/管理员进来第一件事就是找自己的工具，往下翻三屏才看到
-            等于没有。普通患者这两条都不渲染 —— 一个点进去只会 403 的
-            入口比没有更糟。
-          */}
-          {role === 'ADMIN' || role === 'DOCTOR' ? (
-            <Group title="工作台">
-              {role === 'ADMIN' ? (
-                <RowLink
-                  to="/admin"
-                  Icon={GearIcon}
-                  title="管理后台"
-                  sub="用户、院区、公告与数据看板"
-                />
-              ) : (
-                <RowLink
-                  to="/doctor"
-                  Icon={UserIcon}
-                  title="医生工作台"
-                  sub="查看患者授权的就诊资料"
-                />
-              )}
-            </Group>
-          ) : null}
-
-          <Group title="显示与辅助">
-            <RowControl Icon={TypeIcon} title="字体大小" sub="影响所有页面，下次打开仍然生效">
-              <Seg
-                options={TEXT_SCALE_OPTIONS}
-                value={scale}
-                onChange={(v) => setScale(v)}
-                label="字体大小"
-              />
-            </RowControl>
-            <RowControl Icon={MoonIcon} title="外观" sub="默认跟随系统，系统变暗时自动跟着变">
-              <Seg
-                options={THEME_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-                value={themeMode}
-                onChange={(v) => setThemeMode(v)}
-                label="外观"
-              />
-            </RowControl>
-          </Group>
-
-          <Group title={judge ? '评审与数据' : '数据与隐私'}>
-            {judge ? (
-              <RowLink
-                to="/settings"
-                Icon={SlidersIcon}
-                title="模型接口（评审模式）"
-                sub="用的是你自己的 API Key"
-              />
-            ) : null}
-            <RowLink
-              to="/privacy"
-              Icon={LockIcon}
-              title="隐私与脱敏"
-              sub="文本原文留本机；拍照/语音识别前单独提示"
-            />
-          </Group>
-
-          {/*
-            退出做成两段式：先展开确认，再真正执行。
-            原因是这一行和「隐私与脱敏」挨着，单段式点一下就退，
-            老人在找设置时很容易误触 —— 而误触退出的代价是整屏被登录页替换。
-          */}
-          <Group title="账号">
-            {confirmLogout ? (
-              <div className="px-3.5 py-3">
-                <p className="text-sm font-medium text-gray-900">确定要退出登录吗？</p>
-                <p className="mt-0.5 text-2xs leading-relaxed text-gray-500">
-                  本机保存的病历与设置不会被删除，下次登录仍可查看。
-                </p>
-                <div className="mt-3 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmLogout(false)}
-                    className="flex-1 rounded-lg border border-gray-300 bg-surface px-3 py-2 text-xs text-gray-700 transition-colors hover:border-gray-400"
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      logout();
-                      navigate('/login', { replace: true });
-                    }}
-                    className="flex-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-red-700"
-                  >
-                    确认退出
-                  </button>
-                </div>
-              </div>
-            ) : (
+      {/*
+        退出做成两段式：先展开确认，再真正执行。
+        原因是这一行和「隐私与脱敏」挨着，单段式点一下就退，
+        老人在找设置时很容易误触 —— 而误触退出的代价是整屏被登录页替换。
+      */}
+      <Group title="账号">
+        {confirmLogout ? (
+          <div className="px-3.5 py-3">
+            <p className="text-sm font-medium text-gray-900">确定要退出登录吗？</p>
+            <p className="mt-0.5 text-2xs leading-relaxed text-gray-500">
+              本机保存的病历与设置不会被删除，下次登录仍可查看。
+            </p>
+            <div className="mt-3 flex gap-2">
               <button
                 type="button"
-                onClick={() => setConfirmLogout(true)}
-                className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-gray-50/70"
+                onClick={() => setConfirmLogout(false)}
+                className="flex-1 rounded-lg border border-gray-300 bg-surface px-3 py-2 text-xs text-gray-700 transition-colors hover:border-gray-400"
               >
-                <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-500">
-                  <LogoutIcon size={17} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium text-gray-900">退出登录</span>
-                  <span className="mt-0.5 block text-2xs leading-relaxed text-gray-500">
-                    退出后需重新登录才能查看健康档案
-                  </span>
-                </span>
-                <span className="shrink-0 text-2xs font-medium text-red-600">退出</span>
+                取消
               </button>
-            )}
-          </Group>
+              <button
+                type="button"
+                onClick={() => {
+                  logout();
+                  navigate('/login', { replace: true });
+                }}
+                className="flex-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-red-700"
+              >
+                确认退出
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirmLogout(true)}
+            className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-gray-50/70"
+          >
+            <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-500">
+              <LogoutIcon size={17} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium text-gray-900">退出登录</span>
+              <span className="mt-0.5 block text-2xs leading-relaxed text-gray-500">
+                退出后需重新登录才能查看健康档案
+              </span>
+            </span>
+            <span className="shrink-0 text-2xs font-medium text-red-600">退出</span>
+          </button>
+        )}
+      </Group>
 
-          <p className="px-1 pt-4 text-2xs leading-relaxed text-gray-400">
-            文本病历与服药记录只存在这台设备上，换设备不会同步；拍照与语音识别是例外，操作前会单独提示。
-            模型接口的 Key 只保存在这个浏览器里，不会出现在任何接口返回或日志中。
-          </p>
-        </>
-      )}
+      <p className="px-1 pt-1 text-2xs leading-relaxed text-gray-400">
+        文本病历与服药记录只存在这台设备上，换设备不会同步；拍照与语音识别是例外，操作前会单独提示。
+        模型接口的 Key 只保存在这个浏览器里，不会出现在任何接口返回或日志中。
+      </p>
     </div>
   );
 }
 
 /* ============================ 结构件 ============================ */
 
-/**
- * 资料区的入口卡。
- *
- * <p>比一行跳转多两样东西：一行真实数据（meta）和一两条内容预览（lines）。
- * 预览不是摘要式复述，而是**点进去最先会看到的那些**——
- * 这样"要不要进去"这个决定在卡片上就能做。
- *
- * <p>整张卡是一个 <Link>，里面不能再放按钮：
- * 嵌套的可交互元素会被读屏器拆成两个焦点，而且点击行为不一致。
- */
-function HubCard({
+function QuickStat({
   to,
-  Icon,
-  title,
-  meta,
-  lines,
-  cta,
+  label,
+  value,
+  tone = 'normal',
 }: {
   to: string;
-  Icon: ComponentType<IconProps>;
-  title: string;
-  meta: string;
-  lines: { text: ReactNode; tone?: 'alert' | 'clinical' | 'muted' }[];
-  cta?: string;
+  label: string;
+  value: string;
+  tone?: 'normal' | 'alert' | 'clinical';
 }) {
-  const dot = {
-    alert: 'bg-alert-solid',
-    clinical: 'bg-clinical-solid',
-    muted: 'bg-gray-300',
-  };
+  const valueClass =
+    tone === 'alert'
+      ? 'text-alert'
+      : tone === 'clinical'
+        ? 'text-clinical'
+        : 'text-gray-900';
 
   return (
     <Link
       to={to}
-      className="block rounded-2xl border border-gray-200/80 bg-surface p-3.5 shadow-card transition-colors hover:border-brand-200"
+      className="rounded-xl bg-gray-50/80 px-2.5 py-2 text-center transition-colors hover:bg-brand-50/70"
     >
-      <div className="flex items-center gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
-          <Icon size={18} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="text-sm font-semibold text-gray-900">{title}</span>
-            <span className="text-2xs tabular-nums text-gray-400">{meta}</span>
-          </span>
-        </span>
-        <span className="shrink-0 text-2xs font-medium text-brand-700">{cta ?? '查看'}</span>
-        <span className="shrink-0 text-gray-300">
-          <ChevronRightIcon size={15} />
-        </span>
-      </div>
-
-      {lines.length > 0 ? (
-        <ul className="mt-2.5 space-y-1 border-t border-gray-100 pt-2.5">
-          {lines.map((l, i) => (
-            <li
-              key={i}
-              className="flex items-start gap-1.5 text-xs leading-relaxed text-gray-600"
-            >
-              <span
-                aria-hidden="true"
-                className={
-                  'mt-[7px] h-1 w-1 shrink-0 rounded-full ' + dot[l.tone ?? 'muted']
-                }
-              />
-              <span className="min-w-0">{l.text}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <div className={`text-sm font-semibold tabular-nums ${valueClass}`}>{value}</div>
+      <div className="mt-0.5 text-2xs text-gray-500">{label}</div>
     </Link>
   );
 }
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="mt-2 first:mt-0">
+    <section>
       <h2 className="px-1.5 pb-2 text-2xs font-medium tracking-wide text-gray-400">{title}</h2>
       {/* 组内用一条卡片承载多行，行间用 1px 分隔线 —— 比每行一张卡安静得多 */}
       <div className="overflow-hidden rounded-2xl border border-gray-200/80 bg-surface shadow-card">

@@ -1,42 +1,39 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SubPageHeader, resetSubHeaderTabForTest } from './SubPageHeader';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import ChannelTabBar from '../ChannelTabBar';
+import { SubPageHeader } from './SubPageHeader';
 import { Stat } from './Stat';
 import { Clamp, Fold } from './Fold';
 import BookingPage from '../../pages/BookingPage';
 import * as api from '../../lib/api';
-
-beforeEach(() => {
-  resetSubHeaderTabForTest();
-});
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
-describe('SubPageHeader 分段滑块', () => {
-  it('三分页正确标记 aria-current，并在跨页时定位滑块到 0% / 100% / 200%', async () => {
-    const r1 = render(
+describe('ChannelTabBar 分段滑块与 SubPageHeader', () => {
+  it('档案频道四分页正确标记 aria-current 与滑块索引，SubPageHeader 正常渲染标题与副标题', async () => {
+    render(
       <MemoryRouter initialEntries={['/records']}>
-        <SubPageHeader title="病历" />
+        <ChannelTabBar />
+        <SubPageHeader title="跨院病历" subtitle="按时间轴整理" />
       </MemoryRouter>,
     );
-    expect(screen.getByRole('link', { name: '病历' }).getAttribute('aria-current')).toBe('page');
-    expect(r1.container.querySelector('[data-segment-idx="0"]')).not.toBeNull();
-    r1.unmount();
+    expect(screen.getByRole('heading', { name: '跨院病历' })).toBeTruthy();
+    expect(screen.getByText('按时间轴整理')).toBeTruthy();
+    expect(screen.getByRole('link', { name: '跨院病历' }).getAttribute('aria-current')).toBe('page');
+    let pill = document.querySelector('[data-channel-pill="true"]');
+    expect(pill?.getAttribute('data-active-idx')).toBe('0');
 
-    const r2 = render(
-      <MemoryRouter initialEntries={['/summary']}>
-        <SubPageHeader title="摘要" />
-      </MemoryRouter>,
-    );
-    expect(screen.getByRole('link', { name: '摘要' }).getAttribute('aria-current')).toBe('page');
+    fireEvent.click(screen.getByRole('link', { name: '就诊摘要' }));
     await waitFor(() => {
-      const seg = r2.container.querySelector('[data-segment-idx="2"]') as HTMLElement | null;
-      expect(seg).not.toBeNull();
-      expect(seg?.style.transform).toContain('200%');
+      expect(screen.getByRole('link', { name: '就诊摘要' }).getAttribute('aria-current')).toBe(
+        'page',
+      );
+      pill = document.querySelector('[data-channel-pill="true"]');
+      expect(pill?.getAttribute('data-active-idx')).toBe('2');
     });
   });
 });

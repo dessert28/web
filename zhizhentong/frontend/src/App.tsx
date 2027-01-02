@@ -9,9 +9,9 @@
  *   · 健康管家、病历、摘要 是**资料**，是"我去翻一下"才去的。
  * 平铺的结果是顶栏挤到必须横滑，而横滑意味着最后两项等于不存在。
  *
- * 现在只留五个动作级入口，资料全部收进「我的」。
- * 收进去不等于藏起来：首页的英雄区留了六个快捷入口，
- * 高频的那几项仍然一步可达，顶栏只负责"我现在在哪一屏"。
+ * 患者端一级导航改为 5 大频道：首页 / 导诊 / 就医 / 档案 / 我的。
+ * 频道内部的子页切换交由 ChannelTabBar 统一承载，
+ * 「我的」则彻底瘦身回归个人身份、偏好设置、通知与隐私。
  *
  * ============ 顶栏为什么只放图标 ============
  *
@@ -35,6 +35,7 @@ import { UiPrefsProvider, useUiPrefs } from './hooks/ui-prefs';
 import OfflineBanner from './components/OfflineBanner';
 import DemoDataBanner from './components/home/DemoDataBanner';
 import { useJudgeMode } from './hooks/useJudgeMode';
+import ChannelTabBar from './components/ChannelTabBar';
 import PatientTabBar from './components/PatientTabBar';
 import { PATIENT_NAV as NAV, isPatientNavActive as isActive } from './components/patient-nav';
 
@@ -158,7 +159,12 @@ function AppShell() {
   const nextScale = TEXT_SCALE_OPTIONS[(scaleIndex + 1) % TEXT_SCALE_OPTIONS.length] ?? TEXT_SCALE_OPTIONS[0]!;
   const scaleLabel = TEXT_SCALE_OPTIONS[scaleIndex]?.label ?? '标准';
 
-  const wide = pathname === '/' || pathname === '/records' || pathname === '/summary' || pathname === '/health';
+  const wide =
+    pathname === '/' ||
+    pathname === '/records' ||
+    pathname === '/summary' ||
+    pathname === '/health' ||
+    pathname === '/care';
 
   return (
     <div className="flex min-h-dvh flex-col pb-[var(--app-tabbar-h)]">
@@ -322,6 +328,7 @@ function AppShell() {
           (wide ? 'max-w-6xl' : 'max-w-2xl')
         }
       >
+        <ChannelTabBar />
         <Suspense
           fallback={<div className="py-20 text-center text-sm text-gray-400">载入中…</div>}
         >

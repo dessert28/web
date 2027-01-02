@@ -1,18 +1,16 @@
 /* ------------------------------------------------------------------
  * 首页快捷入口
  *
- * ============ 分组保持两列节奏，且第一个是实心的 ============
+ * ============ 分组与频道体系 100% 对齐 ============
  *
- * 导航收到五项之后，"健康管家/病历/摘要/目录/咨询"这些入口需要另一个
- * 落脚点 —— 就是这里。每组都是两列的整数倍，视觉节奏不被打断。
+ * 患者端一级导航已梳理为「首页 / 导诊 / 就医 / 档案 / 我的」。
+ * 首页英雄区这里的快捷入口与三大业务频道严格对应（总计 8 项，2+2+4）：
+ *   · 导诊：AI 导诊 · 在线咨询
+ *   · 就医：医院医生 · 预约挂号
+ *   · 档案：跨院病历 · 健康管家 · 给医生的一页纸 · 随访消息
  *
  * 只有第一项用实心色标：它代表"今天最该做的那件事"。
  * 其余都只做"轻量提示"，真正的重点留给英雄区右下角的主按钮。
- *
- * ============ 图标为什么手写 ============
- *
- * 见 components/ui/icons.tsx 的注释：全站不到 20 个图形，
- * 为它们引一个图标库等于给首屏多加一个请求。
  * ------------------------------------------------------------------ */
 
 import type { ComponentType } from 'react';
@@ -23,9 +21,9 @@ import {
   ChevronRightIcon,
   GuideIcon,
   HeartIcon,
-  PinIcon,
-  ReportIcon,
+  RecordsIcon,
   SheetIcon,
+  UserIcon,
   type IconProps,
 } from '../ui/icons';
 
@@ -37,32 +35,28 @@ interface QuickItem {
   primary?: boolean;
 }
 
-/*
- * 按「AI / 去医院 / 长期管理」分组，AI 导诊用暖赭点睛，其余为线框入口。
- * 一个屏幕只保留英雄区底部那颗实心主按钮，这里不再抢焦点。
- */
 const GROUPS: Array<{ title: string; items: QuickItem[] }> = [
   {
-    title: 'AI',
+    title: '导诊',
     items: [
       { to: '/chat', label: 'AI 导诊', Icon: ChatIcon, primary: true },
-      { to: '/records', label: '上传病历', Icon: ReportIcon },
+      { to: '/consult', label: '在线咨询', Icon: UserIcon },
     ],
   },
   {
-    title: '去医院',
+    title: '就医',
     items: [
-      { to: '/directory', label: '医院目录', Icon: GuideIcon },
+      { to: '/directory', label: '医院医生', Icon: GuideIcon },
       { to: '/booking', label: '预约挂号', Icon: CalendarCheckIcon },
-      { to: '/visit', label: '到院导航', Icon: PinIcon },
-      { to: '/consult', label: '在线咨询', Icon: ChatIcon },
     ],
   },
   {
-    title: '长期管理',
+    title: '档案',
     items: [
+      { to: '/records', label: '跨院病历', Icon: RecordsIcon },
       { to: '/health', label: '健康管家', Icon: HeartIcon },
       { to: '/summary', label: '给医生的一页纸', Icon: SheetIcon },
+      { to: '/care', label: '随访消息', Icon: ChatIcon },
     ],
   },
 ];
