@@ -23,6 +23,8 @@
  * 而规则模式本身是可用的。真正的失败提示放在设置页的「测试连接」里。
  * ------------------------------------------------------------------ */
 
+import { apiUrl } from './server-url';
+
 const STORAGE_KEY = 'zhidao:llm-config';
 
 interface SavedConfig {
@@ -56,7 +58,7 @@ export async function replaySavedLlmConfig(): Promise<boolean> {
   }
 
   try {
-    const r = await fetch('/api/llm-config', {
+    const r = await fetch(apiUrl('/api/llm-config'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(cfg),

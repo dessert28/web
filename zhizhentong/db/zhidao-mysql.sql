@@ -293,6 +293,7 @@ CREATE TABLE `doctor_brief_token` (
   `expires_at` timestamp NOT NULL,
   `used_at` timestamp NULL DEFAULT NULL,
   `revoked` tinyint(1) NOT NULL DEFAULT '0',
+  `revoked_at` timestamp NULL DEFAULT NULL,
   `viewer_ip` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `deleted` tinyint(1) NOT NULL DEFAULT '0',
@@ -304,7 +305,7 @@ CREATE TABLE `doctor_brief_token` (
 
 LOCK TABLES `doctor_brief_token` WRITE;
 /*!40000 ALTER TABLE `doctor_brief_token` DISABLE KEYS */;
-INSERT INTO `doctor_brief_token` VALUES (1701,1,NULL,2105,'127.0.0.1','5259ada6b946a014a2d7f17019b3ccde97359df97dc981e5c0f91ab7a667ae21','2027-12-31 15:59:59',NULL,0,NULL,'2026-12-26 01:03:09',0);
+INSERT INTO `doctor_brief_token` VALUES (1701,1,NULL,2105,'127.0.0.1','5259ada6b946a014a2d7f17019b3ccde97359df97dc981e5c0f91ab7a667ae21','2027-12-31 15:59:59',NULL,0,NULL,NULL,'2026-12-26 01:03:09',0);
 /*!40000 ALTER TABLE `doctor_brief_token` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `doctor_schedule`;

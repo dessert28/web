@@ -23,7 +23,7 @@ export default function LegalPage() {
 
   return (
     <div className="page-bg min-h-dvh">
-      <div className="mx-auto w-full max-w-md px-5 py-8">
+      <div className="mx-auto w-full max-w-md px-5 pt-[max(2rem,env(safe-area-inset-top,0px))] pb-[max(2rem,env(safe-area-inset-bottom,0px))]">
         <div className="mb-6 flex items-center gap-2">
           <Logo size={32} title="智诊通标识" />
           <span className="text-sm font-semibold tracking-wide text-gray-900">智诊通</span>

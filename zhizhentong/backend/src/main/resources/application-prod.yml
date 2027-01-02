@@ -45,6 +45,21 @@ spring:
     console:
       enabled: false
 
+zhidao:
+  jwt:
+    # 生产环境强制由环境变量注入，不提供默认兜底值（缺失时启动即失败）
+    secret: ${ZHIDAO_JWT_SECRET}
+
+# 生产环境关闭接口文档（pom 引入了 knife4j/springdoc）
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+knife4j:
+  enable: false
+
 logging:
   level:
     # 生产日志只留必要的：INFO 级别以上，且不打印 SQL

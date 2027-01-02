@@ -333,6 +333,7 @@ CREATE TABLE doctor_brief_token (
   expires_at TIMESTAMP   NOT NULL,
   used_at    TIMESTAMP   NULL,
   revoked    TINYINT(1)  NOT NULL DEFAULT 0,
+  revoked_at TIMESTAMP   NULL,
   viewer_ip  VARCHAR(64),
   created_at TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
   deleted    TINYINT(1)  NOT NULL DEFAULT 0,

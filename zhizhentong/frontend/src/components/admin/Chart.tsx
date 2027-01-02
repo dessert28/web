@@ -32,9 +32,11 @@ export interface ChartProps {
   /** 容器高度（px），默认 220 —— 大约是一张卡片 + 一行说明的高度 */
   height?: number;
   className?: string;
+  /** 供屏幕阅读器朗读的图表说明；纯装饰图可省略 */
+  ariaLabel?: string;
 }
 
-export function Chart({ option, height = 220, className }: ChartProps) {
+export function Chart({ option, height = 220, className, ariaLabel }: ChartProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   /*
    * 实例放在 ref 里而不是 effect 内的局部变量：
@@ -86,7 +88,15 @@ export function Chart({ option, height = 220, className }: ChartProps) {
     chart.setOption(option, true);
   }, [option]);
 
-  return <div ref={hostRef} style={{ height }} className={className} />;
+  return (
+    <div
+      ref={hostRef}
+      style={{ height }}
+      className={className}
+      role="img"
+      aria-label={ariaLabel}
+    />
+  );
 }
 
 export default Chart;

@@ -294,6 +294,29 @@ class ChatOrchestratorTest {
     }
 
     @Test
+    @DisplayName("混合越界诉求：先下发 mixedLead 过渡正文，再下发 caveat 警示")
+    void mixedBoundaryEmitsLeadBeforeCaveat() {
+        ChatOrchestrator.TurnResult out = orchestrator.run(req("我头疼三天了，建议吃点布洛芬吗？"));
+
+        int lead = -1;
+        int caveat = -1;
+        for (int i = 0; i < out.events().size(); i++) {
+            AgentEvent e = out.events().get(i);
+            if ("token".equals(e.getType()) && e.getText() != null
+                    && e.getText().contains("我不能为您提供用药指导") && lead < 0) {
+                lead = i;
+            }
+            if ("caveat".equals(e.getType())) {
+                caveat = i;
+                break;
+            }
+        }
+        assertTrue(lead >= 0, "mixed 分支应先下发正面拒答过渡正文");
+        assertTrue(caveat >= 0, "mixed 分支仍应下发合规边界警示");
+        assertTrue(lead < caveat, "过渡正文必须排在边界警示之前");
+    }
+
+    @Test
     @DisplayName("用户在评价系统时先认下来，不要继续分诊")
     void systemMetaIsAcknowledged() {
         ChatRequest r = req("你怎么只说一句话");

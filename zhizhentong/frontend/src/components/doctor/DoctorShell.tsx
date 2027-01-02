@@ -4,9 +4,9 @@
  * ============ 侧栏为什么保留 ============
  *
  * 原版只有一项功能，侧栏却仍要挂一条孤零零的入口。重做后侧栏
- * 按"医生真正会做的事"分成三块：查患者、看预留能力、读工作边界。
- * 后两项不是凑数 —— 后端 /api/doctor/brief/{token} 有明确的 501
- * 契约，"只读 + 全院检索"的边界也需要在界面上讲清楚。
+ * 按"医生真正会做的事"分成三块：查患者、看预问诊摘要、读工作边界。
+ * 后端 /api/doctor/brief/** 已实现一次性脱敏预问诊摘要分享，
+ * "只读 + 全院检索"的边界也需要在界面上讲清楚。
  *
  * ============ 品牌区的语义 ============
  *
@@ -27,7 +27,7 @@ import { buttonClass } from '../ui/Button';
 import { currentRole, logout, roleLabel } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import Logo from '../ui/Logo';
-import { HeartIcon, RecordsIcon, LockIcon, ChatIcon } from '../ui/icons';
+import { ChatIcon, HeartIcon, LockIcon, LogoutIcon, RecordsIcon } from '../ui/icons';
 
 const NAV = [
   { to: '/doctor', label: '患者工作台', icon: <HeartIcon size={16} />, exact: true },
@@ -52,10 +52,6 @@ export function DoctorShell({ title, subtitle, action, children }: DoctorShellPr
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const role = currentRole();
-  const handleLogout = () => {
-    logout();
-    navigate('/login', { replace: true });
-  };
 
   if (role !== 'DOCTOR' && role !== 'ADMIN') {
     return (
@@ -82,6 +78,11 @@ export function DoctorShell({ title, subtitle, action, children }: DoctorShellPr
 
   const currentLabel =
     NAV.find((n) => isActive(pathname, n.to, n.exact))?.label ?? title;
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login', { replace: true });
+  };
 
   return (
     <div className="flex min-h-dvh bg-gray-50/70">
@@ -121,14 +122,15 @@ export function DoctorShell({ title, subtitle, action, children }: DoctorShellPr
 
         <div className="mt-3 space-y-2 border-t border-gray-100 pt-3">
           <div className="rounded-xl bg-gray-50/80 px-3 py-2.5 text-2xs leading-relaxed text-gray-500">
-            <div className="font-medium text-gray-600">辅助工作视图</div>
-            <div className="mt-0.5">患者授权范围内查看与补录；AI 结果仅作参考</div>
+            <div className="font-medium text-gray-600">医生工作台</div>
+            <div className="mt-0.5">接诊记录由医生填写；AI 辅助结果仅作参考，不替代医生判断</div>
           </div>
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full rounded-lg border border-gray-200 px-3 py-2 text-xs font-medium text-gray-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-gray-200 bg-surface px-3 py-2 text-xs font-medium text-gray-600 transition-[transform,background-color,border-color,color] duration-150 ease-spring hover:border-red-200 hover:bg-red-50 hover:text-red-700 active:scale-[0.98]"
           >
+            <LogoutIcon size={14} />
             退出登录
           </button>
         </div>
@@ -145,9 +147,10 @@ export function DoctorShell({ title, subtitle, action, children }: DoctorShellPr
             <button
               type="button"
               onClick={handleLogout}
-              className="ml-auto rounded-lg border border-gray-200 px-2.5 py-1 text-xs text-gray-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-surface px-2.5 py-1 text-2xs font-medium text-gray-600 transition-[transform,background-color,border-color,color] duration-150 ease-spring hover:border-red-200 hover:bg-red-50 hover:text-red-700 active:scale-[0.97]"
             >
-              退出
+              <LogoutIcon size={12} />
+              退出登录
             </button>
           </div>
           <nav
@@ -192,7 +195,7 @@ export function DoctorShell({ title, subtitle, action, children }: DoctorShellPr
 
             {/* 临床边界放在视线上方，不埋在侧栏底部或页尾 */}
             <div className="mb-4 rounded-lg border border-clinical-line bg-clinical-soft px-3 py-2 text-xs leading-relaxed text-clinical">
-              辅助工作视图 · 资料限于患者授权范围 · AI 辅助诊断仅作参考，不构成诊断或处方
+              患者资料限于授权范围 · 接诊记录由医生本人填写 · AI 辅助结果仅作参考
             </div>
 
             <header className="mb-4 md:mb-5">

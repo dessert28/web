@@ -15,6 +15,7 @@ import com.zhidao.mapper.BookingOrderMapper;
 import com.zhidao.mapper.ChatMessageMapper;
 import com.zhidao.mapper.DoctorBriefTokenMapper;
 import com.zhidao.mapper.ReminderTaskMapper;
+import com.zhidao.vo.BriefShareItem;
 import com.zhidao.vo.BriefTokenItem;
 import com.zhidao.vo.BriefTokenView;
 import com.zhidao.vo.DoctorBriefView;
@@ -111,7 +112,7 @@ public class DoctorBriefService {
         tokenMapper.insert(entity);
 
         log.info("签发医生端预问诊分享令牌 userId={} tokenId={} expiresAt={}", userId, entity.getId(), expiresAt);
-        return new BriefTokenView(rawToken, expiresAt, "/doctor/brief?token=" + rawToken);
+        return new BriefTokenView(entity.getId(), rawToken, expiresAt, "/doctor/brief?token=" + rawToken);
     }
 
     /** 当前成员的有效（未使用/未撤销/未过期）分享令牌列表。 */
@@ -132,6 +133,28 @@ public class DoctorBriefService {
                 .toList();
     }
 
+    /** 当前成员的全部分享记录（含已使用/已撤销/已过期），患者端兼容管理列表。 */
+    public List<BriefShareItem> listShares(long userId) {
+        Long memberId = memberService.resolveCurrent(userId);
+        LocalDateTime now = LocalDateTime.now();
+        return tokenMapper.selectList(new LambdaQueryWrapper<DoctorBriefToken>()
+                        .eq(DoctorBriefToken::getUserId, userId)
+                        .isNull(memberId == null, DoctorBriefToken::getMemberId)
+                        .eq(memberId != null, DoctorBriefToken::getMemberId, memberId)
+                        .orderByDesc(DoctorBriefToken::getCreatedAt)
+                        .orderByDesc(DoctorBriefToken::getId))
+                .stream()
+                .map(t -> new BriefShareItem(
+                        t.getId(),
+                        t.getBookingId(),
+                        t.getExpiresAt(),
+                        t.getUsedAt(),
+                        t.getRevokedAt(),
+                        t.getCreatedAt(),
+                        stableStatusOf(t, now)))
+                .toList();
+    }
+
     /** 撤销当前成员的一条分享令牌。 */
     public void revokeToken(long userId, long id) {
         DoctorBriefToken row = tokenMapper.selectById(id);
@@ -142,8 +165,22 @@ public class DoctorBriefService {
         }
         if (row.getRevoked() == null || row.getRevoked() == 0) {
             row.setRevoked(1);
+            row.setRevokedAt(LocalDateTime.now());
             tokenMapper.updateById(row);
         }
+    }
+
+    private static String stableStatusOf(DoctorBriefToken t, LocalDateTime now) {
+        if (t.getUsedAt() != null) {
+            return "USED";
+        }
+        if ((t.getRevoked() != null && t.getRevoked() != 0) || t.getRevokedAt() != null) {
+            return "REVOKED";
+        }
+        if (t.getExpiresAt() == null || !t.getExpiresAt().isAfter(now)) {
+            return "EXPIRED";
+        }
+        return "ACTIVE";
     }
 
     /**

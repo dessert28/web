@@ -21,6 +21,7 @@ import {
 import { Button } from '../components/ui/Button';
 import { Callout } from '../components/ui/Callout';
 import { Card } from '../components/ui/Card';
+import { PageHeader } from '../components/ui/PageHeader';
 import { SectionTitle } from '../components/ui/SectionTitle';
 
 function formatTime(iso: string | null | undefined): string {
@@ -226,13 +227,12 @@ export default function PatientConsultPage() {
   const detailOpen = selectedId != null;
 
   return (
-    <div className="space-y-4">
-      <header>
-        <h1 className="text-xl font-semibold tracking-tight text-gray-900">在线咨询</h1>
-        <p className="mt-1.5 text-sm leading-relaxed text-gray-500">
-          选择医生发起咨询，查看双方消息记录。医生回复仅作参考，如症状加重请及时到院就诊。
-        </p>
-      </header>
+    <div className="space-y-4 pb-4">
+      <PageHeader
+        eyebrow="我的"
+        title="在线咨询"
+        subtitle="选择医生发起咨询，查看双方消息记录。医生回复仅作参考，如症状加重请及时到院就诊。"
+      />
 
       <Card>
         <SectionTitle>发起新咨询</SectionTitle>

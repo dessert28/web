@@ -48,6 +48,7 @@ const MODEL_PLACEHOLDER: Record<PiiType, string> = {
   email: '［邮箱已遮蔽］',
   bank_card: '［银行卡已遮蔽］',
   medical_record_no: '［病历号已遮蔽］',
+  name: '［姓名已遮蔽］',
 };
 
 function overlaps(a: { start: number; end: number }, b: { start: number; end: number }): boolean {

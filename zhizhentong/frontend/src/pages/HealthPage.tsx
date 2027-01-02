@@ -19,7 +19,7 @@
  *   · 我们看不到患者本人，也看不到完整病史
  * ------------------------------------------------------------------ */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   checkMedication,
@@ -376,10 +376,10 @@ export default function HealthPage() {
 /* ============================ 一句话总结 ============================ */
 
 const HEADLINE_TONE = {
-  alert: 'border-alert-line bg-alert-soft',
-  clinical: 'border-clinical-line bg-clinical-soft',
-  done: 'border-done-line bg-done-soft',
-  neutral: 'border-gray-200 bg-surface',
+  alert: { card: 'border-gray-200 border-l-4 border-l-alert bg-surface', label: 'text-alert' },
+  clinical: { card: 'border-gray-200 border-l-4 border-l-clinical bg-surface', label: 'text-clinical' },
+  done: { card: 'border-gray-200 border-l-4 border-l-done bg-surface', label: 'text-done' },
+  neutral: { card: 'border-gray-200 border-l-4 border-l-gray-300 bg-surface', label: 'text-gray-500' },
 } as const;
 
 function HeadlineCard({
@@ -391,9 +391,10 @@ function HeadlineCard({
   label: string;
   text: string;
 }) {
+  const meta = HEADLINE_TONE[tone];
   return (
-    <div className={`rounded-2xl border p-4 shadow-card ${HEADLINE_TONE[tone]}`}>
-      <div className="text-2xs font-medium tracking-wide text-gray-500">{label}</div>
+    <div className={`rounded-2xl border p-4 shadow-card ${meta.card}`}>
+      <div className={`text-2xs font-medium tracking-wide ${meta.label}`}>{label}</div>
       <p className="mt-1 text-sm leading-relaxed text-gray-900">{text}</p>
     </div>
   );
@@ -601,7 +602,7 @@ function MedicationSection({
                     {m.visitDate || ''}
                   </span>
                 ) : (
-                  <span className="ml-auto rounded bg-amber-600 px-1.5 py-0.5 text-xs text-white">
+                  <span className="ml-auto rounded bg-alert-solid px-1.5 py-0.5 text-xs text-white">
                     用法未记录
                   </span>
                 )}
@@ -640,24 +641,6 @@ function MedicationSection({
   );
 }
 
-/* ============================ 就诊准备 ============================ */
-
-const PREP_META: Record<PrepItem['level'], { label: string; dot: string; box: string }> = {
-  must: { label: '必须', dot: 'bg-red-500', box: 'border-gray-200 bg-surface' },
-  ask: { label: '要问医生', dot: 'bg-amber-500', box: 'border-amber-200 bg-amber-50/50' },
-  should: { label: '建议', dot: 'bg-gray-400', box: 'border-gray-200 bg-surface' },
-};
-
-/**
- * 下次就诊前准备。
- *
- * <p>七条全铺开是整屏，把底下的「这些判断的依据」和"再问一句"全推走。
- * 但这里是**唯一会漏掉就白跑一趟**的区块（空腹、带旧片、停药），
- * 所以按级别分开处理：`must` 一条都不折，其余折起并写明条数。
- *
- * <p>一条 must 都没有时（比如常规复查），固定露前两条 ——
- * 收起后一条不剩会让人以为这块是空的。
- */
 /* ============================ 用药/过敏核对 ============================ */
 
 function MedicationCheckCard({
@@ -668,7 +651,7 @@ function MedicationCheckCard({
   medications: string[];
 }) {
   const [candidate, setCandidate] = useState('');
-  const [result, setResult] = useState<(MedicationCheckResult & { ok: boolean }) | null>(null);
+  const [result, setResult] = useState<MedicationCheckResult | null>(null);
   const [loading, setLoading] = useState(false);
 
   async function run() {
@@ -679,19 +662,7 @@ function MedicationCheckCard({
       candidate: candidate.trim() || undefined,
     });
     setLoading(false);
-    if (r.ok) {
-      setResult({ ok: true, ...r.data });
-    } else {
-      setResult({
-        ok: false,
-        warnings: [],
-        disclaimer:
-          r.failure.kind === 'error'
-            ? r.failure.message
-            : '核对服务暂不可用，请稍后重试或直接咨询医生/药师。',
-        sources: [],
-      });
-    }
+    setResult(r);
   }
 
   return (
@@ -705,7 +676,6 @@ function MedicationCheckCard({
           value={candidate}
           onChange={(e) => setCandidate(e.target.value)}
           placeholder="例如 阿莫西林 / 布洛芬"
-          aria-label="待核对的药名"
           className="h-10 min-w-0 flex-1 rounded-lg border border-gray-200 bg-surface px-2.5 text-xs text-gray-800 outline-none focus:border-brand-700"
         />
         <button
@@ -731,10 +701,7 @@ function MedicationCheckCard({
             </p>
           ) : (
             result.warnings.map((w, i) => (
-              <div
-                key={`${w.code}-${i}`}
-                className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900"
-              >
+              <div key={`${w.code}-${i}`} className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
                 <div className="font-medium">{w.title}</div>
                 <div className="mt-0.5 leading-relaxed">{w.detail}</div>
               </div>
@@ -824,10 +791,9 @@ function MedicationPlanSection() {
       endDate: endDate || null,
       enabled: true,
     };
-    const r =
-      editingId == null
-        ? await createMedicationPlan(payload)
-        : await updateMedicationPlan(editingId, payload);
+    const r = editingId == null
+      ? await createMedicationPlan(payload)
+      : await updateMedicationPlan(editingId, payload);
     setSaving(false);
     if (!r.ok) {
       setMsg('message' in r.failure ? r.failure.message : '保存失败，请稍后重试。');
@@ -1160,6 +1126,24 @@ function SelfMetricSection({
   );
 }
 
+/* ============================ 就诊准备 ============================ */
+
+const PREP_META: Record<PrepItem['level'], { label: string; dot: string; box: string }> = {
+  must: { label: '必须', dot: 'bg-red-500', box: 'border-gray-200 bg-surface' },
+  ask: { label: '要问医生', dot: 'bg-amber-500', box: 'border-amber-200 bg-amber-50/50' },
+  should: { label: '建议', dot: 'bg-gray-400', box: 'border-gray-200 bg-surface' },
+};
+
+/**
+ * 下次就诊前准备。
+ *
+ * <p>七条全铺开是整屏，把底下的「这些判断的依据」和"再问一句"全推走。
+ * 但这里是**唯一会漏掉就白跑一趟**的区块（空腹、带旧片、停药），
+ * 所以按级别分开处理：`must` 一条都不折，其余折起并写明条数。
+ *
+ * <p>一条 must 都没有时（比如常规复查），固定露前两条 ——
+ * 收起后一条不剩会让人以为这块是空的。
+ */
 function PrepSection({ items, department }: { items: PrepItem[]; department: string }) {
   const [open, setOpen] = useState(false);
   if (items.length === 0) return null;
@@ -1263,7 +1247,7 @@ function TrendSection({ trends, recordCount }: { trends: MarkerTrend[]; recordCo
 
   return (
     <section>
-      <SectionTitle count={`${trends.length} 项 · 来自 ${recordCount} 份病历`}>
+      <SectionTitle count={`${trends.length} 项 · 来自 ${recordCount} 份/条记录`}>
         我的指标
       </SectionTitle>
 
@@ -1279,13 +1263,43 @@ function TrendSection({ trends, recordCount }: { trends: MarkerTrend[]; recordCo
 }
 
 function TrendCard({ trend }: { trend: MarkerTrend }) {
+  const gradId = `spark-area-${useId().replace(/:/g, '')}`;
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
   const last = trend.points[trend.points.length - 1]!;
   const abnormal = last.level !== 'normal';
+  /* 只画最近 5 次：更早的数据交给病历和趋势文字，不再挤进一条小折线 */
+  const recent = trend.points.slice(-5);
+  const values = recent.map((p) => p.value);
+  const max = Math.max(...values);
+  const min = Math.min(...values);
+  const span = max - min || 1;
+  const W = 136;
+  const H = 42;
+  const PAD = 5;
+  const coords = recent.map((p, i) => ({
+    ...p,
+    x: PAD + (i * (W - PAD * 2)) / Math.max(recent.length - 1, 1),
+    y: PAD + (1 - (p.value - min) / span) * (H - PAD * 2),
+  }));
+  const linePath = coords
+    .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+    .join(' ');
+  const firstCoord = coords[0];
+  const lastCoord = coords[coords.length - 1];
+  const areaPath =
+    firstCoord && lastCoord
+      ? `${linePath} L ${lastCoord.x.toFixed(1)} ${(H - 1).toFixed(1)} L ${firstCoord.x.toFixed(1)} ${(H - 1).toFixed(1)} Z`
+      : '';
+  const summary = `最近 ${recent.length} 次：${recent
+    .map((p) => `${p.date.slice(5, 10)} ${p.value}${trend.unit}`)
+    .join('，')}`;
+  const hovered = hoverIdx !== null ? coords[hoverIdx] ?? null : null;
 
   return (
     <div
-      className={`rounded-xl border p-3 ${
-        abnormal ? 'border-amber-300 bg-amber-50/60' : 'border-gray-200 bg-surface'
+      className={`rounded-2xl border p-3.5 shadow-apple transition-all duration-200 ease-apple hover:-translate-y-0.5 ${
+        abnormal ? 'border-amber-300 bg-amber-50/60' : 'border-gray-200/80 bg-surface'
       }`}
     >
       <div className="flex items-baseline gap-2">
@@ -1299,11 +1313,11 @@ function TrendCard({ trend }: { trend: MarkerTrend }) {
         </span>
         <span className="text-xs text-gray-500">{trend.unit}</span>
         {abnormal ? (
-          <span className="ml-auto rounded bg-amber-600 px-1.5 py-0.5 text-xs text-white">
+          <span className="ml-auto rounded-full bg-alert-solid px-2 py-0.5 text-xs text-white">
             {last.level === 'high' ? '偏高' : '偏低'}
           </span>
         ) : (
-          <span className="ml-auto rounded bg-green-100 px-1.5 py-0.5 text-xs text-green-700">
+          <span className="ml-auto rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700">
             参考范围内
           </span>
         )}
@@ -1311,27 +1325,110 @@ function TrendCard({ trend }: { trend: MarkerTrend }) {
 
       <p className="mt-1 text-xs leading-relaxed text-gray-600">{trend.trendText}</p>
 
-      {/* 少量数据点时画出简单的走势：三个以上的点才有意义 */}
-      {trend.points.length >= 2 ? (
-        <div className="mt-2 flex items-end gap-1.5">
-          {trend.points.map((p) => {
-            const max = Math.max(...trend.points.map((x) => x.value));
-            const min = Math.min(...trend.points.map((x) => x.value));
-            const span = max - min || 1;
-            const h = 8 + ((p.value - min) / span) * 24;
-            return (
-              <div key={p.date} className="flex flex-col items-center gap-0.5">
-                <div
-                  className={`w-2 rounded-sm ${
-                    p.level === 'normal' ? 'bg-gray-300' : 'bg-amber-500'
-                  }`}
-                  style={{ height: `${h}px` }}
-                  title={`${p.date}: ${p.value}`}
+      {/* 动态折线 + 柔和渐变面积 + 最新点微呼吸 + 悬停数值高亮 */}
+      {recent.length >= 2 ? (
+        <div className="mt-2.5 flex items-center gap-3">
+          <svg
+            role="img"
+            aria-label={`${trend.name}${summary}`}
+            viewBox={`0 0 ${W} ${H}`}
+            className="h-11 w-[136px] shrink-0 overflow-visible text-brand-700"
+            onMouseLeave={() => setHoverIdx(null)}
+          >
+            <title>{`${trend.name}${summary}`}</title>
+            <defs>
+              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                <stop
+                  offset="0%"
+                  stopColor={abnormal ? 'rgb(var(--alert-solid))' : 'rgb(var(--brand-500))'}
+                  stopOpacity="0.26"
                 />
-                <span className="text-3xs text-gray-400">{p.date.slice(5, 7)}月</span>
+                <stop
+                  offset="100%"
+                  stopColor={abnormal ? 'rgb(var(--alert-solid))' : 'rgb(var(--brand-500))'}
+                  stopOpacity="0"
+                />
+              </linearGradient>
+            </defs>
+            {areaPath ? (
+              <path d={areaPath} fill={`url(#${gradId})`} className="sparkline-area" />
+            ) : null}
+            <path
+              d={linePath}
+              pathLength={100}
+              fill="none"
+              stroke={abnormal ? 'rgb(var(--alert-solid))' : 'currentColor'}
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="sparkline-draw"
+            />
+            {coords.map((c, i) => {
+              const isLast = i === coords.length - 1;
+              const isHover = hoverIdx === i;
+              return (
+                <g
+                  key={`${c.date}-${i}`}
+                  onMouseEnter={() => setHoverIdx(i)}
+                  onFocus={() => setHoverIdx(i)}
+                  onBlur={() => setHoverIdx(null)}
+                >
+                  {isLast ? (
+                    <circle
+                      cx={c.x}
+                      cy={c.y}
+                      r="5.5"
+                      style={{ transformBox: 'fill-box', transformOrigin: 'center' }}
+                      className={
+                        'pointer-events-none animate-ping opacity-35 motion-reduce:hidden ' +
+                        (c.level === 'normal' ? 'fill-brand-500' : 'fill-alert-solid')
+                      }
+                    />
+                  ) : null}
+                  {/* 扩大悬停热区，鼠标无需精准戳中小点 */}
+                  <circle cx={c.x} cy={c.y} r="7" fill="transparent" className="cursor-pointer" />
+                  <circle
+                    cx={c.x}
+                    cy={c.y}
+                    r={isHover ? '4' : isLast ? '3.2' : '2.4'}
+                    className={
+                      'transition-[r] duration-150 ' +
+                      (c.level === 'normal' ? 'fill-brand-700' : 'fill-alert-solid')
+                    }
+                  >
+                    <title>{`${c.date}: ${c.value}${trend.unit}`}</title>
+                  </circle>
+                </g>
+              );
+            })}
+          </svg>
+          <div className="min-w-0 text-3xs text-gray-500">
+            {hovered ? (
+              <div className="animate-fade-in">
+                <div className="font-semibold tabular-nums text-gray-900">
+                  {hovered.value}
+                  {trend.unit}
+                </div>
+                <div className="tabular-nums text-gray-500">{hovered.date.slice(5, 10)}</div>
               </div>
-            );
-          })}
+            ) : (
+              <>
+                <div>最近 {recent.length} 次</div>
+                <div className="tabular-nums">
+                  {recent[0]!.date.slice(5, 10)} – {recent[recent.length - 1]!.date.slice(5, 10)}
+                </div>
+              </>
+            )}
+          </div>
+          <ul className="sr-only">
+            {recent.map((p, i) => (
+              <li key={`${p.date}-${i}`}>
+                {p.date}：{p.value}
+                {trend.unit}
+                {p.level === 'normal' ? '，参考范围内' : p.level === 'high' ? '，偏高' : '，偏低'}
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
     </div>

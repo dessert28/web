@@ -37,15 +37,31 @@ const ACTION_LABEL: Record<string, { text: string; tone: 'view' | 'warn' | 'ok' 
   VIEW_REPORT_LIST: { text: '查看了你的报告列表', tone: 'view' },
   ARCHIVED: { text: '已存入该院病案', tone: 'ok' },
   DENIED: { text: '尝试调阅但被拒绝', tone: 'warn' },
-  DOCTOR_VIEW: { text: '医生在你的接诊窗口内查阅了病历', tone: 'view' },
-  DOCTOR_DENIED: { text: '医生尝试查阅但不在 30 天接诊窗口内，已拒绝', tone: 'warn' },
-  DOCTOR_COMPLETE: { text: '医生标记本次就诊已完成', tone: 'ok' },
-  DOCTOR_NOTE: { text: '医生写入了接诊记录', tone: 'ok' },
-  BRIEF_VIEW_OK: { text: '医生通过一次性分享码查看了就诊摘要', tone: 'view' },
-  BRIEF_VIEW_EXPIRED: { text: '一次性分享码已过期或被撤销', tone: 'warn' },
-  BRIEF_VIEW_REPLAY: { text: '一次性分享码被重复使用，已拒绝', tone: 'warn' },
-  BRIEF_VIEW_INVALID: { text: '无效分享码的访问尝试', tone: 'warn' },
+  DOCTOR_VIEW: { text: '接诊医生查阅了你的健康档案', tone: 'view' },
+  DOCTOR_DENIED: { text: '非接诊医生尝试查阅被拦截', tone: 'warn' },
+  DOCTOR_COMPLETE: { text: '接诊医生完成了本次就诊', tone: 'ok' },
+  DOCTOR_NOTE: { text: '接诊医生写入了接诊记录', tone: 'ok' },
+  BRIEF_VIEW_OK: { text: '医生通过一次性摘要链接查看', tone: 'ok' },
+  BRIEF_VIEW_REPLAY: { text: '一次性摘要链接被重复访问（已拦截）', tone: 'warn' },
+  BRIEF_VIEW_EXPIRED: { text: '已过期或已撤销的摘要链接被访问', tone: 'warn' },
+  BRIEF_VIEW_INVALID: { text: '无效摘要链接访问尝试', tone: 'warn' },
 };
+
+const SOURCE_LABEL: Record<string, string> = {
+  BRIEF: '一次性摘要链接',
+  WORKBENCH: '医生工作台',
+  ADMIN: '系统管理员',
+};
+
+/** 审计来源代码 → 展示名称 */
+export function auditSourceLabel(hospitalCode: string): string {
+  return SOURCE_LABEL[hospitalCode] ?? hospitalName(hospitalCode);
+}
+
+/** 审计动作代码 → 文案与色调 */
+export function formatAuditAction(action: string): { text: string; tone: 'view' | 'warn' | 'ok' } {
+  return ACTION_LABEL[action] ?? { text: action, tone: 'view' };
+}
 
 export function PrivacySection() {
   const [logs, setLogs] = useState<AccessLogItem[] | null>(null);
@@ -143,7 +159,7 @@ export function PrivacySection() {
             ? '正在读取访问记录…'
             : latest === null
               ? '还没有医院调阅过你的数据。'
-              : `共 ${logs!.length} 次调阅，最近一次：${hospitalName(latest.hospitalCode)}${
+              : `共 ${logs!.length} 次调阅，最近一次：${auditSourceLabel(latest.hospitalCode)}${
                   latest.createdAt ? ` · ${latest.createdAt.slice(0, 10)}` : ''
                 }。`}
           <span className="text-gray-400"> 点「展开」可关闭自动授权或生成就诊匹配码。</span>
@@ -268,7 +284,7 @@ export function PrivacySection() {
         ) : (
           <ul className="space-y-1.5">
             {logs.map((l) => {
-              const meta = ACTION_LABEL[l.action] ?? { text: l.action, tone: 'view' as const };
+              const meta = formatAuditAction(l.action);
               const dot =
                 meta.tone === 'ok'
                   ? 'bg-green-500'
@@ -284,7 +300,7 @@ export function PrivacySection() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2">
                       <span className="text-xs font-medium text-gray-900">
-                        {hospitalName(l.hospitalCode)}
+                        {auditSourceLabel(l.hospitalCode)}
                       </span>
                       <span className="text-xs text-gray-600">{meta.text}</span>
                       {l.itemCount > 0 ? (

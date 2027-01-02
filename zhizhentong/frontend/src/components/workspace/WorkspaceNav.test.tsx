@@ -11,11 +11,12 @@
  * 点"医生工作台"那几个字却被送去患者端首页。
  * ------------------------------------------------------------------ */
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AdminShell } from '../admin/AdminShell';
 import { DoctorShell } from '../doctor/DoctorShell';
+import { currentToken, isSignedOut } from '../../lib/api';
 
 const ROLE_KEY = 'zhidao:role';
 
@@ -97,32 +98,18 @@ describe('工作台不含患者端入口', () => {
 });
 
 describe('导航项齐全', () => {
-  it('医生端侧栏功能都在', () => {
+  it('医生端侧栏三项都在', () => {
     renderShell('DOCTOR', '/doctor', 'doctor');
 
-    for (const label of ['患者工作台', '在线咨询', '预问诊摘要', '工作边界']) {
+    for (const label of ['患者工作台', '预问诊摘要', '工作边界']) {
       expect(screen.getAllByRole('link', { name: label }).length).toBeGreaterThan(0);
     }
   });
 
-  it('管理端模块都在，且当前项标记 aria-current', () => {
+  it('管理端五个模块都在，且当前项标记 aria-current', () => {
     renderShell('ADMIN', '/admin/users', 'admin');
 
-    for (const label of [
-      '概览',
-      '用户',
-      '角色与权限',
-      '院区与地点',
-      '科室管理',
-      '医生与排班',
-      '公告',
-      '导诊服务管理',
-      '导诊规则配置',
-      '周报管理',
-      '院内资源',
-      '聊天室',
-      '药品与统计',
-    ]) {
+    for (const label of ['概览', '用户', '院区与科室', '公告', '导诊知识库']) {
       expect(screen.getAllByRole('link', { name: label }).length).toBeGreaterThan(0);
     }
     const current = screen.getAllByRole('link', { name: '用户', current: 'page' });
@@ -151,6 +138,34 @@ describe('角色守卫', () => {
 
     expect(screen.getByText('这里是医生工作台')).toBeTruthy();
     expect(screen.queryByText('医生内容')).toBeNull();
+    expect(patientSideLinks()).toHaveLength(0);
+  });
+});
+
+describe('工作台退出登录', () => {
+  it('医生工作台点击退出登录清空 token 并标记已退出，且不含患者端链接', () => {
+    sessionStorage.setItem('zhidao:token', 'mock-doctor-jwt');
+    renderShell('DOCTOR', '/doctor', 'doctor');
+
+    const btns = screen.getAllByRole('button', { name: '退出登录' });
+    expect(btns.length).toBeGreaterThan(0);
+    fireEvent.click(btns[0]!);
+
+    expect(currentToken()).toBeNull();
+    expect(isSignedOut()).toBe(true);
+    expect(patientSideLinks()).toHaveLength(0);
+  });
+
+  it('管理后台点击退出登录清空 token 并标记已退出，且不含患者端链接', () => {
+    sessionStorage.setItem('zhidao:token', 'mock-admin-jwt');
+    renderShell('ADMIN', '/admin', 'admin');
+
+    const btns = screen.getAllByRole('button', { name: '退出登录' });
+    expect(btns.length).toBeGreaterThan(0);
+    fireEvent.click(btns[0]!);
+
+    expect(currentToken()).toBeNull();
+    expect(isSignedOut()).toBe(true);
     expect(patientSideLinks()).toHaveLength(0);
   });
 });

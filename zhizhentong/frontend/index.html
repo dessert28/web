@@ -5,16 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <!-- SVG 放前面：现代浏览器优先用矢量图标，.ico 只做老浏览器兜底 -->
     <link rel="icon" type="image/svg+xml" href="/logo-mark.svg" />
+    <link rel="preload" as="image" href="/logo-mark.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <title>智诊通 · 患者端智能导诊</title>
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="智诊通" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <title>智诊通 · 患者端跨院健康档案 AI 助手</title>
     <meta
       name="description"
-      content="把一次就诊拆成「去之前—在院内—回家后」三段，做成一生连续的跨院管理。病历留在你的设备上，我们只做整理、提醒与风险提示。"
+      content="把散落在各家医院的病历，收回到你自己手里。文本病历原文留在本机，发送前脱敏；智诊通帮你把病历、用药和复查理清楚。"
     />
     <!-- 地址栏配色跟随主题，避免深色页面上方顶一条亮青边 -->
-    <meta name="theme-color" content="#0f766e" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#161d26" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#0f5b54" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1b19" media="(prefers-color-scheme: dark)" />
     <!-- 中文字体栈：优先系统字体，保证首屏零字体请求 -->
     <style>
       :root {
@@ -29,8 +34,8 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        background: #fafafa;
-        color: #0f766e;
+        background: #f8faf9;
+        color: #0f5b54;
         font-size: 14px;
         letter-spacing: 0.05em;
       }
@@ -39,7 +44,7 @@
       }
       /* 主题在脚本里已确定，这里同步兜住骨架屏，避免深色下白闪一帧 */
       html.dark #boot {
-        background: #161d26;
+        background: #0f1b19;
         color: #5eead4;
       }
     </style>

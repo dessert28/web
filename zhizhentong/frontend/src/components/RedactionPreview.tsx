@@ -20,6 +20,7 @@ import { summarizeHits, type PiiType } from '../lib/privacy/redact';
 import type { RedactionHitLike } from '../lib/privacy/merge';
 import type { ModelPhase } from '../hooks/useRedaction';
 import { useModelState } from '../hooks/useModelState';
+import { LockIcon } from './ui/icons';
 
 const TYPE_LABEL: Record<PiiType, string> = {
   id_card: '身份证号',
@@ -28,6 +29,7 @@ const TYPE_LABEL: Record<PiiType, string> = {
   email: '邮箱',
   bank_card: '银行卡号',
   medical_record_no: '病历号',
+  name: '姓名',
 };
 
 /**
@@ -61,7 +63,7 @@ function Highlighted({ raw, hits }: { raw: string; hits: RedactionHitLike[] }) {
           s.kind === 'masked' ? (
             <span
               key={i}
-              className="rounded bg-rose-100 px-1 text-rose-700 line-through decoration-rose-400"
+              className="rounded border border-rose-200 bg-rose-100 px-1 text-rose-700 line-through decoration-rose-400"
               title="已遮蔽，不会发送"
             >
               {s.value}
@@ -158,26 +160,42 @@ export function RedactionPreview({
 
   if (!raw.trim()) return null;
 
+  const scanning = count > 0 || model.phase === 'pending';
+
   return (
-    <div className="rounded-xl border border-gray-200 bg-surface">
+    <div className="apple-glass relative overflow-hidden rounded-2xl border border-gray-200/80 shadow-card transition-colors">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left"
+        className={
+          'relative flex w-full items-center gap-2 overflow-hidden px-3 py-2 text-left ' +
+          (scanning ? 'ai-scan-bar' : '')
+        }
         aria-expanded={open}
       >
-        <span
-          className={
-            'h-1.5 w-1.5 rounded-full ' +
-            (count > 0 ? 'bg-rose-500' : confident ? 'bg-green-500' : 'bg-amber-400')
-          }
-        />
-        <span className="text-xs text-gray-600">{summary}</span>
-        <span className="ml-auto text-xs text-gray-400">{open ? '收起' : '查看'}</span>
+        <span className="relative z-10 flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">
+          {count > 0 ? (
+            <span className="absolute inset-0 animate-ping rounded-full bg-rose-400/45 motion-reduce:hidden" />
+          ) : null}
+          <LockIcon
+            key={count > 0 ? 'hit' : 'clean'}
+            size={13}
+            className={
+              'relative transition-colors ' +
+              (count > 0
+                ? 'animate-check-pop text-rose-600'
+                : confident
+                  ? 'text-green-600'
+                  : 'text-amber-500')
+            }
+          />
+        </span>
+        <span className="relative z-10 text-xs font-medium text-gray-600">{summary}</span>
+        <span className="relative z-10 ml-auto text-xs text-gray-400">{open ? '收起' : '查看'}</span>
       </button>
 
       {open ? (
-        <div className="border-t border-gray-100 px-3 py-2.5">
+        <div className="animate-slide-down border-t border-gray-100 px-3 py-2.5">
           <div className="mb-1.5 text-xs font-medium text-gray-500">
             AI 实际收到的内容
           </div>

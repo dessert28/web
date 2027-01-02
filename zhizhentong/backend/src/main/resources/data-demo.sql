@@ -1,10 +1,11 @@
 -- ============================================================
--- 演示扩展数据（H2 / MySQL 通用）
+-- 演示扩展数据（H2 专用；MySQL 见 data-demo-mysql.sql）
 --
 -- 目的：让所有演示页面都有不同状态、不同种类、不同院区的数据，
 -- 而不是只有 demo 患者的一条主链路。
 -- 所有记录都带可识别的删除条件，data.sql 在多个测试上下文重复执行时幂等。
--- 时间基准：2026-12-26（当前演示日）；历史记录放在 12 月，预约放在 12/28 之后。
+-- 时间基准：**启动当天**。日期用 DATEADD(..., CURRENT_DATE) 从演示基准日
+-- 2026-12-26 平移过来，历史记录与预约的相对位置保持不变。
 -- ============================================================
 
 -- ---------------- 清理本文件写入的演示数据 ----------------
@@ -108,13 +109,13 @@ INSERT INTO doctor_schedule (doctor_id, work_date, period, total_slots, remainin
 SELECT d.id, dt.work_date, p.period, 4, 4
 FROM doctor d
 CROSS JOIN (
-  SELECT DATE '2026-12-27' AS work_date UNION ALL SELECT DATE '2026-12-28' UNION ALL
-  SELECT DATE '2026-12-29' UNION ALL SELECT DATE '2026-12-30' UNION ALL
-  SELECT DATE '2026-12-31' UNION ALL SELECT DATE '2027-01-01' UNION ALL
-  SELECT DATE '2027-01-02' UNION ALL SELECT DATE '2027-01-03' UNION ALL
-  SELECT DATE '2027-01-04' UNION ALL SELECT DATE '2027-01-05' UNION ALL
-  SELECT DATE '2027-01-06' UNION ALL SELECT DATE '2027-01-07' UNION ALL
-  SELECT DATE '2027-01-08' UNION ALL SELECT DATE '2027-01-09'
+  SELECT DATEADD('DAY', 1, CURRENT_DATE) AS work_date UNION ALL SELECT DATEADD('DAY', 2, CURRENT_DATE) UNION ALL
+  SELECT DATEADD('DAY', 3, CURRENT_DATE) UNION ALL SELECT DATEADD('DAY', 4, CURRENT_DATE) UNION ALL
+  SELECT DATEADD('DAY', 5, CURRENT_DATE) UNION ALL SELECT DATEADD('DAY', 6, CURRENT_DATE) UNION ALL
+  SELECT DATEADD('DAY', 7, CURRENT_DATE) UNION ALL SELECT DATEADD('DAY', 8, CURRENT_DATE) UNION ALL
+  SELECT DATEADD('DAY', 9, CURRENT_DATE) UNION ALL SELECT DATEADD('DAY', 10, CURRENT_DATE) UNION ALL
+  SELECT DATEADD('DAY', 11, CURRENT_DATE) UNION ALL SELECT DATEADD('DAY', 12, CURRENT_DATE) UNION ALL
+  SELECT DATEADD('DAY', 13, CURRENT_DATE) UNION ALL SELECT DATEADD('DAY', 14, CURRENT_DATE)
 ) dt
 CROSS JOIN (SELECT 'AM' AS period UNION ALL SELECT 'PM') p
 WHERE d.id BETWEEN 14 AND 35;
@@ -126,38 +127,38 @@ INSERT INTO family_member (id, owner_user_id, name, relation, birth_year, gender
 
 -- ---------------- 自测指标（多种类型、跨越数天） ----------------
 INSERT INTO self_metric (id, user_id, member_id, metric_type, value1, value2, unit, measured_at, note) VALUES
-  (1101, 1, NULL, 'BP', 136.0, 86.0, 'mmHg', '2026-12-20', '演示-晨起'),
-  (1102, 1, NULL, 'BP', 128.0, 82.0, 'mmHg', '2026-12-24', '演示-晨起'),
-  (1103, 1, NULL, 'GLUCOSE', 6.8, NULL, 'mmol/L', '2026-12-25', '演示-空腹'),
-  (1104, 1, NULL, 'WEIGHT', 72.5, NULL, 'kg', '2026-12-23', '演示-晨起'),
-  (1105, 1, NULL, 'TEMP', 36.6, NULL, '℃', '2026-12-26', '演示-正常'),
-  (1106, 1, 1001, 'BP', 145.0, 92.0, 'mmHg', '2026-12-22', '演示-母亲'),
-  (1107, 1, 1001, 'GLUCOSE', 7.4, NULL, 'mmol/L', '2026-12-24', '演示-母亲空腹'),
-  (1108, 1, 1002, 'TEMP', 37.8, NULL, '℃', '2026-12-25', '演示-女儿低热'),
-  (1109, 1, 1002, 'WEIGHT', 38.2, NULL, 'kg', '2026-12-25', '演示-女儿');
+  (1101, 1, NULL, 'BP', 136.0, 86.0, 'mmHg', DATEADD('DAY', -6, CURRENT_DATE), '演示-晨起'),
+  (1102, 1, NULL, 'BP', 128.0, 82.0, 'mmHg', DATEADD('DAY', -2, CURRENT_DATE), '演示-晨起'),
+  (1103, 1, NULL, 'GLUCOSE', 6.8, NULL, 'mmol/L', DATEADD('DAY', -1, CURRENT_DATE), '演示-空腹'),
+  (1104, 1, NULL, 'WEIGHT', 72.5, NULL, 'kg', DATEADD('DAY', -3, CURRENT_DATE), '演示-晨起'),
+  (1105, 1, NULL, 'TEMP', 36.6, NULL, '℃', CURRENT_DATE, '演示-正常'),
+  (1106, 1, 1001, 'BP', 145.0, 92.0, 'mmHg', DATEADD('DAY', -4, CURRENT_DATE), '演示-母亲'),
+  (1107, 1, 1001, 'GLUCOSE', 7.4, NULL, 'mmol/L', DATEADD('DAY', -2, CURRENT_DATE), '演示-母亲空腹'),
+  (1108, 1, 1002, 'TEMP', 37.8, NULL, '℃', DATEADD('DAY', -1, CURRENT_DATE), '演示-女儿低热'),
+  (1109, 1, 1002, 'WEIGHT', 38.2, NULL, 'kg', DATEADD('DAY', -1, CURRENT_DATE), '演示-女儿');
 
 -- ---------------- 用药计划 ----------------
 INSERT INTO medication_plan (id, user_id, member_id, drug_name, dose, times, start_date, end_date, enabled) VALUES
-  (1201, 1, NULL, '二甲双胍缓释片', '0.5g', '08:00,20:00', '2026-12-01', '2027-06-30', 1),
-  (1202, 1, NULL, '氨氯地平片', '5mg', '07:30', '2026-12-01', '2027-06-30', 1),
-  (1203, 1, NULL, '阿司匹林肠溶片', '100mg', '12:30', '2026-11-01', '2026-12-31', 0),
-  (1204, 1, 1001, '硝苯地平控释片', '30mg', '08:00', '2026-12-05', '2027-03-31', 1);
+  (1201, 1, NULL, '二甲双胍缓释片', '0.5g', '08:00,20:00', DATEADD('DAY', -25, CURRENT_DATE), DATEADD('DAY', 186, CURRENT_DATE), 1),
+  (1202, 1, NULL, '氨氯地平片', '5mg', '07:30', DATEADD('DAY', -25, CURRENT_DATE), DATEADD('DAY', 186, CURRENT_DATE), 1),
+  (1203, 1, NULL, '阿司匹林肠溶片', '100mg', '12:30', DATEADD('DAY', -55, CURRENT_DATE), DATEADD('DAY', 5, CURRENT_DATE), 0),
+  (1204, 1, 1001, '硝苯地平控释片', '30mg', '08:00', DATEADD('DAY', -21, CURRENT_DATE), DATEADD('DAY', 95, CURRENT_DATE), 1);
 
 -- ---------------- 预约单（多状态、多医生、跨院） ----------------
 INSERT INTO booking_order (id, user_id, member_id, hospital_code, department, visit_time, status, external_order_no, remark, doctor_id, doctor_name, version) VALUES
-  (2101, 1, NULL, 'Z2-JFL', '内分泌科', '2026-12-28 09:00:00', 'CONFIRMED', 'DEMO-BK-101', '空腹抽血复查', 3, '陈医生（演示）', 0),
-  (2102, 1, NULL, 'Z2-JFL', '消化内科', '2026-12-30 14:30:00', 'CREATED', 'DEMO-BK-102', '胃镜复查咨询', 4, '周医生（演示）', 0),
-  (2103, 1, NULL, 'Z2-JFL', '心血管内科', '2026-12-20 10:00:00', 'COMPLETED', 'DEMO-BK-103', '高血压复诊', 1, '王医生（演示）', 0),
-  (2104, 1, NULL, 'Z2-JFL', '心血管内科', '2026-12-22 15:00:00', 'CANCELLED', 'DEMO-BK-104', '临时取消', 1, '王医生（演示）', 0),
-  (2105, 1, NULL, 'Z2-JFL', '心血管内科', '2026-12-26 10:00:00', 'CONFIRMED', 'DEMO-BK-105', '高血压随访', 1, '王医生（演示）', 0),
-  (2106, 1, 1001, 'Z2-JFL', '心血管内科', '2026-12-26 11:00:00', 'CONFIRMED', 'DEMO-BK-106', '母亲血压复诊', 1, '王医生（演示）', 0);
+  (2101, 1, NULL, 'Z2-JFL', '内分泌科', DATEADD('SECOND', 205200, CAST(CURRENT_DATE AS TIMESTAMP)), 'CONFIRMED', 'DEMO-BK-101', '空腹抽血复查', 3, '陈医生（演示）', 0),
+  (2102, 1, NULL, 'Z2-JFL', '消化内科', DATEADD('SECOND', 397800, CAST(CURRENT_DATE AS TIMESTAMP)), 'CREATED', 'DEMO-BK-102', '胃镜复查咨询', 4, '周医生（演示）', 0),
+  (2103, 1, NULL, 'Z2-JFL', '心血管内科', DATEADD('SECOND', -482400, CAST(CURRENT_DATE AS TIMESTAMP)), 'COMPLETED', 'DEMO-BK-103', '高血压复诊', 1, '王医生（演示）', 0),
+  (2104, 1, NULL, 'Z2-JFL', '心血管内科', DATEADD('SECOND', -291600, CAST(CURRENT_DATE AS TIMESTAMP)), 'CANCELLED', 'DEMO-BK-104', '临时取消', 1, '王医生（演示）', 0),
+  (2105, 1, NULL, 'Z2-JFL', '心血管内科', DATEADD('SECOND', 36000, CAST(CURRENT_DATE AS TIMESTAMP)), 'CONFIRMED', 'DEMO-BK-105', '高血压随访', 1, '王医生（演示）', 0),
+  (2106, 1, 1001, 'Z2-JFL', '心血管内科', DATEADD('SECOND', 39600, CAST(CURRENT_DATE AS TIMESTAMP)), 'CONFIRMED', 'DEMO-BK-106', '母亲血压复诊', 1, '王医生（演示）', 0);
 
 INSERT INTO booking_order (id, user_id, member_id, hospital_code, department, visit_time, status, external_order_no, remark, doctor_id, doctor_name, version)
-SELECT 2107, u.id, NULL, 'Z2-JFL', '神经内科', '2026-12-26 11:30:00', 'CONFIRMED', 'DEMO-BK-107', '头晕复诊', 2, '赵医生（演示）', 0
+SELECT 2107, u.id, NULL, 'Z2-JFL', '神经内科', DATEADD('SECOND', 41400, CAST(CURRENT_DATE AS TIMESTAMP)), 'CONFIRMED', 'DEMO-BK-107', '头晕复诊', 2, '赵医生（演示）', 0
 FROM sys_user u WHERE u.username = 'patient2';
 
 INSERT INTO booking_order (id, user_id, member_id, hospital_code, department, visit_time, status, external_order_no, remark, doctor_id, doctor_name, version)
-SELECT 2108, u.id, NULL, 'Z2-BJ', '骨科', '2026-12-29 09:30:00', 'CREATED', 'DEMO-BK-108', '膝关节不适', 8, '钱医生（演示）', 0
+SELECT 2108, u.id, NULL, 'Z2-BJ', '骨科', DATEADD('SECOND', 293400, CAST(CURRENT_DATE AS TIMESTAMP)), 'CREATED', 'DEMO-BK-108', '膝关节不适', 8, '钱医生（演示）', 0
 FROM sys_user u WHERE u.username = 'patient3';
 
 -- 预约评价（对已完成订单）
@@ -167,31 +168,31 @@ FROM booking_order WHERE external_order_no = 'DEMO-BK-103';
 
 -- ---------------- 提醒任务（多种类型与状态） ----------------
 INSERT INTO reminder_task (id, user_id, member_id, ref_type, ref_id, title, detail, reason, dedupe_key, due_at, status) VALUES
-  (1001, 1, NULL, 'BOOKING', 2105, '今天上午心血管内科复诊', '请携带既往病历、正在服用的药物清单和血压记录。', '距就诊不足 24 小时，心血管内科复诊', 'DEMO-DATA|BOOKING|2105', '2026-12-26 08:00:00', 'PENDING'),
-  (1002, 1, NULL, 'BOOKING', 2101, '12 月 28 日内分泌科复查，抽血前需空腹', '请在检查前 8-12 小时禁食，可少量饮用白开水。', '距就诊还有 48 小时，内分泌科需要空腹抽血', 'DEMO-DATA|BOOKING|2101', '2026-12-27 20:00:00', 'PENDING'),
-  (1003, 1, NULL, 'RECORD', NULL, '血压连续偏高，请复测并记录', '最近两次自测血压 136/86、128/82 mmHg，建议继续晨起测量。', '慢病随访规则：连续自测血压偏高', 'DEMO-DATA|RECORD|BP', '2026-12-27 09:00:00', 'PENDING'),
-  (1004, 1, NULL, 'PLAN', 1201, '该服药了：二甲双胍缓释片', '剂量 0.5g，按计划 20:00 随餐服用。', '用药计划：每日 20:00', 'DEMO-DATA|PLAN|1201', '2026-12-26 20:00:00', 'PENDING'),
-  (1005, 1, NULL, 'RECORD', NULL, '已完成：空腹血糖复查提醒', '2026-12-25 已完成空腹血糖自测。', '复查周期到期提醒（已处理）', 'DEMO-DATA|RECORD|DONE', '2026-12-25 09:00:00', 'DONE');
+  (1001, 1, NULL, 'BOOKING', 2105, '今天上午心血管内科复诊', '请携带既往病历、正在服用的药物清单和血压记录。', '距就诊不足 24 小时，心血管内科复诊', 'DEMO-DATA|BOOKING|2105', DATEADD('SECOND', 28800, CAST(CURRENT_DATE AS TIMESTAMP)), 'PENDING'),
+  (1002, 1, NULL, 'BOOKING', 2101, '内分泌科复查，抽血前需空腹', '请在检查前 8-12 小时禁食，可少量饮用白开水。', '距就诊还有 48 小时，内分泌科需要空腹抽血', 'DEMO-DATA|BOOKING|2101', DATEADD('SECOND', 158400, CAST(CURRENT_DATE AS TIMESTAMP)), 'PENDING'),
+  (1003, 1, NULL, 'RECORD', NULL, '血压连续偏高，请复测并记录', '最近两次自测血压 136/86、128/82 mmHg，建议继续晨起测量。', '慢病随访规则：连续自测血压偏高', 'DEMO-DATA|RECORD|BP', DATEADD('SECOND', 118800, CAST(CURRENT_DATE AS TIMESTAMP)), 'PENDING'),
+  (1004, 1, NULL, 'PLAN', 1201, '该服药了：二甲双胍缓释片', '剂量 0.5g，按计划 20:00 随餐服用。', '用药计划：每日 20:00', 'DEMO-DATA|PLAN|1201', DATEADD('SECOND', 72000, CAST(CURRENT_DATE AS TIMESTAMP)), 'PENDING'),
+  (1005, 1, NULL, 'RECORD', NULL, '已完成：空腹血糖复查提醒', '2026-12-25 已完成空腹血糖自测。', '复查周期到期提醒（已处理）', 'DEMO-DATA|RECORD|DONE', DATEADD('SECOND', -54000, CAST(CURRENT_DATE AS TIMESTAMP)), 'DONE');
 
 -- ---------------- 随访计划 / 反馈 / 医患消息 ----------------
 INSERT INTO follow_up_plan (id, doctor_user_id, patient_user_id, title, content, due_date, status) VALUES
-  (1301, 3, 1, '高血压 1 周随访', '每天早晚测量血压并记录；如出现头痛、胸闷请及时就诊。', '2027-01-05', 'ACTIVE'),
-  (1302, 3, 1, '血糖与用药依从性随访', '继续记录空腹血糖，按时服用二甲双胍，下次复诊前整理好记录。', '2027-01-08', 'ACTIVE'),
-  (1303, 3, 1, '复诊后一周随访', '反馈血压和用药情况，已完成。', '2026-12-19', 'DONE');
+  (1301, 3, 1, '高血压 1 周随访', '每天早晚测量血压并记录；如出现头痛、胸闷请及时就诊。', DATEADD('DAY', 10, CURRENT_DATE), 'ACTIVE'),
+  (1302, 3, 1, '血糖与用药依从性随访', '继续记录空腹血糖，按时服用二甲双胍，下次复诊前整理好记录。', DATEADD('DAY', 13, CURRENT_DATE), 'ACTIVE'),
+  (1303, 3, 1, '复诊后一周随访', '反馈血压和用药情况，已完成。', DATEADD('DAY', -7, CURRENT_DATE), 'DONE');
 
 INSERT INTO follow_up_feedback (id, plan_id, patient_user_id, doctor_user_id, member_id, symptom_change, symptom_note, medication_adherence, medication_note, rechecked, rechecked_date, metric_snapshot, note) VALUES
   (1301, 1301, 1, 3, NULL, 'WORSE', '偶尔晨起头晕', 'OCCASIONAL_MISSED', '有两天忘记晚上服药', 0, NULL, '2026-12-24 血压 128.0/82.0 mmHg；2026-12-25 空腹血糖 6.8 mmol/L', '睡眠较差，想咨询是否需要调整服药时间'),
-  (1302, 1303, 1, 3, NULL, 'BETTER', '复诊后头晕减轻', 'REGULAR', '按时服药', 1, '2026-12-25', '2026-12-20 血压 136.0/86.0 mmHg', '已按医嘱复查');
+  (1302, 1303, 1, 3, NULL, 'BETTER', '复诊后头晕减轻', 'REGULAR', '按时服药', 1, DATEADD('DAY', -1, CURRENT_DATE), '2026-12-20 血压 136.0/86.0 mmHg', '已按医嘱复查');
 
 INSERT INTO care_message (id, sender_user_id, receiver_user_id, content, read_at) VALUES
-  (1401, 3, 1, '您好，请把最近一周的血压记录发给我，复诊时一起评估。', '2026-12-24 09:00:00'),
+  (1401, 3, 1, '您好，请把最近一周的血压记录发给我，复诊时一起评估。', DATEADD('SECOND', -140400, CAST(CURRENT_DATE AS TIMESTAMP))),
   (1402, 1, 3, '医生您好，最近早上的血压在 128/82 左右，晚上偶尔忘记吃药。', NULL),
   (1403, 3, 1, '收到，晚上那顿可以设个手机提醒；如果连续一周高于 140/90 请提前来院。', NULL),
   (1404, 1, 3, '好的，谢谢医生，我会按时记录。', NULL);
 
 -- ---------------- 医生摘要令牌（演示：已签发一条有效记录） ----------------
 INSERT INTO doctor_brief_token (id, user_id, member_id, booking_id, issued_ip, token_hash, expires_at, used_at, revoked, viewer_ip) VALUES
-  (1701, 1, NULL, 2105, '127.0.0.1', '5259ada6b946a014a2d7f17019b3ccde97359df97dc981e5c0f91ab7a667ae21', '2027-12-31 23:59:59', NULL, 0, NULL);
+  (1701, 1, NULL, 2105, '127.0.0.1', '5259ada6b946a014a2d7f17019b3ccde97359df97dc981e5c0f91ab7a667ae21', DATEADD('SECOND', 32054399, CAST(CURRENT_DATE AS TIMESTAMP)), NULL, 0, NULL);
 
 -- ---------------- 院区凭据 / HIS 推送 / 队列快照 ----------------
 INSERT INTO hospital_credential (hospital_code, app_key, app_secret, label, contact, enabled) VALUES
@@ -202,16 +203,16 @@ INSERT INTO his_push_batch (id, hospital_code, batch_id, push_type, item_count, 
   (1902, 'Z2-BJ', 'DEMO-PUSH-002', 'PLACES', 8, 0, 'FAILED', '仿真院方返回 500，等待重试');
 
 INSERT INTO booking_queue_state (id, external_order_no, hospital_code, department, queue_no, pickup_code, state, current_called_no, ahead_count, wait_minutes, room, source, reported_at) VALUES
-  (1801, 'DEMO-BK-101', 'Z2-JFL', '内分泌科', 'A023', 'P-023', 'WAITING', 'A019', 4, 25, '10号楼 4F 内分泌诊区', 'HIS', '2026-12-26 08:30:00'),
-  (1802, 'DEMO-BK-105', 'Z2-JFL', '心血管内科', 'B007', 'Q-007', 'IN_CONSULT', 'B007', 0, 0, '7号楼 2F 心血管内科诊区', 'HIS', '2026-12-26 09:40:00');
+  (1801, 'DEMO-BK-101', 'Z2-JFL', '内分泌科', 'A023', 'P-023', 'WAITING', 'A019', 4, 25, '10号楼 4F 内分泌诊区', 'HIS', DATEADD('SECOND', 30600, CAST(CURRENT_DATE AS TIMESTAMP))),
+  (1802, 'DEMO-BK-105', 'Z2-JFL', '心血管内科', 'B007', 'Q-007', 'IN_CONSULT', 'B007', 0, 0, '7号楼 2F 心血管内科诊区', 'HIS', DATEADD('SECOND', 34800, CAST(CURRENT_DATE AS TIMESTAMP)));
 
 -- ---------------- 调阅审计（多动作、不同院区） ----------------
 INSERT INTO access_audit (id, user_id, doctor_id, hospital_code, app_key, action, visit_date, record_ids, item_count, archived, client_ip) VALUES
-  (1601, 1, NULL, 'Z2-JFL', 'BRIEF_ANON', 'BRIEF_VIEW_OK', '2026-12-20', '1,2,3', 3, 0, '127.0.0.1'),
-  (1602, 1, NULL, 'Z2-JFL', 'BRIEF_ANON', 'BRIEF_VIEW_EXPIRED', '2026-12-21', NULL, 0, 0, '127.0.0.1'),
-  (1603, 1, NULL, 'Z2-JFL', 'BRIEF_ANON', 'BRIEF_VIEW_REPLAY', '2026-12-21', NULL, 0, 0, '127.0.0.1'),
-  (1604, 1, 1, 'Z2-JFL', 'DOCTOR:3', 'DOCTOR_DENIED', '2026-12-25', NULL, 0, 0, '127.0.0.1'),
-  (1605, 1, NULL, 'Z2-BJ', 'z2jfl-demo-key', 'VIEW_REPORT_LIST', '2026-12-18', NULL, 0, 0, '127.0.0.1');
+  (1601, 1, NULL, 'Z2-JFL', 'BRIEF_ANON', 'BRIEF_VIEW_OK', DATEADD('DAY', -6, CURRENT_DATE), '1,2,3', 3, 0, '127.0.0.1'),
+  (1602, 1, NULL, 'Z2-JFL', 'BRIEF_ANON', 'BRIEF_VIEW_EXPIRED', DATEADD('DAY', -5, CURRENT_DATE), NULL, 0, 0, '127.0.0.1'),
+  (1603, 1, NULL, 'Z2-JFL', 'BRIEF_ANON', 'BRIEF_VIEW_REPLAY', DATEADD('DAY', -5, CURRENT_DATE), NULL, 0, 0, '127.0.0.1'),
+  (1604, 1, 1, 'Z2-JFL', 'DOCTOR:3', 'DOCTOR_DENIED', DATEADD('DAY', -1, CURRENT_DATE), NULL, 0, 0, '127.0.0.1'),
+  (1605, 1, NULL, 'Z2-BJ', 'z2jfl-demo-key', 'VIEW_REPORT_LIST', DATEADD('DAY', -8, CURRENT_DATE), NULL, 0, 0, '127.0.0.1');
 
 -- ---------------- 患者授权绑定 ----------------
 INSERT INTO patient_binding (user_id, hospital_code, match_code, enabled)
@@ -226,13 +227,13 @@ SELECT u.id, 1 FROM sys_user u WHERE u.username IN ('patient2', 'patient3')
 
 -- ---------------- 近期病历（让时间轴有 12 月的记录） ----------------
 INSERT INTO medical_record (id, user_id, member_id, hospital_code, visit_date, department, diagnosis_brief, ocr_text, file_name, file_size, source) VALUES
-  (1901, 1, NULL, 'Z2-JFL', '2026-12-20', '心血管内科', '原发性高血压复诊',
+  (1901, 1, NULL, 'Z2-JFL', DATEADD('DAY', -6, CURRENT_DATE), '心血管内科', '原发性高血压复诊',
    '血压 132/84 mmHg。继续当前降压方案，建议低盐饮食，每日晨起自测血压并记录。',
    '演示病历-20261220-心血管内科.pdf', 65536, 'MANUAL'),
-  (1902, 1, NULL, 'Z2-BJ', '2026-12-18', '内分泌科', '2型糖尿病复查',
+  (1902, 1, NULL, 'Z2-BJ', DATEADD('DAY', -8, CURRENT_DATE), '内分泌科', '2型糖尿病复查',
    '空腹血糖 6.8 mmol/L，糖化血红蛋白 6.9%。继续饮食控制与二甲双胍治疗，3 个月后复查。',
    '演示病历-20261218-内分泌科.pdf', 73728, 'UPLOAD'),
-  (1903, 1, 1001, 'Z2-JFL', '2026-12-12', '心血管内科', '母亲血压控制评估',
+  (1903, 1, 1001, 'Z2-JFL', DATEADD('DAY', -14, CURRENT_DATE), '心血管内科', '母亲血压控制评估',
    '血压 145/92 mmHg，建议调整氨氯地平服用时间并加强家庭血压监测。',
    '演示病历-20261212-母亲.pdf', 61440, 'MANUAL');
 
@@ -262,16 +263,16 @@ INSERT INTO medicine (id, hospital_code, name, category, spec, stock, price, usa
   (1810, 'Z2-BJ', '蒙脱石散', '消化系统用药', '3g*10袋', 120, 16.50, 28, 1);
 
 INSERT INTO weekly_report (hospital_code, title, week_start, week_end, content, submitter, status) VALUES
-  ('Z2-JFL', '演示-解放路院区第 51 周运营周报', '2026-12-14', '2026-12-20',
+  ('Z2-JFL', '演示-解放路院区第 51 周运营周报', DATEADD('DAY', -12, CURRENT_DATE), DATEADD('DAY', -6, CURRENT_DATE),
    '本周门诊预约量上升，心血管内科和内分泌科复诊占比最高；完成冬季流感宣教。',
    '院方管理员', 'PUBLISHED'),
-  ('Z2-BJ', '演示-滨江院区第 51 周运营周报', '2026-12-14', '2026-12-20',
+  ('Z2-BJ', '演示-滨江院区第 51 周运营周报', DATEADD('DAY', -12, CURRENT_DATE), DATEADD('DAY', -6, CURRENT_DATE),
    '本周骨科与神经内科预约增长，完成自助机引导标识更新。',
    '滨江院区管理员', 'PUBLISHED'),
-  ('Z2-JFL', '演示-解放路院区第 52 周运营周报', '2026-12-21', '2026-12-27',
+  ('Z2-JFL', '演示-解放路院区第 52 周运营周报', DATEADD('DAY', -5, CURRENT_DATE), DATEADD('DAY', 1, CURRENT_DATE),
    '本周重点关注慢病随访完成率，准备下周义诊排班。',
    '院方管理员', 'SUBMITTED'),
-  ('Z2-BJ', '演示-滨江院区第 52 周运营周报', '2026-12-21', '2026-12-27',
+  ('Z2-BJ', '演示-滨江院区第 52 周运营周报', DATEADD('DAY', -5, CURRENT_DATE), DATEADD('DAY', 1, CURRENT_DATE),
    '草稿：下周计划上线新的检查预约指引。',
    '滨江院区管理员', 'DRAFT');
 
@@ -283,20 +284,20 @@ INSERT INTO shared_resource (hospital_code, title, resource_type, description, u
   ('Z2-BJ', '演示-慢病随访登记说明', 'GUIDE', '高血压、糖尿病患者随访登记流程。', '/services', 1);
 
 INSERT INTO sys_notice (title, hospital_code, content, level, pinned, status, published_at) VALUES
-  ('演示-解放路院区周末义诊通知', 'Z2-JFL', '本周六上午在门诊楼 1 楼举办高血压与糖尿病义诊，欢迎携带既往检查资料参加。', 'INFO', 0, 'PUBLISHED', '2026-12-22 09:00:00'),
-  ('演示-滨江院区门诊电梯检修提醒', 'Z2-BJ', '滨江院区门诊楼 2 号电梯本周六上午检修，请优先使用 1 号电梯或楼梯前往各诊区。', 'WARN', 1, 'PUBLISHED', '2026-12-23 08:00:00'),
-  ('演示-冬季呼吸道疾病防护提示', NULL, '近期流感高发，请佩戴口罩、勤洗手；如有发热咳嗽请先到发热门诊分诊。', 'INFO', 0, 'PUBLISHED', '2026-12-24 08:30:00'),
+  ('演示-解放路院区周末义诊通知', 'Z2-JFL', '本周六上午在门诊楼 1 楼举办高血压与糖尿病义诊，欢迎携带既往检查资料参加。', 'INFO', 0, 'PUBLISHED', DATEADD('SECOND', -313200, CAST(CURRENT_DATE AS TIMESTAMP))),
+  ('演示-滨江院区门诊电梯检修提醒', 'Z2-BJ', '滨江院区门诊楼 2 号电梯本周六上午检修，请优先使用 1 号电梯或楼梯前往各诊区。', 'WARN', 1, 'PUBLISHED', DATEADD('SECOND', -230400, CAST(CURRENT_DATE AS TIMESTAMP))),
+  ('演示-冬季呼吸道疾病防护提示', NULL, '近期流感高发，请佩戴口罩、勤洗手；如有发热咳嗽请先到发热门诊分诊。', 'INFO', 0, 'PUBLISHED', DATEADD('SECOND', -142200, CAST(CURRENT_DATE AS TIMESTAMP))),
   ('演示-系统维护公告', NULL, '平台将于本周日 02:00-03:00 进行例行维护，期间可能短暂无法访问。', 'URGENT', 0, 'DRAFT', NULL);
 
 INSERT INTO knowledge_doc (title, doc_type, hospital_code, department, content, status, effective_from, expire_at, chunk_count, indexed_at) VALUES
   ('演示-高血压居家血压监测要点', 'EXAM_GUIDE', 'Z2-JFL', '心血管内科',
-   '建议每天早晨起床后和晚上睡前各测量一次血压，测量前静坐 5 分钟，记录收缩压和舒张压。连续 7 天记录有助于医生评估血压控制情况。', 'ACTIVE', '2026-01-01', NULL, 2, '2026-12-20 08:00:00'),
+   '建议每天早晨起床后和晚上睡前各测量一次血压，测量前静坐 5 分钟，记录收缩压和舒张压。连续 7 天记录有助于医生评估血压控制情况。', 'ACTIVE', DATEADD('DAY', -359, CURRENT_DATE), NULL, 2, DATEADD('SECOND', -489600, CAST(CURRENT_DATE AS TIMESTAMP))),
   ('演示-糖尿病患者用药注意事项', 'MEDICATION_GUIDE', 'Z2-JFL', '内分泌科',
-   '二甲双胍通常随餐或餐后服用以减少胃肠不适；如出现持续恶心、腹泻或低血糖症状，请及时联系医生，不要自行停药或加量。', 'ACTIVE', '2026-01-01', NULL, 2, '2026-12-20 08:00:00'),
+   '二甲双胍通常随餐或餐后服用以减少胃肠不适；如出现持续恶心、腹泻或低血糖症状，请及时联系医生，不要自行停药或加量。', 'ACTIVE', DATEADD('DAY', -359, CURRENT_DATE), NULL, 2, DATEADD('SECOND', -489600, CAST(CURRENT_DATE AS TIMESTAMP))),
   ('演示-慢性胃炎复诊与饮食建议', 'DISEASE', 'Z2-BJ', '消化内科',
-   '慢性胃炎患者应规律饮食，减少辛辣、浓茶、咖啡和酒精刺激；如出现黑便、呕血、持续上腹痛或体重下降，应尽快复诊。', 'ACTIVE', '2026-01-01', NULL, 2, '2026-12-20 08:00:00'),
+   '慢性胃炎患者应规律饮食，减少辛辣、浓茶、咖啡和酒精刺激；如出现黑便、呕血、持续上腹痛或体重下降，应尽快复诊。', 'ACTIVE', DATEADD('DAY', -359, CURRENT_DATE), NULL, 2, DATEADD('SECOND', -489600, CAST(CURRENT_DATE AS TIMESTAMP))),
   ('演示-体检前空腹注意事项', 'NOTICE', 'Z2-BJ', NULL,
-   '抽血检查前通常需要空腹 8-12 小时，可少量饮用白开水；高血压患者是否照常服药请提前咨询医生。', 'DRAFT', '2026-01-01', NULL, 1, '2026-12-20 08:00:00');
+   '抽血检查前通常需要空腹 8-12 小时，可少量饮用白开水；高血压患者是否照常服药请提前咨询医生。', 'DRAFT', DATEADD('DAY', -359, CURRENT_DATE), NULL, 1, DATEADD('SECOND', -489600, CAST(CURRENT_DATE AS TIMESTAMP)));
 
 INSERT INTO chat_room_message (id, hospital_code, sender_id, sender_name, sender_role, content) VALUES
   (1501, 'Z2-JFL', 1, 'demo', 'PATIENT', '请问心血管内科周末上午有专家号吗？'),

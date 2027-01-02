@@ -132,6 +132,13 @@ public class SecurityConfig {
                          */
                         .requestMatchers(HttpMethod.GET, "/api/directory/**")
                         .permitAll()
+                        /*
+                         * 内置循证知识库**只读公开**：与迁移前的 Node BFF 一致，
+                         * 管理端「导诊知识库」只读浏览页不要求携带 JWT。
+                         * 只放行 GET；知识库的写入/运营仍走 /api/admin/knowledge/**。
+                         */
+                        .requestMatchers(HttpMethod.GET, "/api/kb")
+                        .permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/services/resources", "/api/services/resources/**")
                         .permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/weekly-reports", "/api/weekly-reports/**")

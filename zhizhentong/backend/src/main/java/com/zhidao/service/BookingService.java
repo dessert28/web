@@ -1,6 +1,7 @@
 package com.zhidao.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.zhidao.adapter.HospitalAdapter;
 import com.zhidao.adapter.HospitalAdapterRegistry;
 import com.zhidao.common.BizException;
@@ -18,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -27,6 +29,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -67,6 +70,7 @@ public class BookingService {
     private final DepartmentMapper departmentMapper;
     private final DoctorScheduleMapper scheduleMapper;
     private final FamilyMemberService memberService;
+    private final TransactionTemplate transactionTemplate;
 
     /*
      * ============================ 号源并发串行化 ============================
@@ -266,11 +270,14 @@ public class BookingService {
      * 院方只承诺"给你 remaining"。要求它提供"总容量"或"预占"，
      * 等于给每一家待接入的医院加一条它们多半做不到的义务。
      *
-     * <p>事务边界：整个方法在一个事务里，锁在事务提交/回滚之后才释放
-     * （{@code @Transactional} 的拦截器在外层），所以下一位拿到锁时
-     * 能看到上一位已提交的订单。若把锁放在事务内部（例如抽成
-     * {@code lockAndCreate} 再自带 {@code @Transactional}），会出现
-     * "上一个事务还没提交、下一个已经查到旧数字"的窗口 —— 那正是超卖的成因。
+     * <p>事务边界：<b>不能在方法上加 {@code @Transactional}</b>。
+     * Spring 代理会把 {@code @Transactional} 拦截器套在整个方法外面，
+     * 导致 {@code finally { lock.unlock(); }} 在事务真正提交之前就释放了锁 ——
+     * 下一位线程立刻抢到锁并查询数据库，在 READ_COMMITTED 下看不到上一位
+     * 尚未提交的订单，从而出现"commit-after-unlock"超卖竞态。
+     * 因此这里先获取 {@link ReentrantLock}，再在锁内用编程式
+     * {@link TransactionTemplate} 执行号源重查、院方下单与落库，
+     * 确保数据库事务完全提交/回滚之后才释放锁并清理锁表。
      *
      * <p>指定医生分支（{@code req.doctorId() != null}）：
      * <ul>
@@ -287,7 +294,6 @@ public class BookingService {
      * @return 已落库的预约单
      * @throws BizException 40000 院区/医生/科室不匹配；40900 号源已满或不存在；40903 等锁超时/被中断
      */
-    @Transactional
     public BookingOrder create(long userId, BookingRequest req) {
         HospitalAdapter adapter = adapters.of(req.hospitalCode());
 
@@ -313,6 +319,8 @@ public class BookingService {
             // 不传医生时自动归属：该院区该科室启用医生里 id 最小的第一位
             autoDoctor = autoAssignDoctor(req.hospitalCode(), req.department());
         }
+        final Doctor chosenDoctor = doctor;
+        final Doctor autoDoctorFinal = autoDoctor;
 
         String key = lockKey(req.hospitalCode(), req.department(), req.visitTime());
 
@@ -345,6 +353,7 @@ public class BookingService {
         }
 
         try {
+            BookingOrder created = transactionTemplate.execute(status -> {
             /*
              * 锁内重查：这是防超卖的关键一步。
              * 必须用 querySlots（已扣本地订单）而不是 adapter.querySlots，
@@ -386,7 +395,7 @@ public class BookingService {
              * 指定医生：锁内重查该医生当天该时段的排班。
              * 锁外读到的 remaining 只用于展示，真正下单必须以锁内这份为准。
              */
-            DoctorSchedule schedule = doctor == null ? null : requireSchedule(doctor.getId(), req.visitTime());
+            DoctorSchedule schedule = chosenDoctor == null ? null : requireSchedule(chosenDoctor.getId(), req.visitTime());
             if (schedule != null && (schedule.getRemainingSlots() == null || schedule.getRemainingSlots() <= 0)) {
                 throw new BizException(40900, "该医生该时段号源已满");
             }
@@ -422,7 +431,7 @@ public class BookingService {
             order.setExternalOrderNo(result.externalNo());
             order.setRemark(req.remark());
             order.setDoctorScheduleId(schedule == null ? null : schedule.getId());
-            Doctor chosen = doctor != null ? doctor : autoDoctor;
+            Doctor chosen = chosenDoctor != null ? chosenDoctor : autoDoctorFinal;
             if (chosen != null) {
                 // 落库医生 id 与姓名快照：医生以后改名/删除，历史预约仍能显示当时的姓名
                 order.setDoctorId(chosen.getId());
@@ -433,6 +442,8 @@ public class BookingService {
             log.info("建预约单 id={} hospital={} external={}",
                     order.getId(), req.hospitalCode(), result.externalNo());
             return order;
+            });
+            return Objects.requireNonNull(created, "预约事务未返回结果");
         } finally {
             lock.unlock();
             /*
@@ -546,7 +557,6 @@ public class BookingService {
      * 占用新号后先在事务内确认本地更新可写，再取消院方旧号。
      * 取消失败时退回新号并回滚本地事务。
      */
-    @Transactional
     public BookingOrder reschedule(long userId, long id, RescheduleRequest req) {
         BookingOrder order = get(userId, id, true);
         requireReschedulable(order);
@@ -583,16 +593,19 @@ public class BookingService {
         Long targetScheduleId = targetSchedule == null ? null : targetSchedule.getId();
         boolean scheduleChanged = !java.util.Objects.equals(oldScheduleId, targetScheduleId);
         if (sameTime) {
-            if (scheduleChanged) {
-                moveSchedule(oldScheduleId, targetScheduleId);
-                order.setDoctorScheduleId(targetScheduleId);
-            }
-            order.setDoctorId(targetDoctorId);
-            order.setDoctorName(targetDoctorName);
-            if (bookingMapper.updateById(order) == 0) {
-                throw new BizException(40905, "这张预约单刚刚被其他操作修改过，请刷新后重试。");
-            }
-            return order;
+            BookingOrder updated = transactionTemplate.execute(status -> {
+                if (scheduleChanged) {
+                    moveSchedule(oldScheduleId, targetScheduleId);
+                    order.setDoctorScheduleId(targetScheduleId);
+                }
+                order.setDoctorId(targetDoctorId);
+                order.setDoctorName(targetDoctorName);
+                if (bookingMapper.updateById(order) == 0) {
+                    throw new BizException(40905, "这张预约单刚刚被其他操作修改过，请刷新后重试。");
+                }
+                return order;
+            });
+            return Objects.requireNonNull(updated, "改约事务未返回结果");
         }
 
         HospitalAdapter adapter = adapters.of(order.getHospitalCode());
@@ -609,6 +622,7 @@ public class BookingService {
             throw new BizException(40903, "该时段正在被其他人预约，请稍后重试");
         }
         try {
+            BookingOrder updated = transactionTemplate.execute(status -> {
             var matched = querySlots(order.getHospitalCode(), order.getDepartment(),
                     newVisitTime.toLocalDate())
                     .stream()
@@ -655,6 +669,8 @@ public class BookingService {
             }
             log.info("改约成功 order={} {} -> {}", id, oldTime, newVisitTime);
             return order;
+            });
+            return Objects.requireNonNull(updated, "改约事务未返回结果");
         } finally {
             lock.unlock();
             if (!lock.isHeldByCurrentThread() && !lock.hasQueuedThreads()) {
@@ -724,6 +740,45 @@ public class BookingService {
             throw new BizException(40905, "预约单已被其他操作修改，请刷新后重试");
         }
         log.info("患者自助签到 order={} hospital={}", id, order.getHospitalCode());
+        return order;
+    }
+
+    /**
+     * 撤销自助签到：把本地记录的 checkinAt 清回 NULL。
+     *
+     * <p>与 {@link #checkIn} 一样幂等：本来就没签到直接返回原单。
+     * 已完成/已取消的单不允许再改签到记录。MyBatis-Plus 的 updateById
+     * 默认忽略 null 字段，所以这里用 LambdaUpdateWrapper 显式 set(checkinAt, null)，
+     * 否则接口看着成功、刷新后又回来了。
+     */
+    @Transactional
+    public BookingOrder undoCheckIn(long userId, long id) {
+        BookingOrder order = get(userId, id);
+
+        if (BookingOrder.STATUS_COMPLETED.equals(order.getStatus())
+                || BookingOrder.STATUS_CANCELLED.equals(order.getStatus())) {
+            throw new BizException(40904, "这个预约已结束，不能再撤销到院记录。");
+        }
+        if (order.getCheckinAt() == null) {
+            return order;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        int updated = bookingMapper.update(null, new LambdaUpdateWrapper<BookingOrder>()
+                .eq(BookingOrder::getId, id)
+                .eq(BookingOrder::getUserId, userId)
+                .eq(BookingOrder::getVersion, order.getVersion())
+                .set(BookingOrder::getCheckinAt, null)
+                .set(BookingOrder::getVersion, order.getVersion() + 1)
+                .set(BookingOrder::getUpdatedAt, now));
+        if (updated == 0) {
+            throw new BizException(40905, "这张预约单刚刚被其他操作修改过，请刷新后重试。");
+        }
+
+        order.setCheckinAt(null);
+        order.setVersion(order.getVersion() + 1);
+        order.setUpdatedAt(now);
+        log.info("患者撤销自助签到 order={} hospital={}", id, order.getHospitalCode());
         return order;
     }
 

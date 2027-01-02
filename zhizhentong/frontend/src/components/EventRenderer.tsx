@@ -1,38 +1,33 @@
 /* ------------------------------------------------------------------
  * EventRenderer —— 生成式 UI 的客户端一侧（docs/10 D7）
  *
- * AI 编排迁到 Spring Boot 之后只有一条渲染路径：按 type 用本地组件渲染
- * （AgentCards.tsx）。Java 侧没有 React 运行时，不产出 html。
+ * 两条渲染路径：
+ *   1. 服务端已渲染好的 html → 直接用（首帧快，无 hydration 成本）
+ *   2. 无 html 或需要接管交互 → 按 type 用本地组件 + props 渲染
  *
- * 旧 BFF 的"服务端 renderToString 出 html"那条路已经删掉：
- * 事件里的 html 恒为 null，留着一个不会走到的 dangerouslySetInnerHTML
- * 分支只是多一处零收益的攻击面。
+ * 这里优先用 html：卡片是纯展示的，服务端已经算好了 DOM，
+ * 客户端再做一遍是浪费。把 props 路径留给将来的交互卡。
  * ------------------------------------------------------------------ */
 
 import type { StreamEvent } from '../hooks/useEventStream';
 import { useTts } from '../hooks/useTts';
-import { Link } from 'react-router-dom';
-import type { BookingAlternative, BookingPreview } from '@shared/types/contract';
+import { Link, useInRouterContext } from 'react-router-dom';
+import type { BookingAlternative, BookingPreview, Source } from '@shared/types/contract';
 import { WaitingIndicator } from './WaitingIndicator';
-import { CaveatCard, DepartmentCard, EmergencyCard, TimelineCard } from './AgentCards';
+import { CaveatCard, DepartmentCard, EmergencyCard, ReviewTraceCard, SourcesCard, TimelineCard } from './AgentCards';
 import { ChevronRightIcon } from './ui/icons';
 
-/** 未渲染的上下文事件：折叠成一行浅色说明，不干扰主内容 */
-function MetaLine({ label }: { label: string }) {
+/** 服务端渲染的卡片：直接注入 HTML */
+function ServerCard({ html }: { html: string }) {
   return (
-    <div className="flex items-center gap-2 text-xs text-gray-400">
-      <span className="h-px w-4 bg-gray-200" />
-      {label}
-    </div>
+    <div
+      className="animate-fade-up"
+      // 内容由本仓库自己的 server/render/registry.tsx 产出，
+      // 不含用户输入的原样拼接（所有文本都经过 React 转义），
+      // 因此这里注入是安全的。
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
   );
-}
-
-/**
- * 0~1 的分数 → 百分比。
- * 缺失时给 "—" 而不是 0：0 分会被读成"很不安全"，语义完全不同。
- */
-function pct(v?: number) {
-  return typeof v === 'number' ? `${Math.round(v * 100)}%` : '—';
 }
 
 /**
@@ -112,7 +107,7 @@ export function BookingPreviewCard({ preorder }: { preorder: BookingPreview }) {
   const to = `/booking?${params.toString()}`;
 
   return (
-    <div className="animate-fade-up rounded-xl border border-brand-200 bg-surface">
+    <div className="animate-fade-up overflow-hidden rounded-2xl border border-brand-200 bg-surface shadow-apple">
       <div className="border-b border-brand-100 bg-brand-50/60 px-4 py-2.5">
         <span className="text-xs font-medium text-brand-700">可预约号源</span>
       </div>
@@ -159,7 +154,7 @@ function BookingAlternativesCard({
   options: BookingAlternative[];
 }) {
   return (
-    <div className="animate-fade-up rounded-xl border border-amber-200 bg-surface">
+    <div className="animate-fade-up overflow-hidden rounded-2xl border border-amber-200 bg-surface shadow-apple">
       <div className="border-b border-amber-100 bg-amber-50/60 px-4 py-2.5">
         <span className="text-xs font-medium text-amber-800">AI 备选方案</span>
       </div>
@@ -207,82 +202,6 @@ function BookingAlternativesCard({
   );
 }
 
-const DECISION_LABEL: Record<string, string> = {
-  triage: '分诊',
-  retrieve: '循证检索',
-  schedule: '号源排程',
-  multi: '协同调度',
-  done: '常规回应',
-};
-
-function formatPlanLabel(decision: string, reason?: string): string {
-  const label = DECISION_LABEL[decision] ?? decision;
-  const trimmed = reason?.trim();
-  return trimmed ? `调度（${label}）：${trimmed}` : `调度：${label}`;
-}
-
-function summarizeArgs(args: Record<string, unknown>): string {
-  const json = JSON.stringify(args);
-  return json.length > 80 ? `${json.slice(0, 80)}…` : json;
-}
-
-function ProcessTrace({ steps }: { steps: StreamEvent[] }) {
-  if (steps.length === 0) return null;
-  return (
-    <details className="group">
-      <summary className="inline-flex cursor-pointer select-none list-none items-center gap-1 rounded py-0.5 pr-1 text-xs leading-relaxed text-gray-500 transition-colors hover:text-brand-700 [&::-webkit-details-marker]:hidden">
-        <ChevronRightIcon size={11} className="shrink-0 text-gray-400 transition-transform duration-150 group-open:rotate-90" />
-        AI 处理过程 · {steps.length} 步
-      </summary>
-      <ol className="mt-1.5 space-y-1">
-        {steps.map((e, i) => {
-          let label: string;
-          let extra: string | null = null;
-          let safety = false;
-          switch (e.type) {
-            case 'plan':
-              label = formatPlanLabel(e.decision, e.reason);
-              break;
-            case 'tool_call':
-              label = `调用工具 ${e.name}`;
-              extra = summarizeArgs(e.args);
-              break;
-            case 'tool_result': {
-              const sources = e.name === 'hybrid_search'
-                ? ((e.result as { sources?: Array<{ title?: unknown }> } | null)?.sources ?? [])
-                : [];
-              const titles = sources.map((s) => (typeof s?.title === 'string' ? s.title : '')).filter(Boolean);
-              if (e.name === 'hybrid_search' && e.ok) {
-                label = `检索到 ${sources.length} 条循证依据`;
-                extra = titles.length > 0 ? `：${titles.join('、')}` : null;
-              } else {
-                label = `${e.name} · ${e.ok ? '成功' : '失败'}`;
-                safety = !e.ok;
-              }
-              break;
-            }
-            case 'retry':
-              label = `自检未通过 · 第 ${e.round} 次重试`;
-              safety = true;
-              break;
-            default:
-              return null;
-          }
-          return (
-            <li key={`${e.type}-${i}`} className="flex items-start gap-2 text-xs leading-relaxed text-gray-500">
-              <span aria-hidden="true" className={`mt-2 h-1 w-1 shrink-0 rounded-full ${safety ? 'bg-alert-solid' : 'bg-gray-300'}`} />
-              <span className={safety ? 'font-medium text-alert' : undefined}>
-                {label}
-                {extra ? <span className="ml-1 break-all text-gray-400">{extra}</span> : null}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-    </details>
-  );
-}
-
 function SpeakerIcon({ speaking }: { speaking: boolean }) {
   return (
     <svg
@@ -312,6 +231,122 @@ function SpeakerIcon({ speaking }: { speaking: boolean }) {
   );
 }
 
+const DECISION_LABEL: Record<string, string> = {
+  triage: '分诊',
+  retrieve: '循证检索',
+  schedule: '号源排程',
+  multi: '协同调度',
+  done: '常规回应',
+};
+
+function formatPlanLabel(decision: string, reason?: string): string {
+  const label = DECISION_LABEL[decision] ?? decision;
+  const trimmedReason = reason?.trim();
+  return trimmedReason ? `调度（${label}）：${trimmedReason}` : `调度：${label}`;
+}
+
+/** args 摘要：JSON 截断到约 80 字，够看清「查了什么」就行，不倾倒完整参数 */
+function summarizeArgs(args: Record<string, unknown>): string {
+  const json = JSON.stringify(args);
+  return json.length > 80 ? `${json.slice(0, 80)}…` : json;
+}
+
+/**
+ * 「AI 处理过程」折叠块（docs/24 暂缓项 3 的落地）。
+ *
+ * <p>过程事件（plan/tool_call/tool_result/retry）原来以单行灰色 MetaLine
+ * 散落在回答里，患者不该一边读结论一边读调度日志。现在结论留在外面、
+ * 过程收进里面：默认收起，标题报步数，想核对的人点开逐步看。
+ *
+ * <p>两类内容仍外露、不进轨迹：review_trace 自检结果面板，以及
+ * tool_result 带 html 时的 RAG 依据卡 —— 它们是「结论的证据」，
+ * 不是过程日志；轨迹里只为后者列一行步骤。
+ *
+ * <p>retry（自检打回重做）与失败的工具调用是安全相关事件，
+ * 用 alert 语义色高亮 —— 这是本块唯一的彩色，其余一律灰字。
+ */
+function ProcessTrace({ steps }: { steps: StreamEvent[] }) {
+  if (steps.length === 0) return null;
+
+  return (
+    <details className="group">
+      <summary
+        className={
+          'inline-flex cursor-pointer select-none list-none items-center gap-1 rounded ' +
+          'py-0.5 pr-1 text-xs leading-relaxed text-gray-500 transition-colors ' +
+          'hover:text-brand-700 [&::-webkit-details-marker]:hidden'
+        }
+      >
+        <ChevronRightIcon
+          size={11}
+          className="shrink-0 text-gray-400 transition-transform duration-150 group-open:rotate-90"
+        />
+        AI 处理过程 · {steps.length} 步
+      </summary>
+      <ol className="mt-1.5 space-y-1 group-open:animate-slide-down">
+        {steps.map((e, i) => {
+          let label: string;
+          let extra: string | null = null;
+          let safety = false;
+          switch (e.type) {
+            case 'plan':
+              label = formatPlanLabel(e.decision, e.reason);
+              break;
+            case 'tool_call':
+              label = `调用工具 ${e.name}`;
+              extra = summarizeArgs(e.args);
+              break;
+            case 'tool_result': {
+              /*
+               * 检索类工具把 RAG 来源放在 result.sources 里（retrieval.ts
+               * 复用 tool_result 承载引用）。轨迹里直接报出检索到几条、
+               * 标题是什么，患者点开过程就能核对结论依据了哪几条资料；
+               * 完整摘要仍由外露的引用卡展示。
+               */
+              const sources =
+                e.name === 'hybrid_search'
+                  ? ((e.result as { sources?: Array<{ title?: unknown }> } | null)?.sources ?? [])
+                  : [];
+              const titles = sources
+                .map((s) => (typeof s?.title === 'string' ? s.title : ''))
+                .filter(Boolean);
+              if (e.name === 'hybrid_search' && e.ok) {
+                label = `检索到 ${sources.length} 条循证依据`;
+                extra = titles.length > 0 ? `：${titles.join('、')}` : null;
+              } else {
+                label = `${e.name} · ${e.ok ? '成功' : '失败'}`;
+                safety = !e.ok;
+              }
+              break;
+            }
+            case 'retry':
+              label = `自检未通过 · 第 ${e.round} 次重试`;
+              safety = true;
+              break;
+            default:
+              return null;
+          }
+          return (
+            <li
+              key={`${e.type}-${i}`}
+              className="flex items-start gap-2 text-xs leading-relaxed text-gray-500"
+            >
+              <span
+                aria-hidden="true"
+                className={`mt-2 h-1 w-1 shrink-0 rounded-full ${safety ? 'bg-alert-solid' : 'bg-gray-300'}`}
+              />
+              <span className={safety ? 'font-medium text-alert' : undefined}>
+                {label}
+                {extra ? <span className="ml-1 break-all text-gray-400">{extra}</span> : null}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
+
 export function EventRenderer({
   event,
   onQuickReply,
@@ -323,42 +358,46 @@ export function EventRenderer({
 }) {
   switch (event.type) {
     /*
-     * 卡片：全部由本地组件渲染。
-     *
-     * 迁移初期这里还留着"有 html 就用 ServerCard"的分支，而 Java 侧不产生 html，
-     * 结果是卡片全部静默消失 —— 用户只看到一句「建议优先挂「神经内科」」，
-     * 红色急症卡也没了。现在只有一条路，不会再出现"看着有代码、实际不渲染"。
+     * 卡片：有服务端渲染产物（zhidao BFF）则直接注入 html；
+     * web 版本的 Java 编排不产出 html，按同一套视觉本地组件渲染。
      */
     case 'department_card':
-      return <DepartmentCard departments={event.departments} />;
+      return event.html ? (
+        <ServerCard html={event.html} />
+      ) : (
+        <DepartmentCard departments={event.departments} />
+      );
     case 'emergency':
-      return <EmergencyCard redFlag={event.redFlag} />;
+      return event.html ? (
+        <ServerCard html={event.html} />
+      ) : (
+        <EmergencyCard redFlag={event.redFlag} />
+      );
     case 'caveat':
-      return <CaveatCard text={event.text} />;
-
+      return event.html ? <ServerCard html={event.html} /> : <CaveatCard text={event.text} />;
     case 'timeline_card':
-      return <TimelineCard tasks={event.tasks} />;
-
-    /*
-     * 质检轨迹：四维打分折叠成一行。
-     * 不放大成卡片是有意的 —— 用户关心的是"该挂哪个科"，
-     * 安全分是给答辩演示和排查用的，占一块版面反而干扰阅读。
-     */
+      return event.html ? (
+        <ServerCard html={event.html} />
+      ) : (
+        <TimelineCard tasks={event.tasks} />
+      );
     case 'review_trace':
+      if (event.html) return <ServerCard html={event.html} />;
       return event.scores ? (
-        <MetaLine
-          label={`质检：安全 ${pct(event.scores.safety)} / 准确 ${pct(event.scores.accuracy)}`}
+        <ReviewTraceCard
+          scores={event.scores}
+          action={event.action === 'retry' ? 'retry' : 'pass'}
         />
       ) : null;
 
-    /* 追问：文字 + 可点击快捷选项 */
+    /* 追问：文字说明 + 可点击快捷选项 */
     case 'clarify':
       return (
-        <div className="animate-fade-up rounded-xl border border-brand-200 bg-brand-50 p-4">
+        <div className="animate-fade-up rounded-2xl border border-brand-200 bg-brand-50 p-4 shadow-apple">
           <div className="mb-1 text-xs font-medium text-brand-700">需要补充</div>
           <p className="whitespace-pre-line text-sm text-gray-800">{event.question}</p>
           {event.options && event.options.length > 0 ? (
-            <div className="mt-2 flex flex-wrap gap-1.5">
+            <div className="mt-3 flex flex-wrap gap-2">
               {event.options.map((opt) => (
                 <button
                   key={opt}
@@ -367,7 +406,7 @@ export function EventRenderer({
                   onClick={() => {
                     if (!quickReplyDisabled) onQuickReply?.(opt);
                   }}
-                  className="rounded-full border border-brand-300 bg-surface px-2.5 py-1 text-xs text-brand-700 transition-colors hover:bg-brand-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-full border border-brand-200 bg-surface px-3 py-1 text-xs font-medium text-brand-700 shadow-sm transition-[transform,background-color,border-color] duration-150 ease-spring hover:border-brand-400 hover:bg-brand-100 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {opt}
                 </button>
@@ -393,17 +432,54 @@ export function EventRenderer({
     case 'booking_alternatives':
       return <BookingAlternativesCard reason={event.reason} options={event.options} />;
 
-    /* 过程事件折叠到 TurnView 的 ProcessTrace 中 */
+    /* 过程事件不再单行散落：TurnView 把它们聚合成「AI 处理过程」折叠块。
+       tool_result 带 html 时的 RAG 依据卡仍外露（它是证据，不是日志） */
     case 'plan':
     case 'retry':
     case 'tool_call':
-    case 'tool_result':
+      return null;
+    case 'tool_result': {
+      if (event.html) return <ServerCard html={event.html} />;
+      const sources = (event.result as { sources?: Source[] } | null)?.sources;
+      return sources && sources.length > 0 ? <SourcesCard sources={sources} /> : null;
+    }
     case 'token':
     case 'done':
       return null;
     default:
       return null;
   }
+}
+
+export function FallbackBookingEntry({ departments }: { departments: string[] }) {
+  const inRouter = useInRouterContext();
+  const primary = departments[0];
+  if (!primary) return null;
+
+  const params = new URLSearchParams({
+    department: primary,
+    departments: departments.join(','),
+  });
+  const to = `/booking?${params.toString()}`;
+  const btnClass =
+    'inline-flex h-9 shrink-0 items-center rounded-lg bg-action px-4 text-sm font-medium text-white transition-colors hover:bg-action-hover';
+
+  return (
+    <div className="animate-fade-up flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-brand-200 bg-surface px-4 py-3 shadow-apple">
+      <div className="text-sm text-gray-700">
+        前往挂号页查看「<span className="font-medium text-gray-900">{primary}</span>」最新院区与可用时段
+      </div>
+      {inRouter ? (
+        <Link to={to} className={btnClass}>
+          去挂号
+        </Link>
+      ) : (
+        <a href={to} className={btnClass}>
+          去挂号
+        </a>
+      )}
+    </div>
+  );
 }
 
 /** 一轮对话的整体渲染 */
@@ -422,9 +498,20 @@ export function TurnView({
   onQuickReply?: (text: string) => void;
   quickReplyDisabled?: boolean;
 }) {
-  const processSteps = events.filter(
-    (e) => e.type === 'plan' || e.type === 'tool_call' || e.type === 'tool_result' || e.type === 'retry',
+  const hasBookingPreview = events.some((e) => e.type === 'booking_preview_card');
+  const deptCard = events.find(
+    (e): e is Extract<StreamEvent, { type: 'department_card' }> => e.type === 'department_card',
   );
+  const fallbackDepartments = (deptCard?.departments ?? [])
+    .map((d) => d.name.trim())
+    .filter((name) => Boolean(name) && name !== '门诊导诊台');
+
+  /* 过程事件聚合成折叠轨迹，放在回答与卡片之后：先结论，后过程 */
+  const processSteps = events.filter(
+    (e) =>
+      e.type === 'plan' || e.type === 'tool_call' || e.type === 'tool_result' || e.type === 'retry',
+  );
+
   return (
     <div className="space-y-3">
       {/* 用户气泡：右对齐 */}
@@ -454,9 +541,11 @@ export function TurnView({
 
         <ProcessTrace steps={processSteps} />
 
-        {status === 'streaming' && !text ? (
-          <WaitingIndicator events={events} />
+        {status === 'done' && !hasBookingPreview && fallbackDepartments.length > 0 ? (
+          <FallbackBookingEntry departments={fallbackDepartments} />
         ) : null}
+
+        {status === 'streaming' ? <WaitingIndicator events={events} /> : null}
       </div>
     </div>
   );

@@ -38,6 +38,9 @@ public class DoctorBriefToken {
     /** 0 未撤销 / 1 已撤销 */
     private Integer revoked;
 
+    /** 撤销时间（撤销时写入，用于患者端分享记录展示） */
+    private LocalDateTime revokedAt;
+
     private String viewerIp;
 
     @TableField(fill = FieldFill.INSERT)

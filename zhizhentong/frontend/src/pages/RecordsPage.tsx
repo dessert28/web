@@ -1,9 +1,10 @@
 /* ------------------------------------------------------------------
  * 我的病历 —— 跨院时间轴（真实数据）
  *
- * 这一页从"说明性页面"改成了**真读后端**：就诊记录按院区分组、
- * 提醒任务可标记完成。这是 HANDOFF §二·五 里排第一的补齐项 ——
- * 不接后端，「跨院」这个核心卖点在演示里根本看不见。
+ * 这一页从"说明性页面"改成了**真读后端**：就诊记录默认混排成跨院
+ * 统一时间轴（也可切换为按院区分组）、提醒任务可标记完成。
+ * 这是 HANDOFF §二·五 里排第一的补齐项 —— 不接后端，
+ * 「跨院」这个核心卖点在演示里根本看不见。
  *
  * 三个刻意的设计：
  *
@@ -14,9 +15,9 @@
  * 2. **院区用颜色区分**。
  *    「跨院」的关键是"这两个东西来自不同医院"，颜色是最快的传达方式。
  *
- * 3. **每条提醒都显示 reason**。
+ * 3. **每条提醒都带 reason**。
  *    这是提醒引擎的核心主张：不是闹钟，是"系统理解了你的记录后想到的"。
- *    藏着不显示等于白做。
+ *    折叠在「判断依据」里，点开即见；完整列表默认收起，只露最近一条。
  * ------------------------------------------------------------------ */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -26,9 +27,12 @@ import {
   getProfile,
   getRecords,
   getReminders,
+  getSlots,
   markReminder,
+  displayHospitalName,
   hospitalName,
   loadHospitalCatalog,
+  rescheduleBooking,
   shortDate,
   type BackendFailure,
   type BookingOrder,
@@ -36,27 +40,42 @@ import {
   type MedicalRecord,
   type PatientProfile,
   type ReminderTask,
+  type SlotItem,
 } from '../lib/api';
 import { SubPageHeader } from '../components/ui/SubPageHeader';
 import { SectionTitle } from '../components/ui/SectionTitle';
 import { Clamp, Fold } from '../components/ui/Fold';
-import { ChevronRightIcon, PlusIcon } from '../components/ui/icons';
+import { ChevronRightIcon, LockIcon, PlusIcon } from '../components/ui/icons';
 import { QueueEstimateCard } from '../components/QueueEstimateCard';
 import { CancelBookingButton } from '../components/CancelBookingButton';
 import { ReportSection } from '../components/ReportSection';
 import { PrivacySection } from '../components/PrivacySection';
-import { detectDuplicateExams } from '../lib/exam/duplicate';
-import { detectUploadMetaConflict, type ExtractionDraft } from '../lib/exam/extract';
+import { detectDuplicateExams, type DuplicateFinding } from '../lib/exam/duplicate';
+import { actionableReminders, activeBookings } from '../lib/reminders';
+import {
+  detectUploadMetaConflict,
+  type ExtractionDraft,
+} from '../lib/exam/extract';
 import { confirmUpload, prepareUpload } from '../lib/db/upload';
 import { ExtractionReview } from '../components/ExtractionReview';
 import { IMAGE_PRIVACY_NOTICE } from '../lib/db/ocr';
 
 /** 院区配色。同一个 code 永远同一个颜色，跨页面一致 */
-const HOSPITAL_TONE: Record<string, string> = {
-  'Z2-JFL': 'bg-brand-50 text-brand-700 border-brand-200',
+const HOSPITAL_TONE: Record<string, { badge: string; dot: string }> = {
+  'Z2-JFL': {
+    badge: 'bg-brand-50 text-brand-700 border-brand-200',
+    dot: 'bg-brand-500',
+  },
+  'Z2-BJ': {
+    badge: 'bg-appt-soft text-appt border-appt-line',
+    dot: 'bg-appt',
+  },
 };
 
-const TONE_FALLBACK = 'bg-gray-50 text-gray-600 border-gray-200';
+const TONE_FALLBACK = {
+  badge: 'bg-gray-50 text-gray-600 border-gray-200',
+  dot: 'bg-gray-300',
+};
 
 interface DataState {
   loading: boolean;
@@ -97,11 +116,12 @@ export default function RecordsPage() {
       return;
     }
 
-    // 并行拉三份；任何一份失败都优先显示失败原因（后端挂了时三份都会失败）
-    const [rec, rem, prof] = await Promise.all([
+    // 并行拉取；任何一份失败都优先显示失败原因（后端挂了时都会失败）
+    const [rec, rem, prof, bk] = await Promise.all([
       getRecords(),
       getReminders(),
       getProfile(),
+      getBookings(),
       // 目录只用来把 Z2-JFL 翻译成院区名，失败不影响这一页的其它内容
       loadHospitalCatalog(),
     ]);
@@ -116,7 +136,8 @@ export default function RecordsPage() {
       loading: false,
       failure: null,
       records: rec.ok ? rec.data.records : [],
-      reminders: rem.ok ? rem.data : [],
+      // 与首页同一口径：关联预约已过期/取消的提醒不再展示
+      reminders: rem.ok ? actionableReminders(rem.data, bk.ok ? bk.data : [], new Date()) : [],
       profile: prof.ok ? prof.data : null,
     });
   }, []);
@@ -124,6 +145,26 @@ export default function RecordsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 重复检查只算一次：重复检查卡与时间轴上的小标记共用同一份结果
+  const duplicateFindings = useMemo(
+    () =>
+      detectDuplicateExams(
+        state.records.map((r) => ({
+          id: r.id,
+          hospitalCode: r.hospitalCode,
+          visitDate: r.visitDate,
+          department: r.department,
+          ocrText: r.ocrText,
+          diagnosisBrief: r.diagnosisBrief,
+        })),
+      ),
+    [state.records],
+  );
+  const duplicateRecordIds = useMemo(
+    () => new Set(duplicateFindings.flatMap((f) => f.occurrences.map((o) => o.recordId))),
+    [duplicateFindings],
+  );
 
   const onMark = async (id: number, action: 'done' | 'skip') => {
     // 乐观更新：先本地移除，失败再恢复。等 3 秒才消失的按钮用户会连点
@@ -135,10 +176,12 @@ export default function RecordsPage() {
 
   /*
    * 顺序按"现在最想知道什么"排：
-   *   概览 → 上传 → 该做什么 → 这些记录说了什么 → 校验 → 预约 → 隐私
-   * 时间轴从页面最底部提到中间：它是这一页最值钱的部分，
-   * 排在六块内容之后等于要求患者先滚过六屏才看见。
+   *   档案卡（谁、多少、上传入口）→ 待办摘要 → 就诊记录（含重复检查）
+   *   → 看懂报告 → 我的预约 → 隐私
+   * 时间轴是第一屏主体；其余模块各自折叠成一行摘要，需要时再展开。
    */
+  const showUpload = uploadOpen || state.records.length === 0;
+
   return (
     <div className="space-y-6">
       <SubPageHeader
@@ -154,51 +197,26 @@ export default function RecordsPage() {
 
       {!state.loading && !state.failure ? (
         <>
-          <OverviewCard
+          <SummaryCard
             records={state.records}
+            profile={state.profile}
             reminderCount={state.reminders.length}
+            uploadOpen={showUpload && state.records.length > 0}
+            onToggleUpload={() => setUploadOpen((v) => !v)}
           />
 
-          {state.profile ? <ProfileStrip profile={state.profile} /> : null}
-
-          {/*
-            页内跳转。
-            这一页折完之后还有五块，手机上仍要划三四屏。老人不擅长
-            "滚到底再往回找"，找不到就等于没有 —— 所以把块名摆在前面。
-            只列记录多时才有意义的三块，其余块本来就在第一屏附近。
-          */}
-          {state.records.length >= 4 ? (
-            <nav aria-label="页内跳转" className="-mt-2 flex flex-wrap gap-1.5">
-              {[
-                { id: 'timeline', label: '就诊记录' },
-                { id: 'reports', label: '报告解读' },
-                { id: 'appointments', label: '我的预约' },
-              ].map((a) => (
-                <a
-                  key={a.id}
-                  href={`#${a.id}`}
-                  className="rounded-full border border-gray-200 bg-surface px-2.5 py-1 text-xs text-gray-600 transition-colors hover:border-brand-300 hover:text-brand-700"
-                >
-                  {a.label}
-                </a>
-              ))}
-            </nav>
-          ) : null}
-
-          <UploadSection
-            open={uploadOpen || state.records.length === 0}
-            onToggle={() => setUploadOpen((v) => !v)}
-            collapsible={state.records.length > 0}
-            onUploaded={load}
-          />
+          {showUpload ? <UploadSection onUploaded={load} /> : null}
 
           <RemindersSection items={state.reminders} onMark={onMark} />
 
           <div id="timeline" className="scroll-mt-32">
-            <TimelineSection records={state.records} />
+            <TimelineSection
+              records={state.records}
+              duplicateRecordIds={duplicateRecordIds}
+              duplicateFindings={duplicateFindings}
+            />
           </div>
 
-          <DuplicateExamSection records={state.records} />
           {/* 影像 / 心电 / 内镜：结论型报告单独一块，与化验数值分开看 */}
           <div id="reports" className="scroll-mt-32">
             <ReportSection records={state.records} />
@@ -219,49 +237,145 @@ export default function RecordsPage() {
 }
 
 /**
- * 概览：三件事 —— 有多少、在哪几家、还有几件没办。
- *
- * <p>不做成三张 Stat 卡：这一页已经有七八个卡片区块了，
- * 顶上也来三张会让第一屏完全被"容器"占满。一行字加一条细线足够。
+ * 档案概览：合并原「概览卡 + 患者信息条 + 上传横幅」。
+ * 第一行是身份（年龄/性别/过敏/慢病），第二行是数字与最近一次就诊，
+ * 右侧一个上传入口；上传表单点开后才在下方展开。
  */
-function OverviewCard({
+function SummaryCard({
   records,
+  profile,
   reminderCount,
+  uploadOpen,
+  onToggleUpload,
 }: {
   records: MedicalRecord[];
+  profile: PatientProfile | null;
   reminderCount: number;
+  uploadOpen: boolean;
+  onToggleUpload: () => void;
 }) {
   const hospitals = new Set(records.map((r) => r.hospitalCode)).size;
   const last = [...records].sort((a, b) => b.visitDate.localeCompare(a.visitDate))[0];
 
-  if (records.length === 0) return null;
+  const facts: Array<{ label: string; value: string; tone?: 'alert' }> = [];
+  if (profile) {
+    if (profile.age != null) facts.push({ label: '年龄', value: `${profile.age} 岁` });
+    if (profile.gender) {
+      facts.push({
+        label: '性别',
+        value: profile.gender === 'MALE' ? '男' : profile.gender === 'FEMALE' ? '女' : '其他',
+      });
+    }
+    if (profile.allergies.length) {
+      facts.push({ label: '过敏史', value: profile.allergies.join('、'), tone: 'alert' });
+    }
+    if (profile.chronics.length) {
+      facts.push({ label: '慢病', value: profile.chronics.join('、') });
+    }
+  }
+
+  if (records.length === 0 && facts.length === 0) return null;
 
   return (
-    <div className="rounded-2xl border border-gray-200/80 bg-surface px-4 py-3 shadow-card">
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm text-gray-700">
-        <span className="text-lg font-semibold tabular-nums text-gray-900">{records.length}</span>
-        份记录
-        <span aria-hidden="true" className="text-gray-300">
-          ·
-        </span>
-        <span className="text-lg font-semibold tabular-nums text-gray-900">{hospitals}</span>
-        家医院
-        {reminderCount > 0 ? (
-          <>
-            <span aria-hidden="true" className="text-gray-300">
-              ·
-            </span>
-            <span className="text-lg font-semibold tabular-nums text-alert">{reminderCount}</span>
-            条待办
-          </>
+    <section className="rounded-2xl border border-gray-200/80 bg-surface p-4 shadow-card">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          {records.length > 0 ? (
+            <>
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm text-gray-700">
+                <span className="whitespace-nowrap">
+                  <span className="text-lg font-semibold tabular-nums text-gray-900">
+                    {records.length}
+                  </span>{' '}
+                  份记录
+                </span>
+                <span aria-hidden="true" className="text-gray-300">
+                  ·
+                </span>
+                <span className="whitespace-nowrap">
+                  <span className="text-lg font-semibold tabular-nums text-gray-900">
+                    {hospitals}
+                  </span>{' '}
+                  家医院
+                </span>
+                {reminderCount > 0 ? (
+                  <>
+                    <span aria-hidden="true" className="text-gray-300">
+                      ·
+                    </span>
+                    <span className="whitespace-nowrap">
+                      <span className="text-lg font-semibold tabular-nums text-alert">
+                        {reminderCount}
+                      </span>{' '}
+                      条待办
+                    </span>
+                  </>
+                ) : null}
+              </div>
+              {facts.length > 0 ? <ProfileFacts facts={facts} className="mt-2" /> : null}
+              {last ? (
+                <p className="mt-1.5 text-xs leading-relaxed text-gray-500">
+                  最近一次：{hospitalName(last.hospitalCode)} · {last.department ?? '未记录科室'} ·{' '}
+                  {shortDate(last.visitDate)}
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <>
+              {facts.length > 0 ? <ProfileFacts facts={facts} /> : null}
+              <p
+                className={
+                  'text-sm leading-relaxed text-gray-600' + (facts.length > 0 ? ' mt-2' : '')
+                }
+              >
+                还没有病历记录，上传第一份后跨院时间轴就开始积累。
+              </p>
+            </>
+          )}
+        </div>
+
+        {records.length > 0 ? (
+          <button
+            type="button"
+            onClick={onToggleUpload}
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-brand-300 bg-brand-50 px-3.5 text-xs font-medium text-brand-700 transition-colors hover:bg-brand-100"
+          >
+            {uploadOpen ? (
+              '收起上传'
+            ) : (
+              <>
+                <PlusIcon size={14} />
+                上传病历
+              </>
+            )}
+          </button>
         ) : null}
       </div>
-      {last ? (
-        <p className="mt-1 text-xs leading-relaxed text-gray-500">
-          最近一次：{hospitalName(last.hospitalCode)} · {last.department ?? '未记录科室'} ·{' '}
-          {shortDate(last.visitDate)}
-        </p>
-      ) : null}
+    </section>
+  );
+}
+
+function ProfileFacts({
+  facts,
+  className = '',
+}: {
+  facts: Array<{ label: string; value: string; tone?: 'alert' }>;
+  className?: string;
+}) {
+  return (
+    <div
+      className={
+        'flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-relaxed ' + className
+      }
+    >
+      {facts.map((f) => (
+        <span key={f.label} className="inline-flex items-baseline gap-1">
+          <span className="text-gray-400">{f.label}</span>
+          <span className={f.tone === 'alert' ? 'text-amber-800' : 'text-gray-700'}>
+            {f.value}
+          </span>
+        </span>
+      ))}
     </div>
   );
 }
@@ -293,18 +407,7 @@ function Skeleton() {
  * 用户在上传的那一刻最关心"这个文件会被传到哪"，
  * 那一刻给出的答案才有人读。
  */
-function UploadSection({
-  open,
-  onToggle,
-  collapsible,
-  onUploaded,
-}: {
-  open: boolean;
-  onToggle: () => void;
-  /** 有记录时才允许收起：一份都没有时这是唯一能做的事 */
-  collapsible: boolean;
-  onUploaded: () => void;
-}) {
+function UploadSection({ onUploaded }: { onUploaded: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   /**
    * 待确认的抽取草稿。
@@ -335,6 +438,7 @@ function UploadSection({
   const [department, setDepartment] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
+
   const metaConflict = useMemo(
     () => (draft ? detectUploadMetaConflict(draft, { hospitalCode, department }, hospitals) : null),
     [draft, hospitalCode, department, hospitals],
@@ -405,7 +509,7 @@ function UploadSection({
         text:
           kind === 'examOrder'
             ? '检查单已保存。到院页的指引已按这上面开的项目重算。'
-            : `已保存。原文留在本机，提交给服务器的是脱敏后的 ${r.redactedLength} 字（遮蔽 ${r.maskedCount} 处）。`,
+            : `已保存。文本原文留在本机；拍照/语音识别前单独提示并先脱敏。提交给服务器的是脱敏后的 ${r.redactedLength} 字（遮蔽 ${r.maskedCount} 处）。`,
       });
       setFile(null);
       setDraft(null);
@@ -426,48 +530,9 @@ function UploadSection({
     setMsg(null);
   };
 
-  if (!open) {
-    return (
-      <section>
-        <button
-          type="button"
-          onClick={onToggle}
-          className="flex w-full items-center gap-3 rounded-2xl border border-dashed border-gray-300 bg-surface/70 px-3.5 py-3 text-left transition-colors hover:border-brand-300"
-        >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
-            <PlusIcon size={16} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium text-gray-900">上传病历或检查单</span>
-            <span className="mt-0.5 block text-2xs leading-relaxed text-gray-500">
-              原文留在本机，只把脱敏后的文本发出去
-            </span>
-          </span>
-          <span aria-hidden="true" className="shrink-0 text-gray-300">
-            <ChevronRightIcon size={15} />
-          </span>
-        </button>
-      </section>
-    );
-  }
-
   return (
     <section>
-      <SectionTitle
-        action={
-          collapsible ? (
-            <button
-              type="button"
-              onClick={onToggle}
-              className="rounded px-1.5 py-0.5 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-800"
-            >
-              收起
-            </button>
-          ) : undefined
-        }
-      >
-        上传病历或检查单
-      </SectionTitle>
+      <SectionTitle>上传病历或检查单</SectionTitle>
 
       <div className="rounded-2xl border border-gray-200 bg-surface p-4">
         {/*
@@ -501,7 +566,7 @@ function UploadSection({
                 }}
                 aria-pressed={kind === o.v}
                 className={
-                  'flex-1 rounded-lg border px-3 py-2 text-left transition-colors ' +
+                  'min-h-10 flex-1 rounded-lg border px-3 py-2 text-left transition-colors ' +
                   (kind === o.v
                     ? 'border-brand-400 bg-brand-50/60'
                     : 'border-gray-200 bg-surface hover:border-gray-300')
@@ -528,7 +593,7 @@ function UploadSection({
               value={visitDate}
               max={new Date().toLocaleDateString('sv-SE')}
               onChange={(e) => setVisitDate(e.target.value)}
-              className="mt-1 block h-9 w-full rounded-lg border border-gray-200 px-2 text-sm text-gray-800"
+              className="mt-1 block h-10 w-full rounded-lg border border-gray-200 px-2 text-sm text-gray-800"
             />
           </label>
 
@@ -537,7 +602,7 @@ function UploadSection({
             <select
               value={hospitalCode}
               onChange={(e) => setHospitalCode(e.target.value)}
-              className="mt-1 block h-9 w-full rounded-lg border border-gray-200 px-2 text-sm text-gray-800"
+              className="mt-1 block h-10 w-full rounded-lg border border-gray-200 px-2 text-sm text-gray-800"
             >
               {hospitals.length === 0 ? (
                 // 目录没拉到时不要给一个假选项：那会让病历挂到一个不存在的院区
@@ -545,7 +610,7 @@ function UploadSection({
               ) : (
                 hospitals.map((h) => (
                   <option key={h.code} value={h.code}>
-                    {h.name}
+                    {displayHospitalName(h.name)}
                   </option>
                 ))
               )}
@@ -560,7 +625,7 @@ function UploadSection({
               onChange={(e) => setDepartment(e.target.value)}
               placeholder="如 内分泌科"
               list="upload-departments"
-              className="mt-1 block h-9 w-full rounded-lg border border-gray-200 px-2 text-sm text-gray-800"
+              className="mt-1 block h-10 w-full rounded-lg border border-gray-200 px-2 text-sm text-gray-800"
             />
             {/* 科室来自所选院区，减少手打出错 —— 手打错了病历会挂到不存在的科室下 */}
             <datalist id="upload-departments">
@@ -588,11 +653,38 @@ function UploadSection({
             onClick={startReview}
             // 草稿打开时禁用：必须先「确认保存」或「取消」，避免重复解析
             disabled={!file || busy || draft !== null}
-            className="h-9 rounded-lg bg-action px-4 text-sm font-medium text-white transition-colors hover:bg-action-hover disabled:cursor-not-allowed disabled:bg-gray-300"
+            className="inline-flex h-10 items-center rounded-lg bg-action px-4 text-sm font-medium text-white transition-colors hover:bg-action-hover disabled:cursor-not-allowed disabled:bg-gray-300"
           >
             {busy ? '处理中…' : draft ? '待确认' : '上传'}
           </button>
         </div>
+
+        {busy && !draft ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="relative mt-3 animate-fade-up overflow-hidden rounded-2xl border border-brand-200 bg-brand-50/55 px-3.5 py-3 shadow-card"
+          >
+            <span aria-hidden="true" className="privacy-laser-beam" />
+            <div className="relative z-10 flex items-center gap-2.5">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-surface text-brand-700 shadow-sm">
+                <LockIcon size={14} className="animate-pulse" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-brand-800">
+                  {file && file.type.startsWith('image/')
+                    ? '正在识别图文并执行出关口脱敏…'
+                    : '正在本机提取并执行端侧隐私脱敏…'}
+                </div>
+                <p className="mt-0.5 text-2xs text-gray-600">
+                  {file && file.type.startsWith('image/')
+                    ? '识别出的文本字段将在服务端出关口再次脱敏后回显校对。'
+                    : '原文留在本机浏览器中，不会上传到服务器。'}
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {draft ? (
           <div className="mt-3 space-y-2">
@@ -601,26 +693,35 @@ function UploadSection({
                 role="status"
                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
               >
-                <span>
+                <span className="leading-relaxed">
                   正文写的是{' '}
                   <strong className="font-medium">
                     {[
                       metaConflict.suggestedHospitalCode
-                        ? (metaConflict.suggestedHospitalName ?? metaConflict.detectedHospital ?? metaConflict.suggestedHospitalCode)
+                        ? (metaConflict.suggestedHospitalName
+                            ? displayHospitalName(metaConflict.suggestedHospitalName)
+                            : (metaConflict.detectedHospital ??
+                              metaConflict.suggestedHospitalCode))
                         : null,
                       metaConflict.suggestedDepartment,
-                    ].filter(Boolean).join(' · ')}
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </strong>
-                  ，与当前选择不同。可以保留手动选择，或一键修正。
+                  ，与当前所选不一致，是否修正？
                 </span>
                 <button
                   type="button"
                   onClick={() => {
-                    if (metaConflict.suggestedHospitalCode) setHospitalCode(metaConflict.suggestedHospitalCode);
-                    if (metaConflict.suggestedDepartment) setDepartment(metaConflict.suggestedDepartment);
+                    if (metaConflict.suggestedHospitalCode) {
+                      setHospitalCode(metaConflict.suggestedHospitalCode);
+                    }
+                    if (metaConflict.suggestedDepartment) {
+                      setDepartment(metaConflict.suggestedDepartment);
+                    }
                   }}
                   disabled={busy}
-                  className="shrink-0 rounded-lg border border-amber-300 bg-surface px-2.5 py-1 text-xs text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                  className="inline-flex h-10 shrink-0 items-center rounded-lg border border-amber-300 bg-surface px-3 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   一键修正
                 </button>
@@ -698,31 +799,10 @@ function BackendNotice({
       <button
         type="button"
         onClick={onRetry}
-        className="mt-2 rounded-lg border border-amber-300 bg-surface px-3 py-1 text-xs text-amber-800 hover:bg-amber-100"
+        className="mt-2 inline-flex h-10 items-center rounded-lg border border-amber-300 bg-surface px-4 text-xs text-amber-800 hover:bg-amber-100"
       >
         重试
       </button>
-    </div>
-  );
-}
-
-function ProfileStrip({ profile }: { profile: PatientProfile }) {
-  const items: Array<[string, string]> = [];
-  if (profile.age != null) items.push(['年龄', `${profile.age} 岁`]);
-  if (profile.gender) items.push(['性别', profile.gender === 'MALE' ? '男' : profile.gender === 'FEMALE' ? '女' : '其他']);
-  if (profile.allergies.length) items.push(['过敏史', profile.allergies.join('、')]);
-  if (profile.chronics.length) items.push(['慢病', profile.chronics.join('、')]);
-
-  if (items.length === 0) return null;
-
-  return (
-    <div className="flex flex-wrap gap-x-5 gap-y-2 rounded-xl border border-gray-200 bg-surface px-4 py-3">
-      {items.map(([k, v]) => (
-        <div key={k} className="text-sm">
-          <span className="text-xs text-gray-400">{k}</span>
-          <span className="ml-1.5 text-gray-800">{v}</span>
-        </div>
-      ))}
     </div>
   );
 }
@@ -736,9 +816,148 @@ function ProfileStrip({ profile }: { profile: PatientProfile }) {
  * <p>每张单下面挂一个排队估算卡。为什么不在列表里直接显示：
  * 估算要按单查（每单的时段不同），而且失败时不该拖垮整个列表。
  */
+/** 改约控件：选日期后列该院区该科室的可约时段，确认后调用后端原子改约。 */
+function RescheduleControl({
+  order,
+  onDone,
+}: {
+  order: BookingOrder;
+  onDone: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState(() => new Date().toLocaleDateString('sv-SE'));
+  const [slots, setSlots] = useState<SlotItem[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setLoading(true);
+    setSelected(null);
+    setMsg(null);
+    void (async () => {
+      const r = await getSlots({
+        hospitalCode: order.hospitalCode,
+        department: order.department,
+        date,
+      });
+      if (!alive) return;
+      if (r.ok) setSlots(r.data.filter((s) => s.remaining > 0));
+      else {
+        setSlots([]);
+        setMsg('号源查询失败，请稍后重试。');
+      }
+      setLoading(false);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [open, date, order.hospitalCode, order.department]);
+
+  async function submit() {
+    if (!selected) return;
+    setSaving(true);
+    setMsg(null);
+    const r = await rescheduleBooking(order.id, selected);
+    setSaving(false);
+    if (!r.ok) {
+      setMsg(
+        r.failure.kind === 'unreachable'
+          ? '改约服务连不上，请稍后重试。'
+          : 'message' in r.failure
+            ? r.failure.message
+            : '改约失败，请稍后重试。',
+      );
+      return;
+    }
+    setOpen(false);
+    onDone();
+  }
+
+  return (
+    <div className="mt-1.5">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex h-10 items-center text-xs text-gray-500 underline underline-offset-2 hover:text-gray-800"
+      >
+        {open ? '收起改约' : '改约'}
+      </button>
+      {open ? (
+        <div className="mt-2 rounded-lg border border-gray-200 bg-gray-50 p-2.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-gray-500">改约日期</span>
+            <input
+              type="date"
+              value={date}
+              min={new Date().toLocaleDateString('sv-SE')}
+              onChange={(e) => setDate(e.target.value)}
+              className="h-10 rounded-lg border border-gray-200 bg-surface px-2 text-xs text-gray-800 focus:border-brand-700"
+            />
+          </div>
+          {loading ? (
+            <p className="mt-2 text-xs text-gray-400">查询号源中…</p>
+          ) : slots.length === 0 ? (
+            <p className="mt-2 text-xs text-gray-400">这一天没有可改约的号源。</p>
+          ) : (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {slots.map((s) => {
+                const active = selected === s.visitTime;
+                return (
+                  <button
+                    key={s.visitTime}
+                    type="button"
+                    onClick={() => setSelected(s.visitTime)}
+                    className={
+                      'inline-flex h-10 items-center rounded-lg border px-3 text-xs ' +
+                      (active
+                        ? 'border-brand-500 bg-action text-white'
+                        : 'border-gray-200 bg-surface text-gray-700 hover:border-gray-300')
+                    }
+                  >
+                    {s.visitTime.slice(11, 16)}
+                    {s.doctorName ? (
+                      <span className={active ? 'ml-1 text-white/80' : 'ml-1 text-gray-400'}>
+                        {s.doctorName}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {msg ? <p className="mt-2 text-xs text-amber-700">{msg}</p> : null}
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              disabled={!selected || saving}
+              onClick={() => void submit()}
+              className="inline-flex h-10 items-center rounded-lg bg-action px-4 text-xs font-medium text-white hover:bg-action-hover disabled:bg-gray-300"
+            >
+              {saving ? '改约中…' : '确认改约'}
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setOpen(false)}
+              className="inline-flex h-10 items-center rounded-lg border border-gray-300 bg-surface px-4 text-xs text-gray-600 hover:bg-gray-50"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function AppointmentsSection() {
   const [orders, setOrders] = useState<BookingOrder[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
 
   /**
    * 抽成 useCallback 是为了给退号按钮用。
@@ -751,9 +970,7 @@ function AppointmentsSection() {
     void (async () => {
       const r = await getBookings();
       if (r.ok) {
-        setOrders(
-          r.data.filter((o) => o.status === 'CREATED' || o.status === 'CONFIRMED'),
-        );
+        setOrders(activeBookings(r.data, new Date()));
         setError(null);
       } else {
         setError(
@@ -772,67 +989,105 @@ function AppointmentsSection() {
     reload();
   }, [reload]);
 
-  if (orders === null) {
-    return (
-      <section>
-        <SectionTitle>我的预约</SectionTitle>
-        <div className="h-16 animate-pulse rounded-xl bg-gray-100" />
-      </section>
-    );
-  }
-
-  if (orders.length === 0) {
-    return (
-      <section>
-        <SectionTitle>我的预约</SectionTitle>
-        <div className="rounded-xl border border-gray-200 bg-surface p-4 text-sm text-gray-400">
-          {error ? `暂时读不到预约（${error}）` : '还没有进行中的预约。'}
-        </div>
-      </section>
-    );
-  }
+  const active = orders ?? [];
+  const next = [...active].sort((a, b) => a.visitTime.localeCompare(b.visitTime))[0];
 
   return (
     <section>
-      <SectionTitle>
+      <SectionTitle
+        action={
+          active.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setOpen((v) => !v)}
+              className="inline-flex h-10 items-center rounded px-2 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-800"
+            >
+              {open ? '收起' : `查看全部 ${active.length} 条`}
+            </button>
+          ) : undefined
+        }
+      >
         我的预约
-        <span className="ml-2 text-xs font-normal text-gray-400">{orders.length} 条</span>
+        {active.length > 0 ? (
+          <span className="ml-2 text-xs font-normal tabular-nums text-gray-400">
+            {active.length} 条
+          </span>
+        ) : null}
       </SectionTitle>
 
-      {/*
-        超过 2 条就折起。一个人同时挂三个科的情况很少，
-        真挂了三单也只关心最近那两单；多出来的点一下就能看到。
-      */}
-      <Clamp
-        items={orders}
-        initial={2}
-        itemKey={(o) => o.id}
-        gap="space-y-3"
-        render={(o) => (
-          <div className="rounded-xl border border-gray-200 bg-surface p-3">
-            <div className="flex items-baseline gap-2">
-              <span className="text-sm font-medium text-gray-900">
-                {hospitalName(o.hospitalCode)}
+      {orders === null ? (
+        <div className="h-12 animate-pulse rounded-xl bg-gray-100" />
+      ) : active.length === 0 ? (
+        <p className="rounded-xl border border-gray-200 bg-surface px-3.5 py-3 text-xs text-gray-400">
+          {error ? `暂时读不到预约（${error}）` : '还没有进行中的预约。'}
+        </p>
+      ) : !open ? (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="flex w-full items-center gap-2 rounded-xl border border-gray-200 bg-surface px-3.5 py-3 text-left transition-colors hover:border-brand-300"
+        >
+          <span className="min-w-0 flex-1">
+            {next ? (
+              <>
+                <span className="block text-sm font-medium text-gray-900">
+                  {hospitalName(next.hospitalCode)} · {next.department}
+                </span>
+                <span className="mt-0.5 block text-xs tabular-nums text-gray-500">
+                  {next.visitTime.slice(5, 10)} {next.visitTime.slice(11, 16)}
+                  {next.status === 'CREATED' ? ' · 待确认' : ''}
+                  {active.length > 1 ? ` · 还有 ${active.length - 1} 条` : ''}
+                </span>
+              </>
+            ) : (
+              <span className="text-sm text-gray-700">
+                {hospitalName(active[0]!.hospitalCode)} · {active[0]!.department}
               </span>
-              <span className="text-sm text-gray-600">{o.department}</span>
-              <span className="ml-auto text-xs tabular-nums text-gray-500">
-                {o.visitTime.slice(5, 10)} {o.visitTime.slice(11, 16)}
-              </span>
-            </div>
-            {o.status === 'CREATED' ? (
-              <p className="mt-0.5 text-xs text-amber-700">待确认（到院后请在自助机取号）</p>
-            ) : null}
+            )}
+          </span>
+          <span aria-hidden="true" className="shrink-0 text-gray-300">
+            <ChevronRightIcon size={15} />
+          </span>
+        </button>
+      ) : (
+        /*
+          超过 2 条就折起。一个人同时挂三个科的情况很少，
+          真挂了三单也只关心最近那两单；多出来的点一下就能看到。
+        */
+        <Clamp
+          items={active}
+          initial={2}
+          itemKey={(o) => o.id}
+          gap="space-y-3"
+          render={(o) => (
+            <div className="rounded-xl border border-gray-200 bg-surface p-3">
+              <div className="flex items-baseline gap-2">
+                <span className="text-sm font-medium text-gray-900">
+                  {hospitalName(o.hospitalCode)}
+                </span>
+                <span className="text-sm text-gray-600">{o.department}</span>
+                <span className="ml-auto text-xs tabular-nums text-gray-500">
+                  {o.visitTime.slice(5, 10)} {o.visitTime.slice(11, 16)}
+                </span>
+              </div>
+              {o.status === 'CREATED' ? (
+                <p className="mt-0.5 text-xs text-amber-700">待确认（到院后请在自助机取号）</p>
+              ) : null}
 
-            {/* 排队估算挂在这里：每单的时段不同，要分别算 */}
-            <div className="mt-2">
-              <QueueEstimateCard orderId={o.id} />
-            </div>
+              {/* 排队估算挂在这里：每单的时段不同，要分别算 */}
+              <div className="mt-2">
+                <QueueEstimateCard orderId={o.id} />
+              </div>
 
-            {/* 退号：能不能退由后端政策决定，前端只负责展示与确认 */}
-            <CancelBookingButton orderId={o.id} onCancelled={reload} />
-          </div>
-        )}
-      />
+              {/* 改约：同院区同科室换时间 */}
+              <RescheduleControl order={o} onDone={reload} />
+
+              {/* 退号：能不能退由后端政策决定，前端只负责展示与确认 */}
+              <CancelBookingButton orderId={o.id} onCancelled={reload} />
+            </div>
+          )}
+        />
+      )}
     </section>
   );
 }
@@ -844,61 +1099,105 @@ function RemindersSection({
   items: ReminderTask[];
   onMark: (id: number, action: 'done' | 'skip') => void;
 }) {
-  if (items.length === 0) {
-    return (
-      <section>
-        <SectionTitle>接下来要做的事</SectionTitle>
-        <div className="rounded-xl border border-gray-200 bg-surface p-4 text-sm text-gray-400">
-          暂时没有待办的提醒。
-        </div>
-      </section>
-    );
-  }
+  const [open, setOpen] = useState(false);
+  const sorted = useMemo(
+    () => [...items].sort((a, b) => a.dueAt.localeCompare(b.dueAt)),
+    [items],
+  );
+
+  if (sorted.length === 0) return null;
+
+  const next = sorted[0]!;
 
   return (
     <section>
-      <SectionTitle>接下来要做的事（{items.length}）</SectionTitle>
-      <div className="space-y-2">
-        {items.map((r) => (
-          <div key={r.id} className="rounded-xl border border-gray-200 bg-surface p-4">
-            <div className="flex items-start gap-2">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium text-gray-900">{r.title}</div>
-                {r.detail ? (
-                  <p className="mt-1 text-xs leading-relaxed text-gray-500">{r.detail}</p>
-                ) : null}
-                {/*
-                  reason 是提醒引擎的核心主张：不是闹钟，是"系统理解了
-                  你的记录后想到的"。藏在数据库里等于白做，所以显式展示。
-                */}
-                {r.reason ? (
-                  <p className="mt-1.5 rounded bg-gray-50 px-2 py-1 text-xs leading-relaxed text-gray-500">
-                    依据：{r.reason}
-                  </p>
-                ) : null}
-                <div className="mt-2 flex items-center gap-2">
-                  <span className="text-xs text-gray-400">{shortDate(r.dueAt)}</span>
-                  <button
-                    type="button"
-                    onClick={() => onMark(r.id, 'done')}
-                    className="ml-auto rounded px-2 py-0.5 text-xs text-brand-700 hover:bg-brand-50"
-                  >
-                    已完成
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onMark(r.id, 'skip')}
-                    className="rounded px-2 py-0.5 text-xs text-gray-400 hover:bg-gray-100"
-                  >
-                    忽略
-                  </button>
+      <SectionTitle
+        action={
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            className="inline-flex h-10 items-center rounded px-2 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-800"
+          >
+            {open ? '收起' : `查看全部 ${sorted.length} 条`}
+          </button>
+        }
+      >
+        接下来要做的事
+        <span className="ml-2 text-xs font-normal tabular-nums text-gray-400">
+          {sorted.length} 条
+        </span>
+      </SectionTitle>
+
+      {!open ? (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="flex w-full items-center gap-2.5 rounded-xl border border-gray-200 bg-surface px-3.5 py-3 text-left transition-colors hover:border-brand-300"
+        >
+          <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium text-gray-900">{next.title}</span>
+            <span className="mt-0.5 block text-xs text-gray-500">
+              {shortDate(next.dueAt)}
+              {sorted.length > 1 ? ` · 还有 ${sorted.length - 1} 条待办` : ''}
+            </span>
+          </span>
+          <span aria-hidden="true" className="shrink-0 text-gray-300">
+            <ChevronRightIcon size={15} />
+          </span>
+        </button>
+      ) : (
+        <div className="divide-y divide-gray-100 rounded-xl border border-gray-200 bg-surface">
+          {sorted.map((r) => (
+            <div key={r.id} className="p-3.5">
+              <div className="flex items-start gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className="text-sm font-medium text-gray-900">{r.title}</span>
+                    <span className="ml-auto text-xs tabular-nums text-gray-400">
+                      {shortDate(r.dueAt)}
+                    </span>
+                  </div>
+                  {r.detail ? (
+                    <p className="mt-1 text-xs leading-relaxed text-gray-500">{r.detail}</p>
+                  ) : null}
+                  {/*
+                    reason 是提醒引擎的核心主张：不是闹钟，是"系统理解了
+                    你的记录后想到的"。作为证据折起来，点开即见。
+                  */}
+                  {r.reason ? (
+                    <Fold label="判断依据" className="mt-1">
+                      <p className="rounded-lg bg-gray-50 px-2.5 py-1.5 text-xs leading-relaxed text-gray-500">
+                        {r.reason}
+                      </p>
+                    </Fold>
+                  ) : null}
+                  <div className="mt-1.5 flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onMark(r.id, 'done')}
+                      className="inline-flex h-10 items-center rounded-lg px-3 text-xs font-medium text-brand-700 hover:bg-brand-50"
+                    >
+                      已完成
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onMark(r.id, 'skip')}
+                      className="inline-flex h-10 items-center rounded-lg px-3 text-xs text-gray-400 hover:bg-gray-100"
+                    >
+                      忽略
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -917,84 +1216,132 @@ function RemindersSection({
  * <p>没有检出时整个区块不渲染：空状态提示"没有发现重复检查"
  * 只会让用户以为系统在邀功。
  */
-function DuplicateExamSection({ records }: { records: MedicalRecord[] }) {
-  const findings = useMemo(
-    () =>
-      detectDuplicateExams(
-        records.map((r) => ({
-          id: r.id,
-          hospitalCode: r.hospitalCode,
-          visitDate: r.visitDate,
-          department: r.department,
-          ocrText: r.ocrText,
-          diagnosisBrief: r.diagnosisBrief,
-        })),
-      ),
-    [records],
-  );
-
+function DuplicateExamBanner({ findings }: { findings: DuplicateFinding[] }) {
   if (findings.length === 0) return null;
 
   return (
-    <section>
-      <SectionTitle>
-        跨院重复检查
-        <span className="ml-2 text-xs font-normal text-gray-400">
-          发现 {findings.length} 项
+    <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2.5">
+      <div className="flex items-start gap-2">
+        <span className="mt-0.5 shrink-0 text-sm" aria-hidden="true">
+          🔁
         </span>
-      </SectionTitle>
-
-      <div className="space-y-2">
-        {findings.map((f) => (
-          <div
-            key={f.item}
-            className="rounded-xl border border-amber-200 bg-amber-50/60 p-4"
-          >
-            <div className="flex items-start gap-2">
-              <span className="mt-1 shrink-0 text-sm" aria-hidden="true">
-                🔁
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium text-amber-900">{f.message}</div>
-
-                {/* 两次检查的具体出处：用户要能自己核对，而不是只信一句结论 */}
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {f.occurrences.map((o, i) => (
-                    <span key={i} className="flex items-center gap-1.5">
-                      {i > 0 ? <span className="text-xs text-amber-400">→</span> : null}
-                      <span className="rounded border border-amber-200 bg-surface px-1.5 py-0.5 text-xs text-amber-800">
-                        {hospitalName(o.hospitalCode)} · {shortDate(o.visitDate)}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-
-                <p className="mt-1.5 text-xs leading-relaxed text-amber-700">{f.rationale}</p>
-              </div>
-            </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium text-amber-900">
+            发现 {findings.length} 项可能重复的检查
           </div>
-        ))}
-      </div>
+          <p className="mt-0.5 text-xs leading-relaxed text-amber-800">
+            就诊时可以告诉医生已经做过，避免重复。
+          </p>
 
-      <p className="mt-2 text-xs leading-relaxed text-gray-400">
-        我们只根据你上传的病历做提示，不知道医生的检查目的。是否真的重复，请让医生判断。
-      </p>
-    </section>
+          <div className="mt-2 space-y-1.5">
+            {findings.map((f) => {
+              const [first, second] = f.occurrences;
+              return (
+                <div key={f.item} className="rounded-lg bg-surface/80 px-2.5 py-1.5">
+                  <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs">
+                    <span className="font-medium text-amber-900">{f.item}</span>
+                    {first && second ? (
+                      <span className="text-amber-800">
+                        {hospitalName(first.hospitalCode)}{' '}
+                        <span className="tabular-nums">{monthDay(first.visitDate)}</span>
+                        <span aria-hidden="true"> → </span>
+                        {hospitalName(second.hospitalCode)}{' '}
+                        <span className="tabular-nums">{monthDay(second.visitDate)}</span>
+                        <span>
+                          {' '}
+                          · {f.gapDays === 0 ? '同一天' : `相隔 ${f.gapDays} 天`}
+                        </span>
+                      </span>
+                    ) : null}
+                  </div>
+                  <Fold label="判断依据" className="mt-0.5">
+                    <p className="text-xs leading-relaxed text-amber-800">{f.rationale}</p>
+                  </Fold>
+                </div>
+              );
+            })}
+          </div>
+
+          <p className="mt-1.5 text-2xs leading-relaxed text-gray-400">
+            我们只根据你上传的病历做提示，不知道医生的检查目的。是否真的重复，请让医生判断。
+          </p>
+        </div>
+      </div>
+    </div>
   );
 }
 
 /**
  * 跨院时间轴。
  *
- * <p>按院区分组而不是纯按时间排：这个项目的核心主张就是
- * "这些记录来自不同医院"，按院区分组才看得出来。
- * 每组内部再按时间倒序。
+ * <p>默认把所有医院混排成一条按时间倒序的统一时间轴 —— 这是「跨院」
+ * 最直观的形态；需要按院区回看时再切到分组视图，筛选对两种视图都生效。
  */
-function TimelineSection({ records }: { records: MedicalRecord[] }) {
+function TimelineSection({
+  records,
+  duplicateRecordIds,
+  duplicateFindings,
+}: {
+  records: MedicalRecord[];
+  duplicateRecordIds: ReadonlySet<number>;
+  duplicateFindings: DuplicateFinding[];
+}) {
+  const [view, setView] = useState<'timeline' | 'hospital'>('timeline');
+  const [hospital, setHospital] = useState('all');
+  const [department, setDepartment] = useState('all');
+  const [showAll, setShowAll] = useState(false);
+
+  const hospitalCodes = useMemo(() => {
+    const codes = new Set(records.map((r) => r.hospitalCode));
+    return [...codes].sort((a, b) =>
+      hospitalName(a).localeCompare(hospitalName(b), 'zh-Hans-CN'),
+    );
+  }, [records]);
+
+  const departments = useMemo(() => {
+    const names = new Set<string>();
+    for (const r of records) {
+      const name = r.department?.trim();
+      if (name) names.add(name);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+  }, [records]);
+
+  const filtered = useMemo(
+    () =>
+      records.filter(
+        (r) =>
+          (hospital === 'all' || r.hospitalCode === hospital) &&
+          (department === 'all' || (r.department?.trim() ?? '') === department),
+      ),
+    [records, hospital, department],
+  );
+
+  const sorted = useMemo(
+    () =>
+      [...filtered].sort((a, b) => {
+        const byDate = b.visitDate.localeCompare(a.visitDate);
+        return byDate !== 0 ? byDate : b.id - a.id;
+      }),
+    [filtered],
+  );
+
+  const groups = useMemo(() => {
+    const map = new Map<string, MedicalRecord[]>();
+    for (const r of filtered) {
+      const list = map.get(r.hospitalCode) ?? [];
+      list.push(r);
+      map.set(r.hospitalCode, list);
+    }
+    return [...map.entries()].sort((a, b) =>
+      hospitalName(a[0]).localeCompare(hospitalName(b[0]), 'zh-Hans-CN'),
+    );
+  }, [filtered]);
+
   if (records.length === 0) {
     return (
       <section>
-        <SectionTitle>跨院就诊记录</SectionTitle>
+        <SectionTitle>就诊记录</SectionTitle>
         <div className="rounded-xl border border-gray-200 bg-surface p-6 text-center text-sm text-gray-400">
           还没有上传过病历。
         </div>
@@ -1002,28 +1349,188 @@ function TimelineSection({ records }: { records: MedicalRecord[] }) {
     );
   }
 
-  const groups = new Map<string, MedicalRecord[]>();
-  for (const r of records) {
-    const list = groups.get(r.hospitalCode) ?? [];
-    list.push(r);
-    groups.set(r.hospitalCode, list);
-  }
-  const hospitalCount = groups.size;
+  const hospitalCount = new Set(filtered.map((r) => r.hospitalCode)).size;
+  const filtering = hospital !== 'all' || department !== 'all';
+  const INITIAL = 4;
+  const shown = showAll ? sorted : sorted.slice(0, INITIAL);
 
   return (
     <section>
       <SectionTitle>
-        跨院就诊记录
+        就诊记录
         <span className="ml-2 text-xs font-normal text-gray-400">
-          共 {records.length} 次 · {hospitalCount} 家医院
+          {filtering
+            ? `筛选出 ${filtered.length} / ${records.length} 次`
+            : `共 ${records.length} 次 · ${hospitalCount} 家医院`}
         </span>
       </SectionTitle>
 
-      <div className="space-y-3">
-        {[...groups.entries()].map(([code, list]) => (
-          <HospitalGroup key={code} code={code} list={list} />
-        ))}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div
+          role="group"
+          aria-label="就诊记录视图"
+          className="inline-flex rounded-lg bg-gray-100 p-0.5"
+        >
+          {(
+            [
+              { v: 'timeline', label: '统一时间轴' },
+              { v: 'hospital', label: '按医院分组' },
+            ] as const
+          ).map((o) => (
+            <button
+              key={o.v}
+              type="button"
+              aria-pressed={view === o.v}
+              onClick={() => setView(o.v)}
+              className={
+                'h-9 rounded-md px-2.5 text-xs font-medium transition-colors ' +
+                (view === o.v
+                  ? 'bg-surface text-brand-700 shadow-sm'
+                  : 'text-gray-600 hover:text-gray-900')
+              }
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+
+        <label className="flex items-center gap-1 text-xs text-gray-500">
+          医院
+          <select
+            value={hospital}
+            onChange={(e) => {
+              setHospital(e.target.value);
+              setShowAll(false);
+            }}
+            className="h-9 rounded-lg border border-gray-200 bg-surface px-2 text-xs text-gray-800"
+          >
+            <option value="all">全部医院</option>
+            {hospitalCodes.map((code) => (
+              <option key={code} value={code}>
+                {hospitalName(code)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-1 text-xs text-gray-500">
+          科室
+          <select
+            value={department}
+            onChange={(e) => {
+              setDepartment(e.target.value);
+              setShowAll(false);
+            }}
+            disabled={departments.length === 0}
+            className="h-9 rounded-lg border border-gray-200 bg-surface px-2 text-xs text-gray-800 disabled:bg-gray-50 disabled:text-gray-400"
+          >
+            <option value="all">全部科室</option>
+            {departments.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
+
+      <DuplicateExamBanner findings={duplicateFindings} />
+
+      {filtered.length === 0 ? (
+        <div className="rounded-xl border border-gray-200 bg-surface p-6 text-center text-sm text-gray-500">
+          没有符合当前筛选条件的就诊记录。
+          <div className="mt-2">
+            <button
+              type="button"
+              onClick={() => {
+                setHospital('all');
+                setDepartment('all');
+              }}
+              className="inline-flex h-10 items-center rounded-lg border border-gray-300 bg-surface px-4 text-xs text-gray-700 hover:bg-gray-50"
+            >
+              清除筛选
+            </button>
+          </div>
+        </div>
+      ) : view === 'timeline' ? (
+        <>
+        <ol key={`${view}-${hospital}-${department}`} className="space-y-3">
+          {shown.map((r, i) => {
+            const brief = conciseBrief(r.diagnosisBrief, r.ocrText);
+            const tone = HOSPITAL_TONE[r.hospitalCode] ?? TONE_FALLBACK;
+            return (
+              <li
+                key={r.id}
+                style={
+                  i < 6 ? { animationDelay: `${Math.min(i, 5) * 35}ms` } : undefined
+                }
+                className={
+                  'relative flex gap-3 ' + (i < 6 ? 'animate-fade-up' : '')
+                }
+              >
+                <div className="relative flex w-3 shrink-0 justify-center" aria-hidden="true">
+                  {i < shown.length - 1 ? (
+                    <span className="absolute top-4 bottom-[-0.75rem] w-px bg-gray-200" />
+                  ) : null}
+                  <span
+                    className={
+                      'relative z-10 mt-2 h-3 w-3 rounded-full border-2 border-surface ' +
+                      tone.dot
+                    }
+                  />
+                </div>
+                <article className="min-w-0 flex-1 rounded-2xl border border-gray-200/80 bg-surface p-3.5 shadow-card transition-shadow duration-200 hover:shadow-apple">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <time dateTime={r.visitDate} className="text-xs tabular-nums text-gray-500">
+                      {shortDate(r.visitDate)}
+                    </time>
+                    <HospitalChip code={r.hospitalCode} />
+                    <span className="text-sm font-medium text-gray-800">
+                      {r.department ?? '未记录科室'}
+                    </span>
+                    {duplicateRecordIds.has(r.id) ? (
+                      <span className="rounded bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800">
+                        重复检查
+                      </span>
+                    ) : null}
+                  </div>
+                  {brief ? (
+                    <p className="mt-1.5 text-sm leading-relaxed text-gray-700">{brief}</p>
+                  ) : null}
+                  {/* OCR 全文折起来：它是"核对用"的，不是"阅读用"的 */}
+                  {r.ocrText ? (
+                    <Fold label="病历原文" hint={`${r.ocrText.length} 字`} className="mt-1.5">
+                      <p className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-lg bg-gray-50 px-2.5 py-2 text-xs leading-relaxed text-gray-500">
+                        {r.ocrText}
+                      </p>
+                    </Fold>
+                  ) : null}
+                </article>
+              </li>
+            );
+          })}
+        </ol>
+        {sorted.length > INITIAL ? (
+          <button
+            type="button"
+            onClick={() => setShowAll((v) => !v)}
+            className="mt-3 flex h-10 w-full items-center justify-center rounded-xl border border-gray-200 bg-surface text-xs text-gray-500 transition-colors hover:border-brand-300 hover:text-brand-700"
+          >
+            {showAll ? `只看最近 ${INITIAL} 次` : `显示全部 ${sorted.length} 次`}
+          </button>
+        ) : null}
+        </>
+      ) : (
+        <div className="space-y-3">
+          {groups.map(([code, list]) => (
+            <HospitalGroup
+              key={code}
+              code={code}
+              list={list}
+              duplicateRecordIds={duplicateRecordIds}
+            />
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -1032,10 +1539,18 @@ function TimelineSection({ records }: { records: MedicalRecord[] }) {
  * 一家医院的就诊列表。
  *
  * <p>默认只展开最近 3 次：一家医院看十几次病的慢病患者，时间轴能拉出
- * 四五屏，把底下的「重复检查」「报告解读」全推没了。诊断与日期露着，
+ * 四五屏，把底下的「重复检查」「看懂报告」全推没了。诊断与日期露着，
  * OCR 原文折进去 —— 那是给"我核对一下系统有没有读错"用的，不是必读。
  */
-function HospitalGroup({ code, list }: { code: string; list: MedicalRecord[] }) {
+function HospitalGroup({
+  code,
+  list,
+  duplicateRecordIds,
+}: {
+  code: string;
+  list: MedicalRecord[];
+  duplicateRecordIds: ReadonlySet<number>;
+}) {
   const [open, setOpen] = useState(false);
 
   const sorted = [...list].sort((a, b) => b.visitDate.localeCompare(a.visitDate));
@@ -1046,45 +1561,47 @@ function HospitalGroup({ code, list }: { code: string; list: MedicalRecord[] }) 
   return (
     <div className="rounded-xl border border-gray-200 bg-surface">
       <div className="flex items-center gap-2 border-b border-gray-100 px-4 py-2.5">
-        <span
-          className={
-            'rounded border px-1.5 py-0.5 text-xs ' + (HOSPITAL_TONE[code] ?? TONE_FALLBACK)
-          }
-        >
-          {hospitalName(code)}
-        </span>
+        <HospitalChip code={code} />
         <span className="text-xs text-gray-400">{list.length} 次就诊</span>
       </div>
 
       <ol className="divide-y divide-gray-50">
-        {shown.map((r) => (
-          <li key={r.id} className="px-4 py-3">
-            <div className="flex items-baseline gap-2">
-              <span className="text-sm text-gray-800">{r.department ?? '未记录科室'}</span>
-              <span className="ml-auto shrink-0 text-xs tabular-nums text-gray-400">
-                {shortDate(r.visitDate)}
-              </span>
-            </div>
-            {r.diagnosisBrief ? (
-              <p className="mt-1 text-xs leading-relaxed text-gray-600">{r.diagnosisBrief}</p>
-            ) : null}
-            {/* OCR 全文折起来：它是"核对用"的，不是"阅读用"的 */}
-            {r.ocrText ? (
-              <Fold label="病历原文" hint={`${r.ocrText.length} 字`} className="mt-1">
-                <p className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-lg bg-gray-50 px-2.5 py-2 text-xs leading-relaxed text-gray-500">
-                  {r.ocrText}
-                </p>
-              </Fold>
-            ) : null}
-          </li>
-        ))}
+        {shown.map((r) => {
+          const brief = conciseBrief(r.diagnosisBrief, r.ocrText);
+          return (
+            <li key={r.id} className="px-4 py-3">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="text-xs tabular-nums text-gray-500">
+                  {shortDate(r.visitDate)}
+                </span>
+                <span className="text-sm text-gray-800">{r.department ?? '未记录科室'}</span>
+                {duplicateRecordIds.has(r.id) ? (
+                  <span className="rounded bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800">
+                    重复检查
+                  </span>
+                ) : null}
+              </div>
+              {brief ? (
+                <p className="mt-1 text-xs leading-relaxed text-gray-600">{brief}</p>
+              ) : null}
+              {/* OCR 全文折起来：它是"核对用"的，不是"阅读用"的 */}
+              {r.ocrText ? (
+                <Fold label="病历原文" hint={`${r.ocrText.length} 字`} className="mt-1">
+                  <p className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-lg bg-gray-50 px-2.5 py-2 text-xs leading-relaxed text-gray-500">
+                    {r.ocrText}
+                  </p>
+                </Fold>
+              ) : null}
+            </li>
+          );
+        })}
       </ol>
 
       {rest > 0 ? (
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="flex w-full items-center justify-center gap-1 rounded-b-xl border-t border-gray-100 py-2 text-xs text-gray-500 hover:bg-gray-50 hover:text-brand-700"
+          className="flex h-10 w-full items-center justify-center gap-1 rounded-b-xl border-t border-gray-100 text-xs text-gray-500 hover:bg-gray-50 hover:text-brand-700"
         >
           {open ? '只看最近 3 次' : `还有 ${rest} 次，展开`}
           <ChevronRightIcon
@@ -1100,13 +1617,53 @@ function HospitalGroup({ code, list }: { code: string; list: MedicalRecord[] }) 
 }
 
 
+function HospitalChip({ code }: { code: string }) {
+  const name = hospitalName(code);
+  const tone = HOSPITAL_TONE[code] ?? TONE_FALLBACK;
+  return (
+    <span
+      title={name}
+      className={
+        'inline-block max-w-full break-words rounded border px-1.5 py-0.5 align-middle text-xs ' +
+        tone.badge
+      }
+    >
+      {name}
+    </span>
+  );
+}
+
+function monthDay(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function conciseBrief(brief: string | null, ocrText: string | null): string | null {
+  const rawBrief = brief?.trim();
+  if (!rawBrief) return null;
+
+  const normBrief = rawBrief.replace(/\s+/g, ' ');
+  const normOcr = (ocrText ?? '').replace(/\s+/g, ' ').trim();
+  const duplicatesOcr =
+    normOcr.length > 0 &&
+    (normBrief === normOcr || (normBrief.length > 40 && normOcr.startsWith(normBrief)));
+
+  if (!duplicatesOcr) return rawBrief;
+
+  const firstLine = rawBrief.split(/\r?\n/)[0]?.replace(/\s+/g, ' ').trim() || normBrief;
+  const firstSentence = firstLine.split(/[。！？；]/)[0]?.trim() || firstLine;
+  const summary = firstSentence.slice(0, 60).trimEnd();
+  return summary.length < normOcr.length ? `${summary}…` : summary;
+}
+
 function PrivacyNote() {
   return (
     <div className="rounded-xl bg-gray-100 p-4">
       <p className="text-xs leading-relaxed text-gray-600">
         <strong className="font-medium text-gray-800">这些数据在哪儿：</strong>
-        病历原文只存在你这台设备的浏览器里，上传到服务端的只有脱敏后的摘要。
-        我们的数据库里连存原文的字段都没有。
+        文本病历原文只存在你这台设备的浏览器里；拍照/语音识别是例外，操作前会单独提示并先脱敏。
+        上传到服务端的只有脱敏后的摘要，我们的数据库里连存原文的字段都没有。
       </p>
     </div>
   );

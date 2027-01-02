@@ -28,29 +28,37 @@ export function AskBar() {
       底部固定条。
       外面这层渐变不是为了好看：没有它，滚动时内容会在条的边缘
       被"一刀切断"，看着像页面坏了。渐变让文字自然淡出到背景。
-      两侧留 16px 与内容区对齐。
+      两侧留 16px 与内容区对齐，并让出刘海/圆角安全区；
+      底部让出移动端 Tab 栏高度，避免入口被导航压住。
     */
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-10 bg-gradient-to-t from-gray-50 via-gray-50/92 to-transparent px-4 pb-3.5 pt-6">
+    <div className="pointer-events-none fixed inset-x-0 bottom-[var(--app-tabbar-h)] z-10 bg-gradient-to-t from-gray-50 via-gray-50/90 to-transparent pb-4 pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] pt-8">
       <Link
         to="/chat"
-        aria-label="去问诊：把今天的情况告诉 AI 导诊助手"
-        className="pointer-events-auto mx-auto flex max-w-[640px] items-center gap-2.5 rounded-full border border-gray-200/70 bg-surface py-2 pl-4 pr-2 shadow-lift"
+        aria-label="去 AI 导诊：把今天的情况告诉 AI 导诊助手"
+        className="apple-glass-pill apple-intelligence-rim apple-intelligence-rim-hover group pointer-events-auto mx-auto flex max-w-[640px] animate-fade-up items-center gap-2.5 rounded-full border border-white/60 py-2 pl-2.5 pr-2 transition-[transform,border-color,box-shadow] duration-200 ease-spring hover:-translate-y-0.5 hover:border-brand-300/60 active:scale-[0.985] dark:border-white/10"
       >
-        <span className="text-brand-600">
-          <MicIcon size={19} />
+        <span className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50/90 text-brand-700 transition-colors group-hover:bg-brand-100">
+          <MicIcon size={18} />
         </span>
-        <span className="min-w-0 flex-1 truncate text-sm text-gray-400">
-          问问今天该注意什么
+        <span className="relative z-10 min-w-0 flex-1 truncate text-sm font-medium text-gray-500 transition-colors group-hover:text-gray-800">
+          问一句：我该注意什么…
         </span>
         <span
           aria-hidden="true"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-gray-200 text-gray-500"
+          className="relative z-10 hidden items-center gap-1.5 rounded-full bg-brand-50/90 px-2 py-0.5 text-2xs font-bold tracking-wide text-brand-700 ring-1 ring-brand-200/50 sm:inline-flex"
+        >
+          <span className="apple-orb h-2.5 w-2.5" />
+          AI
+        </span>
+        <span
+          aria-hidden="true"
+          className="relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-gray-200/80 text-gray-500 transition-colors group-hover:border-brand-200 group-hover:text-brand-700"
         >
           <PlusIcon size={13} />
         </span>
         <span
           aria-hidden="true"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700 text-white"
+          className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-sm transition-transform duration-200 ease-spring group-hover:scale-105"
         >
           <SendIcon size={16} />
         </span>

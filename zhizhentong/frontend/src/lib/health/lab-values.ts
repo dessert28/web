@@ -185,7 +185,7 @@ function parseLine(raw: string): LabValue | null {
    * 中文项目名内部没有空格，所以这个切法是安全的。
    */
   const tokens = line
-    .split(/[\s:：]+/)
+    .split(/[\s:：，,；;]+/)
     // 去掉粘在 token 两端的标点（「g/L（」这种是删参考范围后留下的括号）
     .map((t) => t.replace(/^[\s（(【[，,；;]+|[\s，,；;()（）【】[\]]+$/g, ''))
     .filter(Boolean);
@@ -259,6 +259,40 @@ function parseLine(raw: string): LabValue | null {
   };
 }
 
+const OPEN_BRACKETS = new Set(['(', '（', '[', '【']);
+const CLOSE_BRACKETS = new Set([')', '）', ']', '】']);
+const CLAUSE_SEPS = new Set(['。', '；', ';', '，', ',']);
+
+/**
+ * 括号感知的化验单子句切分器。
+ *
+ * <p>跟踪 `()` / `（）` / `[]` / `【】` 嵌套深度，仅在深度为 0 时按
+ * `。`、`；`、`;`、`，`、`,` 切分，保留括号内的参考范围或补充说明
+ * （如 `（参考范围 3.9-6.1）`），同时拆开同行连写的多项指标。
+ */
+export function splitLabClauses(line: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = 0;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (OPEN_BRACKETS.has(ch)) {
+      depth++;
+    } else if (CLOSE_BRACKETS.has(ch)) {
+      if (depth > 0) depth--;
+    } else if (depth === 0 && CLAUSE_SEPS.has(ch)) {
+      const part = line.slice(start, i).trim();
+      if (part) out.push(part);
+      start = i + 1;
+    }
+  }
+
+  const tail = line.slice(start).trim();
+  if (tail) out.push(tail);
+  return out;
+}
+
 /**
  * 从报告文本里读出所有数值条目。
  *
@@ -273,11 +307,13 @@ export function parseLabValues(text: string): LabValue[] {
   const seen = new Set<string>();
 
   for (const line of src.split(/\n+/)) {
-    const row = parseLine(line);
-    if (!row) continue;
-    if (seen.has(row.name)) continue;
-    seen.add(row.name);
-    out.push(row);
+    for (const clause of splitLabClauses(line)) {
+      const row = parseLine(clause);
+      if (!row) continue;
+      if (seen.has(row.name)) continue;
+      seen.add(row.name);
+      out.push(row);
+    }
   }
 
   return out;

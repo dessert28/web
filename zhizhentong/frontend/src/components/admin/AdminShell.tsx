@@ -27,13 +27,14 @@ import { cn } from '../../lib/utils';
 import Logo from '../ui/Logo';
 import {
   ChatIcon,
+  GuideIcon,
   HeartIcon,
   LockIcon,
+  LogoutIcon,
   RecordsIcon,
   PinIcon,
   ReportIcon,
   SheetIcon,
-  SlidersIcon,
   UserIcon,
 } from '../ui/icons';
 import {
@@ -54,6 +55,7 @@ const NAV_GROUPS: Array<{
     label: string;
     icon: ReactNode;
     exact?: boolean;
+    /** 仅平台管理员可见；院区管理员直接访问仍会被后端 403 */
     platformOnly?: boolean;
   }>;
 }> = [
@@ -65,23 +67,29 @@ const NAV_GROUPS: Array<{
     label: '用户与组织',
     items: [
       { to: '/admin/users', label: '用户', icon: <UserIcon size={16} />, platformOnly: true },
-      { to: '/admin/roles', label: '角色与权限', icon: <LockIcon size={16} />, platformOnly: true },
-      { to: '/admin/hospitals', label: '院区与地点', icon: <PinIcon size={16} /> },
-      { to: '/admin/departments', label: '科室管理', icon: <SheetIcon size={16} /> },
-      { to: '/admin/doctors', label: '医生与排班', icon: <HeartIcon size={16} /> },
+      { to: '/admin/roles', label: '角色权限', icon: <LockIcon size={16} />, platformOnly: true },
+      { to: '/admin/departments', label: '科室管理', icon: <PinIcon size={16} /> },
+      { to: '/admin/doctors', label: '医生档案', icon: <UserIcon size={16} /> },
+      { to: '/admin/schedules', label: '排班号源', icon: <SheetIcon size={16} /> },
+      { to: '/admin/hospitals', label: '院区与科室', icon: <PinIcon size={16} /> },
     ],
   },
   {
-    label: '内容与服务',
+    label: '内容与运营',
     items: [
-      { to: '/admin/notices', label: '公告', icon: <ReportIcon size={16} /> },
+      { to: '/admin/notices', label: '公告', icon: <ReportIcon size={16} />, platformOnly: true },
+      { to: '/admin/guidance-rules', label: '导诊规则', icon: <GuideIcon size={16} />, platformOnly: true },
+      { to: '/admin/medicines', label: '药品数据', icon: <HeartIcon size={16} /> },
+      { to: '/admin/weekly-reports', label: '周报', icon: <SheetIcon size={16} /> },
+      { to: '/admin/resources', label: '院内资源', icon: <RecordsIcon size={16} /> },
+      { to: '/admin/chatroom', label: '聊天室', icon: <ChatIcon size={16} /> },
+      { to: '/admin/knowledge', label: '导诊知识库', icon: <RecordsIcon size={16} />, platformOnly: true },
+    ],
+  },
+  {
+    label: '系统接入',
+    items: [
       { to: '/admin/his', label: 'HIS 接入', icon: <RecordsIcon size={16} /> },
-      { to: '/admin/knowledge', label: '导诊服务管理', icon: <RecordsIcon size={16} />, platformOnly: true },
-      { to: '/admin/guidance-rules', label: '导诊规则配置', icon: <SlidersIcon size={16} />, platformOnly: true },
-      { to: '/admin/weekly-reports', label: '周报管理', icon: <SheetIcon size={16} />, platformOnly: true },
-      { to: '/admin/resources', label: '院内资源', icon: <ReportIcon size={16} />, platformOnly: true },
-      { to: '/admin/chatroom', label: '聊天室', icon: <ChatIcon size={16} />, platformOnly: true },
-      { to: '/admin/medicines', label: '药品与统计', icon: <SlidersIcon size={16} />, platformOnly: true },
     ],
   },
 ];
@@ -125,11 +133,12 @@ export function AdminShell({ title, subtitle, action, children }: AdminShellProp
     };
   }, []);
 
+  // 范围没拿到前先按完整菜单渲染；拿到后只隐藏院区管理员无权使用的入口
   const navGroups =
     scope && !scope.platform
-      ? NAV_GROUPS.map((group) => ({
-          ...group,
-          items: group.items.filter((item) => !item.platformOnly),
+      ? NAV_GROUPS.map((g) => ({
+          ...g,
+          items: g.items.filter((item) => !item.platformOnly),
         }))
       : NAV_GROUPS;
 
@@ -156,12 +165,12 @@ export function AdminShell({ title, subtitle, action, children }: AdminShellProp
     );
   }
 
+  const here = currentLabel(pathname, title);
+
   const handleLogout = () => {
     logout();
     navigate('/login', { replace: true });
   };
-
-  const here = currentLabel(pathname, title);
 
   return (
     <div className="flex min-h-dvh bg-gray-50/70">
@@ -223,8 +232,9 @@ export function AdminShell({ title, subtitle, action, children }: AdminShellProp
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full rounded-lg border border-gray-200 px-3 py-2 text-xs font-medium text-gray-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-gray-200 bg-surface px-3 py-2 text-xs font-medium text-gray-600 transition-[transform,background-color,border-color,color] duration-150 ease-spring hover:border-red-200 hover:bg-red-50 hover:text-red-700 active:scale-[0.98]"
           >
+            <LogoutIcon size={14} />
             退出登录
           </button>
         </div>
@@ -241,9 +251,10 @@ export function AdminShell({ title, subtitle, action, children }: AdminShellProp
             <button
               type="button"
               onClick={handleLogout}
-              className="ml-auto rounded-lg border border-gray-200 px-2.5 py-1 text-xs text-gray-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-surface px-2.5 py-1 text-2xs font-medium text-gray-600 transition-[transform,background-color,border-color,color] duration-150 ease-spring hover:border-red-200 hover:bg-red-50 hover:text-red-700 active:scale-[0.97]"
             >
-              退出
+              <LogoutIcon size={12} />
+              退出登录
             </button>
           </div>
           <nav

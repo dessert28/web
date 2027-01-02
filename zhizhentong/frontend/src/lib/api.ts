@@ -1,9 +1,8 @@
 /* ------------------------------------------------------------------
  * 后端 API 客户端
  *
- * 大作业分支：BFF 已下线，所有业务请求直连 Spring Boot。
- * dev 由 Vite proxy 转发，prod 由 Spring Boot 同源托管静态产物。
- * 前端代码里**不出现 8080** —— 换环境不用改代码。
+ * 所有请求走 `/api/backend/*`，由 BFF 转发到 Spring Boot。
+ * 前端代码里**不出现 8080** —— 换环境不用改代码（见 backend-proxy.ts 的说明）。
  *
  * 设计要点：
  *
@@ -21,11 +20,7 @@
  *    不该被一个附属接口拖垮。
  * ------------------------------------------------------------------ */
 
-/*
- * BFF 下线后直连后端：dev 期 Vite 把 /api/* 代理到 8080，
- * prod 期 Spring Boot 与前端同源。BASE 留空即可，路径本身就是 /api/xxx。
- */
-const BASE = '';
+import { apiUrl } from './server-url';
 
 /* ============================ 类型 ============================ */
 
@@ -239,6 +234,7 @@ export function clearSignedOut(): void {
  */
 export function logout(): void {
   clearToken();
+  setSelectedMemberId('0');
   // 角色也要清掉：不清的话，管理员退出后用患者账号登录，
   // 顶栏仍按 ADMIN 渲染，点进去只会收获一串 403
   try {
@@ -271,7 +267,7 @@ export async function request<T>(
 
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, { ...init, headers });
+    res = await fetch(apiUrl(`/api/backend${path}`), { ...init, headers });
   } catch {
     // 连 BFF 都失败，说明 dev server 自己挂了
     return { ok: false, failure: { kind: 'unreachable', message: '前端服务未响应。' } };
@@ -328,6 +324,32 @@ async function safeJson<T>(res: Response): Promise<T | null> {
  * <p>演示账号 demo / demo1234 是种子数据，不是密钥 —— 它就写在
  * README 与 data.sql 注释里，目的是让评委不用注册就能看功能。
  */
+export interface AuthPayload {
+  token: string;
+  userId: number;
+  username: string;
+  role: string;
+  /** 秒。客户端时钟不可信，由它换算倒计时 */
+  expiresIn: number;
+}
+
+export async function login(
+  username = 'demo',
+  password = 'demo1234',
+): Promise<BackendResult<AuthPayload>> {
+  const r = await request<AuthPayload>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  });
+  if (r.ok) {
+    setToken(r.data.token);
+    setRole(r.data.role);
+    clearSignedOut();
+    setSelectedMemberId('0');
+  }
+  return r;
+}
+
 /* ============================ 家庭成员 ============================ */
 
 export interface FamilyMember {
@@ -383,273 +405,6 @@ export function deleteFamilyMember(id: number) {
   return request<null>(`/api/patient/members/${id}`, { method: 'DELETE' });
 }
 
-/* ============================ 自测指标 ============================ */
-
-export interface SelfMetric {
-  id: number;
-  metricType: 'BP' | 'GLUCOSE' | 'WEIGHT' | 'TEMP' | string;
-  value1: number;
-  value2?: number | null;
-  unit?: string | null;
-  measuredAt: string;
-  note?: string | null;
-}
-
-export function listSelfMetrics() {
-  return request<SelfMetric[]>('/api/patient/metrics');
-}
-
-export function createSelfMetric(input: {
-  metricType: string;
-  value1: number;
-  value2?: number | null;
-  unit?: string;
-  measuredAt: string;
-  note?: string;
-}) {
-  return request<SelfMetric>('/api/patient/metrics', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-export function deleteSelfMetric(id: number) {
-  return request<null>(`/api/patient/metrics/${id}`, { method: 'DELETE' });
-}
-
-/* ============================ 用药计划与用药/过敏核对 ============================ */
-
-export interface MedicationCheckWarning {
-  code: string;
-  title: string;
-  detail: string;
-}
-
-export interface MedicationCheckResult {
-  warnings: MedicationCheckWarning[];
-  normalizedCandidate?: string | null;
-  disclaimer: string;
-  sources: Array<{ docId: string; title: string; snippet: string }>;
-}
-
-export function checkMedication(input: {
-  allergies?: string[];
-  currentMedications?: string[];
-  candidate?: string;
-}) {
-  return request<MedicationCheckResult>('/api/patient/medication-check', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-export interface MedicationPlan {
-  id: number;
-  drugName: string;
-  dose?: string | null;
-  times: string;
-  startDate?: string | null;
-  endDate?: string | null;
-  enabled: boolean;
-}
-
-export function listMedicationPlans() {
-  return request<MedicationPlan[]>('/api/patient/medications');
-}
-
-export function createMedicationPlan(input: {
-  drugName: string;
-  dose?: string;
-  times: string;
-  startDate?: string | null;
-  endDate?: string | null;
-  enabled?: boolean;
-}) {
-  return request<MedicationPlan>('/api/patient/medications', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-export function updateMedicationPlan(
-  id: number,
-  input: {
-    drugName: string;
-    dose?: string;
-    times: string;
-    startDate?: string | null;
-    endDate?: string | null;
-    enabled?: boolean;
-  },
-) {
-  return request<MedicationPlan>(`/api/patient/medications/${id}`, {
-    method: 'PUT',
-    body: JSON.stringify(input),
-  });
-}
-
-export function deleteMedicationPlan(id: number) {
-  return request<null>(`/api/patient/medications/${id}`, { method: 'DELETE' });
-}
-
-/* ---------------- 医患随访与消息 ---------------- */
-
-export interface FollowUpPlan {
-  id: number;
-  doctorUserId: number;
-  patientUserId: number;
-  title: string;
-  content?: string | null;
-  dueDate?: string | null;
-  status: string;
-  createdAt?: string | null;
-}
-
-export interface CareMessage {
-  id: number;
-  senderUserId: number;
-  receiverUserId: number;
-  content: string;
-  readAt?: string | null;
-  createdAt?: string | null;
-}
-
-export interface FollowUpFeedback {
-  id: number;
-  planId: number;
-  patientUserId: number;
-  doctorUserId: number;
-  memberId?: number | null;
-  symptomChange: string;
-  symptomNote?: string | null;
-  medicationAdherence?: string | null;
-  medicationNote?: string | null;
-  rechecked: boolean;
-  recheckedDate?: string | null;
-  metricSnapshot?: string | null;
-  note?: string | null;
-  createdAt?: string | null;
-}
-
-export interface FollowUpFeedbackInput {
-  symptomChange: 'BETTER' | 'SAME' | 'WORSE';
-  symptomNote?: string;
-  medicationAdherence?: string;
-  medicationNote?: string;
-  rechecked?: boolean;
-  recheckedDate?: string | null;
-  note?: string;
-}
-
-export interface FollowUpSummaryResult {
-  ok: boolean;
-  summary: string;
-  source: 'llm' | 'rule';
-  degraded?: boolean;
-  disclaimer: string;
-}
-
-export function listPatientFollowUps() {
-  return request<FollowUpPlan[]>('/api/patient/care/followups');
-}
-
-export function completePatientFollowUp(id: number) {
-  return request<FollowUpPlan>(`/api/patient/care/followups/${id}/done`, { method: 'POST' });
-}
-
-export function submitFollowUpFeedback(planId: number, input: FollowUpFeedbackInput) {
-  return request<FollowUpFeedback>(`/api/patient/care/followups/${planId}/feedback`, {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-export function listPatientCareMessages() {
-  return request<CareMessage[]>('/api/patient/care/messages');
-}
-
-export function replyCareMessage(receiverId: number, content: string) {
-  return request<CareMessage>('/api/patient/care/messages', {
-    method: 'POST',
-    body: JSON.stringify({ receiverId, content }),
-  });
-}
-
-export function listDoctorFollowUps(patientId: number) {
-  return request<FollowUpPlan[]>(`/api/doctor/care/${patientId}/followups`);
-}
-
-export function createDoctorFollowUp(
-  patientId: number,
-  input: { title: string; content?: string; dueDate?: string | null },
-) {
-  return request<FollowUpPlan>(`/api/doctor/care/${patientId}/followups`, {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-export function listDoctorCareMessages(patientId: number) {
-  return request<CareMessage[]>(`/api/doctor/care/${patientId}/messages`);
-}
-
-export function sendDoctorCareMessage(patientId: number, content: string) {
-  return request<CareMessage>(`/api/doctor/care/${patientId}/messages`, {
-    method: 'POST',
-    body: JSON.stringify({ content }),
-  });
-}
-
-export function listDoctorFollowUpFeedbacks(patientId: number) {
-  return request<FollowUpFeedback[]>(`/api/doctor/care/${patientId}/feedbacks`);
-}
-
-export async function summarizeFollowUpFeedbacks(
-  feedbacks: FollowUpFeedback[],
-): Promise<FollowUpSummaryResult> {
-  const r = await request<Omit<FollowUpSummaryResult, 'ok'>>(
-    '/api/doctor/care/followup-summary',
-    {
-      method: 'POST',
-      body: JSON.stringify({ feedbacks }),
-    },
-  );
-  if (!r.ok) {
-    return {
-      ok: false,
-      summary: '',
-      source: 'rule',
-      disclaimer: '随访摘要服务暂不可用，请直接查看下方反馈记录。',
-    };
-  }
-  return { ok: true, ...r.data };
-}
-
-export interface AuthPayload {
-  token: string;
-  userId: number;
-  username: string;
-  role: string;
-  /** 秒。客户端时钟不可信，由它换算倒计时 */
-  expiresIn: number;
-}
-
-export async function login(
-  username = 'demo',
-  password = 'demo1234',
-): Promise<BackendResult<AuthPayload>> {
-  const r = await request<AuthPayload>('/api/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ username, password }),
-  });
-  if (r.ok) {
-    setToken(r.data.token);
-    setRole(r.data.role);
-    clearSignedOut();
-  }
-  return r;
-}
-
 /**
  * 注册。手机号即登录名，后端注册成功后直接签发 token —— 注册即登录，
  * 前端拿到 token 后就不用再跳一次登录页。
@@ -667,6 +422,7 @@ export async function register(
     setToken(r.data.token);
     setRole(r.data.role ?? 'PATIENT');
     clearSignedOut();
+    setSelectedMemberId('0');
   }
   return r;
 }
@@ -752,26 +508,136 @@ export function getProfile() {
   return request<PatientProfile>('/api/patient/profile');
 }
 
-/** 患者个人中心：更新档案（仅出生年份/性别/过敏/慢病/在用药，不含身份信息） */
-export function updateProfile(input: {
-  birthYear?: number | null;
-  gender?: string | null;
-  allergies?: string;
-  chronics?: string;
-  medications?: string;
-}) {
-  return request<PatientProfile>('/api/patient/profile', {
-    method: 'PUT',
-    body: JSON.stringify(input),
-  });
-}
-
 export function getReminders() {
   return request<ReminderTask[]>('/api/reminders');
 }
 
 export function markReminder(id: number, action: 'done' | 'skip') {
   return request<ReminderTask>(`/api/reminders/${id}/${action}`, { method: 'POST' });
+}
+
+/* ============================ 用药/过敏核对 ============================ */
+
+export interface MedicationCheckWarning {
+  code: string;
+  title: string;
+  detail: string;
+}
+
+export interface MedicationCheckResult {
+  ok: boolean;
+  warnings: MedicationCheckWarning[];
+  normalizedCandidate?: string | null;
+  disclaimer: string;
+  sources: Array<{ docId: string; title: string; snippet: string }>;
+}
+
+export async function checkMedication(input: {
+  allergies: string[];
+  currentMedications: string[];
+  candidate?: string;
+}): Promise<MedicationCheckResult> {
+  const fallback: MedicationCheckResult = {
+    ok: false,
+    warnings: [],
+    disclaimer: '核对服务暂不可用，请稍后重试或直接咨询医生/药师。',
+    sources: [],
+  };
+  try {
+    // web 版本的核对在后端 /api/patient/medication-check，返回统一 ApiResult
+    const r = await request<MedicationCheckResult>('/api/patient/medication-check', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return r.ok ? r.data : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/* ============================ 自测指标 ============================ */
+
+export interface SelfMetric {
+  id: number;
+  metricType: 'BP' | 'GLUCOSE' | 'WEIGHT' | 'TEMP' | string;
+  value1: number;
+  value2?: number | null;
+  unit?: string | null;
+  measuredAt: string;
+  note?: string | null;
+}
+
+export function listSelfMetrics() {
+  return request<SelfMetric[]>('/api/patient/metrics');
+}
+
+export function createSelfMetric(input: {
+  metricType: string;
+  value1: number;
+  value2?: number | null;
+  unit?: string;
+  measuredAt: string;
+  note?: string;
+}) {
+  return request<SelfMetric>('/api/patient/metrics', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteSelfMetric(id: number) {
+  return request<null>(`/api/patient/metrics/${id}`, { method: 'DELETE' });
+}
+
+/* ============================ 用药计划 ============================ */
+
+export interface MedicationPlan {
+  id: number;
+  drugName: string;
+  dose?: string | null;
+  times: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  enabled: boolean;
+}
+
+export function listMedicationPlans() {
+  return request<MedicationPlan[]>('/api/patient/medications');
+}
+
+export function createMedicationPlan(input: {
+  drugName: string;
+  dose?: string;
+  times: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  enabled?: boolean;
+}) {
+  return request<MedicationPlan>('/api/patient/medications', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateMedicationPlan(
+  id: number,
+  input: {
+    drugName: string;
+    dose?: string;
+    times: string;
+    startDate?: string | null;
+    endDate?: string | null;
+    enabled?: boolean;
+  },
+) {
+  return request<MedicationPlan>(`/api/patient/medications/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteMedicationPlan(id: number) {
+  return request<null>(`/api/patient/medications/${id}`, { method: 'DELETE' });
 }
 
 /* ============================ 问诊会话历史 ============================ */
@@ -893,14 +759,26 @@ export function getNavRoute(input: {
   return request<NavRoute>(`/api/nav/route?${q.toString()}`);
 }
 
-/**
- * 「现在该去哪一步」的封装已移除。
- *
- * 后端 GET /api/nav/current 仍然在（公开 API，有独立测试覆盖），
- * 但前端从未调用过：到院页直接从 getNavRoute 的 steps 里挑
- * status === 'CURRENT' 那一步，信息一模一样，少一次请求。
- * 留一个零调用的方法只会让人以为有两套实现。
- */
+/** 现在该去哪一步 */
+export function getCurrentStep(input: {
+  hospitalCode: string;
+  department: string;
+  needsFasting?: boolean;
+  visitTime: string;
+}) {
+  const q = new URLSearchParams({
+    hospitalCode: input.hospitalCode,
+    department: input.department,
+    needsFasting: String(input.needsFasting ?? false),
+    visitTime: input.visitTime,
+  });
+  return request<{
+    hasStep: boolean;
+    step?: NavStep;
+    message?: string;
+    maybeClosed?: boolean;
+  }>(`/api/nav/current?${q.toString()}`);
+}
 
 /** 排队估算结果 */
 export interface QueueEstimate {
@@ -915,8 +793,8 @@ export interface QueueEstimate {
   advice: string;
   /** 必须一起展示：这是估算不是院方实时叫号 */
   disclaimer: string;
-  /** HIS / LOCAL */
-  source?: string;
+  /** HIS = 院方队列数据；LOCAL = 本地估算 */
+  source?: 'HIS' | 'LOCAL' | string;
   stale?: boolean;
   updatedAt?: string | null;
   queueNo?: string | null;
@@ -1028,6 +906,14 @@ export function cancelBooking(orderId: number) {
   return request<BookingOrder>(`/api/bookings/${orderId}/cancel`, { method: 'POST' });
 }
 
+/** 改约：同一院区同科室换就诊时间。 */
+export function rescheduleBooking(orderId: number, visitTime: string) {
+  return request<BookingOrder>(`/api/bookings/${orderId}/reschedule`, {
+    method: 'POST',
+    body: JSON.stringify({ visitTime }),
+  });
+}
+
 /* ============================ 签到 ============================ */
 
 /**
@@ -1042,6 +928,16 @@ export function cancelBooking(orderId: number) {
  */
 export function checkInBooking(orderId: number) {
   return request<BookingOrder>(`/api/bookings/${orderId}/checkin`, { method: 'POST' });
+}
+
+/**
+ * 撤销自助签到（"我还没到院" / 点错了）。
+ *
+ * <p>只清掉本地记录的到院时间，不改预约状态；
+ * 已在自助机或分诊台正式报到的，院方排队不受影响。
+ */
+export function undoCheckInBooking(orderId: number) {
+  return request<BookingOrder>(`/api/bookings/${orderId}/checkin`, { method: 'DELETE' });
 }
 
 /* ============================ 流程进度 ============================ */
@@ -1107,6 +1003,21 @@ export interface SlotItem {
  * 挂号页因此能在未登录时就把"有没有号"显示出来，
  * 点确认时才要求身份 —— 让患者先看到号，再决定要不要登录。
  */
+export interface DoctorOption {
+  /** 医生主键 id（web 后端 /api/bookings/doctors 返回，预约时作为 doctorId 提交） */
+  id: number;
+  name: string;
+  title?: string | null;
+  specialty?: string | null;
+  hospitalCode?: string;
+  department?: string;
+}
+
+export function getBookingDoctors(hospitalCode: string, department: string) {
+  const q = new URLSearchParams({ hospitalCode, department });
+  return request<DoctorOption[]>(`/api/bookings/doctors?${q.toString()}`);
+}
+
 export function getSlots(input: {
   hospitalCode: string;
   department: string;
@@ -1132,40 +1043,9 @@ export function createBooking(input: {
   department: string;
   visitTime: string;
   remark?: string;
-  /** 指定医生（可选）。不传仍按科室挂号 */
   doctorId?: number;
 }) {
   return request<BookingOrder>('/api/bookings', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-/** 挂号页可选医生（公开接口，按院区+科室过滤启用医生） */
-export interface BookingDoctor {
-  id: number;
-  name: string;
-  title?: string | null;
-  specialty?: string | null;
-  hospitalCode: string;
-  department: string;
-}
-
-export function getBookingDoctors(hospitalCode: string, department: string) {
-  const q = new URLSearchParams({ hospitalCode, department });
-  return request<BookingDoctor[]>(`/api/bookings/doctors?${q.toString()}`);
-}
-
-export function getRescheduleAlternatives(id: number, date: string) {
-  return request<SlotItem[]>(`/api/bookings/${id}/alternatives?${new URLSearchParams({ date })}`);
-}
-
-/** 患者改约：换就诊时间，可选同院区同科室的医生 */
-export function rescheduleBooking(
-  id: number,
-  input: { visitTime: string; doctorId?: number },
-) {
-  return request<BookingOrder>(`/api/bookings/${id}/reschedule`, {
     method: 'POST',
     body: JSON.stringify(input),
   });
@@ -1199,8 +1079,16 @@ export function rememberHospitalCatalog(list: readonly HospitalCatalogEntry[]): 
   for (const h of list) hospitalNames.set(h.code, h.name);
 }
 
+/**
+ * 去掉院区展示名里的「（演示）」后缀。
+ * 合规提示统一由页面顶部的演示数据集横幅承担，列表里每条重复一遍只会污染阅读。
+ */
+export function displayHospitalName(name: string): string {
+  return name.replace(/（演示）/g, '').trim();
+}
+
 export function hospitalName(code: string): string {
-  return hospitalNames.get(code) ?? code;
+  return displayHospitalName(hospitalNames.get(code) ?? code);
 }
 
 /** 拉一次院区目录并记住。调用失败不抛：展示名降级为编码，其他功能不受影响 */
@@ -1292,6 +1180,234 @@ export function getAdminScope() {
   return request<AdminScope>('/api/admin/scope');
 }
 
+export interface AdminHospital {
+  hospitalCode: string;
+  name: string;
+  level?: string | null;
+  city?: string | null;
+  adapterType?: string | null;
+  enabled: boolean;
+  /** 院内地点数。列表页用它说明「这个院区配了几条导航」 */
+  placeCount?: number;
+}
+
+export interface AdminPlace {
+  id: number;
+  hospitalCode?: string;
+  placeType: string;
+  department?: string | null;
+  name: string;
+  building?: string | null;
+  floor?: string | null;
+  directions?: string | null;
+  openHours?: string | null;
+  estMinutes?: number | null;
+  sortOrder?: number | null;
+  dataQuality?: string | null;
+}
+
+export interface AdminStatsOverview {
+  userCount: number;
+  patientCount: number;
+  doctorCount: number;
+  adminCount: number;
+  hospitalCount: number;
+  placeCount: number;
+  bookingCount: number;
+  recordCount: number;
+  noticeCount: number;
+  todayBookingCount: number;
+}
+
+export interface StatPoint {
+  name: string;
+  value: number;
+}
+
+export interface TrendPoint {
+  date: string;
+  count: number;
+}
+
+export interface Notice {
+  id: number;
+  title: string;
+  content: string;
+  /** INFO / WARN / URGENT，决定患者端公告条的强调色 */
+  level: string;
+  pinned: boolean;
+  /** PUBLISHED / DRAFT */
+  status: string;
+  publishedAt?: string | null;
+  createdAt?: string | null;
+  /** null/undefined = 全院公告；非空 = 院区公告 */
+  hospitalCode?: string | null;
+}
+
+/* ---------------- 用户管理 ---------------- */
+
+export function listAdminUsers(params: {
+  keyword?: string;
+  role?: string;
+  page?: number;
+  size?: number;
+} = {}) {
+  const q = new URLSearchParams();
+  if (params.keyword) q.set('keyword', params.keyword);
+  if (params.role) q.set('role', params.role);
+  q.set('page', String(params.page ?? 1));
+  q.set('size', String(params.size ?? 20));
+  return request<PageData<AdminUser>>(`/api/admin/users?${q.toString()}`);
+}
+
+export function createAdminUser(input: {
+  username: string;
+  displayName?: string;
+  password: string;
+  role: string;
+  hospitalCodes?: string[];
+}) {
+  return request<{ id: number }>('/api/admin/users', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAdminUser(
+  id: number,
+  patch: { role?: string; enabled?: boolean; displayName?: string; hospitalCodes?: string[] },
+) {
+  return request<null>(`/api/admin/users/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteAdminUser(id: number) {
+  return request<null>(`/api/admin/users/${id}`, { method: 'DELETE' });
+}
+
+/* ---------------- 医生档案 ---------------- */
+
+export interface AdminDoctor {
+  id: number;
+  userId?: number | null;
+  username?: string | null;
+  displayName?: string | null;
+  hospitalCode: string;
+  hospitalName?: string | null;
+  departmentId: number;
+  departmentName?: string | null;
+  /** 兼容旧模板字段：取 departmentName */
+  department?: string | null;
+  name: string;
+  title?: string | null;
+  specialty?: string | null;
+  intro?: string | null;
+  enabled?: boolean | null;
+}
+
+export interface AdminDoctorInput {
+  userId?: number;
+  hospitalCode: string;
+  departmentId: number;
+  name: string;
+  title?: string;
+  specialty?: string;
+  intro?: string;
+  enabled?: boolean;
+}
+
+export interface AdminDepartmentChoice {
+  id: number;
+  hospitalCode: string;
+  name: string;
+}
+
+export function listAdminDepartments(hospitalCode?: string) {
+  const q = new URLSearchParams({ size: '100' });
+  if (hospitalCode) q.set('hospitalCode', hospitalCode);
+  return request<PageData<AdminDepartmentChoice>>(`/api/admin/departments?${q.toString()}`);
+}
+
+export async function listAdminDoctors(keyword?: string): Promise<BackendResult<AdminDoctor[]>> {
+  const q = new URLSearchParams({ page: '1', size: '100' });
+  if (keyword) q.set('keyword', keyword);
+  const r = await request<PageData<AdminDoctor>>(`/api/admin/doctors?${q.toString()}`);
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: r.data.records.map((d) => ({
+      ...d,
+      department: d.departmentName ?? '',
+    })),
+  };
+}
+
+export function createAdminDoctor(input: AdminDoctorInput) {
+  return request<{ id: number }>('/api/admin/doctors', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAdminDoctor(id: number, input: AdminDoctorInput) {
+  return request<null>(`/api/admin/doctors/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteAdminDoctor(id: number) {
+  return request<null>(`/api/admin/doctors/${id}`, { method: 'DELETE' });
+}
+
+/* ---------------- 排班 / 号源（按医生管理） ---------------- */
+
+export interface AdminSchedule {
+  id: number;
+  doctorId: number;
+  workDate: string;
+  /** AM / PM */
+  period: string;
+  totalSlots: number;
+  remainingSlots: number;
+  enabled: boolean;
+}
+
+export interface AdminScheduleInput {
+  doctorId: number;
+  workDate: string;
+  period: string;
+  totalSlots: number;
+  remainingSlots: number;
+  enabled: boolean;
+}
+
+export function listDoctorSchedules(doctorId: number) {
+  return request<AdminSchedule[]>(`/api/admin/doctors/${doctorId}/schedules`);
+}
+
+export function createDoctorSchedule(doctorId: number, input: AdminScheduleInput) {
+  return request<{ id: number }>(`/api/admin/doctors/${doctorId}/schedules`, {
+    method: 'POST',
+    body: JSON.stringify({ ...input, doctorId }),
+  });
+}
+
+export function updateDoctorSchedule(id: number, input: AdminScheduleInput) {
+  return request<null>(`/api/admin/doctor-schedules/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteDoctorSchedule(id: number) {
+  return request<null>(`/api/admin/doctor-schedules/${id}`, { method: 'DELETE' });
+}
+
+/* ---------------- HIS 接入运维 ---------------- */
+
 export interface AdminHisCredential {
   id: number;
   hospitalCode: string;
@@ -1327,116 +1443,47 @@ export interface AdminAccessAudit {
   createdAt?: string | null;
 }
 
-export interface AdminHospital {
+export function listAdminHisCredentials() {
+  return request<AdminHisCredential[]>('/api/admin/his/credentials');
+}
+
+export function createAdminHisCredential(input: {
   hospitalCode: string;
-  name: string;
-  level?: string | null;
-  city?: string | null;
-  adapterType?: string | null;
-  enabled: boolean;
-  /** 院内地点数。列表页用它说明「这个院区配了几条导航」 */
-  placeCount?: number;
-}
-
-export interface AdminPlace {
-  id: number;
-  hospitalCode?: string;
-  placeType: string;
-  department?: string | null;
-  name: string;
-  building?: string | null;
-  floor?: string | null;
-  directions?: string | null;
-  openHours?: string | null;
-  estMinutes?: number | null;
-  sortOrder?: number | null;
-  dataQuality?: string | null;
-}
-
-export interface AdminStatsOverview {
-  userCount: number | null;
-  patientCount: number | null;
-  doctorCount: number | null;
-  adminCount: number | null;
-  hospitalCount: number;
-  placeCount: number;
-  bookingCount: number;
-  recordCount: number;
-  noticeCount: number;
-  todayBookingCount: number;
-}
-
-export interface StatPoint {
-  name: string;
-  value: number;
-}
-
-export interface TrendPoint {
-  date: string;
-  count: number;
-}
-
-export interface Notice {
-  id: number;
-  title: string;
-  content: string;
-  /** NULL = 全院公告；非空 = 仅该院区可见 */
-  hospitalCode?: string | null;
-  /** INFO / WARN / URGENT，决定患者端公告条的强调色 */
-  level: string;
-  pinned: boolean;
-  /** PUBLISHED / DRAFT */
-  status: string;
-  publishedAt?: string | null;
-  createdAt?: string | null;
-}
-
-/* ---------------- 用户管理 ---------------- */
-
-export function listAdminUsers(params: {
-  keyword?: string;
-  role?: string;
-  page?: number;
-  size?: number;
-} = {}) {
-  const q = new URLSearchParams();
-  if (params.keyword) q.set('keyword', params.keyword);
-  if (params.role) q.set('role', params.role);
-  q.set('page', String(params.page ?? 1));
-  q.set('size', String(params.size ?? 20));
-  return request<PageData<AdminUser>>(`/api/admin/users?${q.toString()}`);
-}
-
-export function createAdminUser(input: {
-  username: string;
-  displayName?: string;
-  password: string;
-  role: string;
-  hospitalCodes?: string[];
+  label?: string;
+  contact?: string;
 }) {
-  return request<{ id: number }>('/api/admin/users', {
-    method: 'POST',
+  return request<{ credential: AdminHisCredential; appSecret: string }>(
+    '/api/admin/his/credentials',
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+}
+
+export function updateAdminHisCredential(
+  id: number,
+  input: { enabled?: boolean; label?: string; contact?: string },
+) {
+  return request<AdminHisCredential>(`/api/admin/his/credentials/${id}`, {
+    method: 'PATCH',
     body: JSON.stringify(input),
   });
 }
 
-export function updateAdminUser(
-  id: number,
-  patch: {
-    role?: string;
-    enabled?: boolean;
-    displayName?: string;
-    hospitalCodes?: string[];
-  },
-) {
-  return request<null>(`/api/admin/users/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify(patch),
+export function rotateAdminHisCredential(id: number) {
+  return request<{ appSecret: string }>(`/api/admin/his/credentials/${id}/rotate`, {
+    method: 'POST',
   });
 }
 
-export function deleteAdminUser(id: number) {
-  return request<null>(`/api/admin/users/${id}`, { method: 'DELETE' });
+export function deleteAdminHisCredential(id: number) {
+  return request<null>(`/api/admin/his/credentials/${id}`, { method: 'DELETE' });
+}
+
+export function listAdminHisPushes() {
+  return request<HisPushBatch[]>('/api/admin/his/pushes');
+}
+
+export function listAdminAccessAudits() {
+  return request<AdminAccessAudit[]>('/api/admin/his/access-audits');
 }
 
 /* ---------------- 院区 / 科室 ---------------- */
@@ -1511,51 +1558,6 @@ export function getRoleStats() {
   return request<StatPoint[]>('/api/admin/stats/roles');
 }
 
-/* ---------------- HIS 接入运维 ---------------- */
-
-export function listAdminHisCredentials() {
-  return request<AdminHisCredential[]>('/api/admin/his/credentials');
-}
-
-export function createAdminHisCredential(input: {
-  hospitalCode: string;
-  label?: string;
-  contact?: string;
-}) {
-  return request<{ credential: AdminHisCredential; appSecret: string }>(
-    '/api/admin/his/credentials',
-    { method: 'POST', body: JSON.stringify(input) },
-  );
-}
-
-export function updateAdminHisCredential(
-  id: number,
-  input: { enabled?: boolean; label?: string; contact?: string },
-) {
-  return request<AdminHisCredential>(`/api/admin/his/credentials/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify(input),
-  });
-}
-
-export function rotateAdminHisCredential(id: number) {
-  return request<{ appSecret: string }>(`/api/admin/his/credentials/${id}/rotate`, {
-    method: 'POST',
-  });
-}
-
-export function deleteAdminHisCredential(id: number) {
-  return request<null>(`/api/admin/his/credentials/${id}`, { method: 'DELETE' });
-}
-
-export function listAdminHisPushes() {
-  return request<HisPushBatch[]>('/api/admin/his/pushes');
-}
-
-export function listAdminAccessAudits() {
-  return request<AdminAccessAudit[]>('/api/admin/his/access-audits');
-}
-
 /* ---------------- 公告 ---------------- */
 
 export function listAdminNotices(params: { page?: number; size?: number } = {}) {
@@ -1580,7 +1582,195 @@ export function getNotices(limit = 3) {
   return request<Notice[]>(`/api/notices?limit=${limit}`);
 }
 
+/* ---------------- 医患随访与消息 ---------------- */
+
+export interface FollowUpPlan {
+  id: number;
+  doctorUserId: number;
+  patientUserId: number;
+  title: string;
+  content?: string | null;
+  dueDate?: string | null;
+  status: string;
+  createdAt?: string | null;
+}
+
+export interface CareMessage {
+  id: number;
+  senderUserId: number;
+  receiverUserId: number;
+  content: string;
+  readAt?: string | null;
+  createdAt?: string | null;
+}
+
+export function listDoctorFollowUps(patientId: number) {
+  return request<FollowUpPlan[]>(`/api/doctor/care/${patientId}/followups`);
+}
+
+export function createDoctorFollowUp(
+  patientId: number,
+  input: { title: string; content?: string; dueDate?: string | null },
+) {
+  return request<FollowUpPlan>(`/api/doctor/care/${patientId}/followups`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function listDoctorCareMessages(patientId: number) {
+  return request<CareMessage[]>(`/api/doctor/care/${patientId}/messages`);
+}
+
+export function sendDoctorCareMessage(patientId: number, content: string) {
+  return request<CareMessage>(`/api/doctor/care/${patientId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ content }),
+  });
+}
+
+export interface FollowUpFeedback {
+  id: number;
+  planId: number;
+  patientUserId: number;
+  doctorUserId: number;
+  memberId?: number | null;
+  symptomChange: string;
+  symptomNote?: string | null;
+  medicationAdherence?: string | null;
+  medicationNote?: string | null;
+  rechecked: boolean;
+  recheckedDate?: string | null;
+  metricSnapshot?: string | null;
+  note?: string | null;
+  createdAt?: string | null;
+}
+
+export interface FollowUpFeedbackInput {
+  symptomChange: 'BETTER' | 'SAME' | 'WORSE';
+  symptomNote?: string;
+  medicationAdherence?: string;
+  medicationNote?: string;
+  rechecked?: boolean;
+  recheckedDate?: string | null;
+  note?: string;
+}
+
+export function submitFollowUpFeedback(planId: number, input: FollowUpFeedbackInput) {
+  return request<FollowUpFeedback>(`/api/patient/care/followups/${planId}/feedback`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function listDoctorFollowUpFeedbacks(patientId: number) {
+  return request<FollowUpFeedback[]>(`/api/doctor/care/${patientId}/feedbacks`);
+}
+
+export interface FollowUpSummaryResult {
+  ok: boolean;
+  summary: string;
+  source: 'llm' | 'rule';
+  degraded?: boolean;
+  disclaimer: string;
+}
+
+export async function summarizeFollowUpFeedbacks(
+  feedbacks: FollowUpFeedback[],
+): Promise<FollowUpSummaryResult> {
+  const fallback: FollowUpSummaryResult = {
+    ok: false,
+    summary: '',
+    source: 'rule',
+    disclaimer: '随访摘要服务暂不可用，请直接查看下方反馈记录。',
+  };
+  try {
+    // web 版本由 Java 后端 /api/doctor/care/followup-summary 提供，统一 ApiResult 包装
+    const r = await request<{
+      summary: string;
+      source: 'llm' | 'rule';
+      degraded?: boolean | null;
+      disclaimer: string;
+    }>('/api/doctor/care/followup-summary', {
+      method: 'POST',
+      body: JSON.stringify({ feedbacks }),
+    });
+    if (!r.ok) return fallback;
+    return {
+      ok: true,
+      summary: r.data.summary ?? '',
+      source: r.data.source === 'llm' ? 'llm' : 'rule',
+      degraded: r.data.degraded ?? undefined,
+      disclaimer: r.data.disclaimer || fallback.disclaimer,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function listPatientFollowUps() {
+  return request<FollowUpPlan[]>('/api/patient/care/followups');
+}
+
+export function completePatientFollowUp(id: number) {
+  return request<FollowUpPlan>(`/api/patient/care/followups/${id}/done`, { method: 'POST' });
+}
+
+export function listPatientCareMessages() {
+  return request<CareMessage[]>('/api/patient/care/messages');
+}
+
+export function replyCareMessage(receiverId: number, content: string) {
+  return request<CareMessage>('/api/patient/care/messages', {
+    method: 'POST',
+    body: JSON.stringify({ receiverId, content }),
+  });
+}
+
 /* ---------------- 医生工作台 ---------------- */
+
+export interface DoctorRecordDetail {
+  id: number;
+  visitDate: string;
+  hospitalCode: string;
+  department?: string | null;
+  diagnosisBrief?: string | null;
+  ocrText?: string | null;
+  fileName?: string | null;
+  source?: string | null;
+  createdAt?: string | null;
+}
+
+export function getDoctorRecordDetail(userId: number, recordId: number) {
+  return request<DoctorRecordDetail>(`/api/doctor/patients/${userId}/records/${recordId}`);
+}
+
+export interface DoctorQueueItem {
+  bookingId: number;
+  userId: number;
+  patientName?: string | null;
+  hospitalCode: string;
+  department: string;
+  visitTime: string;
+  status: string;
+  checkinAt?: string | null;
+}
+
+export function getDoctorQueue(date?: string) {
+  const q = date ? `?date=${encodeURIComponent(date)}` : '';
+  return request<DoctorQueueItem[]>(`/api/doctor/queue${q}`);
+}
+
+export function completeDoctorVisit(bookingId: number) {
+  return request<BookingOrder>(`/api/doctor/queue/${bookingId}/complete`, { method: 'POST' });
+}
+
+export function addDoctorNote(bookingId: number, input: { diagnosisBrief: string; note?: string }) {
+  return request<MedicalRecord>(`/api/doctor/queue/${bookingId}/notes`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
 
 export interface DoctorPatientRow {
   userId: number;
@@ -1629,7 +1819,8 @@ export type KnowledgeDocType =
   | 'NOTICE'
   | 'DEPARTMENT_INTRO'
   | 'EXAM_GUIDE'
-  | 'MEDICATION_GUIDE';
+  | 'MEDICATION_GUIDE'
+  | 'DISEASE';
 
 export type KnowledgeDocStatus = 'ACTIVE' | 'DRAFT' | 'EXPIRED';
 
@@ -1722,122 +1913,4 @@ export function reindexKnowledge(input?: {
     method: 'POST',
     body: JSON.stringify(input ?? { scope: 'ALL' }),
   });
-}
-
-/* ---------------- 预问诊一次性分享 ---------------- */
-
-export interface PatientBriefToken {
-  token: string;
-  expiresAt: string;
-  sharePath: string;
-}
-
-export interface PatientBriefTokenItem {
-  id: number;
-  bookingId?: number | null;
-  expiresAt: string;
-  createdAt: string | null;
-}
-
-export function issuePatientBriefToken(bookingId?: number) {
-  return request<PatientBriefToken>('/api/patient/brief-token', {
-    method: 'POST',
-    ...(bookingId != null ? { body: JSON.stringify({ bookingId }) } : {}),
-  });
-}
-
-export function getPatientBriefTokens() {
-  return request<PatientBriefTokenItem[]>('/api/patient/brief-tokens');
-}
-
-export function revokePatientBriefToken(id: number) {
-  return request<null>(`/api/patient/brief-tokens/${id}`, { method: 'DELETE' });
-}
-
-/** 医生今日门诊队列项 */
-export interface DoctorQueueItem {
-  bookingId: number;
-  userId: number;
-  patientName: string | null;
-  hospitalCode: string;
-  department: string;
-  visitTime: string;
-  status: string;
-  checkinAt: string | null;
-}
-
-export function getDoctorQueue(date?: string) {
-  const q = date ? `?date=${encodeURIComponent(date)}` : '';
-  return request<DoctorQueueItem[]>(`/api/doctor/queue${q}`);
-}
-
-export function completeDoctorVisit(bookingId: number) {
-  return request<BookingOrder>(`/api/doctor/queue/${bookingId}/complete`, {
-    method: 'POST',
-  });
-}
-
-export function addDoctorNote(
-  bookingId: number,
-  input: { diagnosisBrief: string; note?: string | null },
-) {
-  return request<MedicalRecord>(`/api/doctor/queue/${bookingId}/notes`, {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-export function getDoctorRecordDetail(patientId: number, recordId: number) {
-  return request<MedicalRecord>(
-    `/api/doctor/patients/${patientId}/records/${recordId}`,
-  );
-}
-
-export interface DoctorBrief {
-  chiefComplaint: string;
-  presentIllness: string;
-  allergies: string[];
-  medications: string[];
-  chronicDiseases: string[];
-  completedExams: string[];
-  suggestions: string[];
-  generatedAt: string;
-}
-
-export type DoctorBriefResult =
-  | { ok: true; data: DoctorBrief }
-  | { ok: false; status: number; message: string };
-
-/**
- * 医生端匿名消费一次性预问诊分享码。
- *
- * <p>不走通用 request()：此接口不需要 JWT，且 UI 必须区分 404（无效分享码）
- * 与 410（已过期或已被查阅）。
- */
-export async function consumeDoctorBrief(token: string): Promise<DoctorBriefResult> {
-  let res: Response;
-  try {
-    res = await fetch(`${BASE}/api/doctor/brief/${encodeURIComponent(token)}`, {
-      headers: { Accept: 'application/json' },
-    });
-  } catch {
-    return { ok: false, status: 0, message: '网络异常，无法连接后端服务。' };
-  }
-
-  const body = await safeJson<ApiResult<DoctorBrief>>(res);
-  if (!res.ok) {
-    return {
-      ok: false,
-      status: res.status,
-      message: body?.message ?? `请求失败（${res.status}）`,
-    };
-  }
-  if (!body || body.code !== 0 || !body.data) {
-    return {
-      ok: false,
-      status: res.status,
-      message: body?.message || '返回内容不是合法的摘要结构。',
-    };
-  }
-  return { ok: true, data: body.data };
 }

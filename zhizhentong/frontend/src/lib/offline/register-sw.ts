@@ -27,9 +27,37 @@ export async function registerServiceWorker(
   }
 
   try {
-    await sw.register('/sw.js');
+    await sw.register('/sw.js', { updateViaCache: 'none' });
     return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * 监听 Service Worker 控制权切换（`controllerchange`），用于提示用户刷新以使用新版本。
+ *
+ * 首次安装时 `controller` 为空，此时不注册监听、返回空清理函数，
+ * 避免新装用户一进来就收到"有新版本"的误提示。
+ */
+export function subscribeServiceWorkerUpdates(
+  onUpdate: () => void,
+  sw?: Pick<
+    ServiceWorkerContainer,
+    'controller' | 'addEventListener' | 'removeEventListener'
+  > | null,
+): () => void {
+  const container =
+    sw !== undefined
+      ? sw
+      : typeof navigator !== 'undefined'
+        ? navigator.serviceWorker
+        : null;
+  if (!container || !container.controller) {
+    return () => {};
+  }
+
+  const handler = () => onUpdate();
+  container.addEventListener('controllerchange', handler);
+  return () => container.removeEventListener('controllerchange', handler);
 }
