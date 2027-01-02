@@ -63,6 +63,7 @@ import {
 } from '../lib/health/dose-log';
 import { dedupeByLatest, extractMedications, isInstructionComplete } from '../lib/health/medications';
 import { detectDuplicateExams } from '../lib/exam/duplicate';
+import { actionableReminders } from '../lib/reminders';
 import { useIntroVisibility } from '../hooks/useJudgeMode';
 
 interface State {
@@ -171,10 +172,15 @@ export default function TodayPage() {
   );
 
   const today = todayStr(now);
+  // 与病历页共用同一套口径：关联预约已过期/取消的提醒不计入待办
+  const liveReminders = useMemo(
+    () => actionableReminders(state.reminders, state.bookings, now),
+    [state.reminders, state.bookings, now],
+  );
   const dueReminderCount = useMemo(
     () =>
-      state.reminders.filter((r) => r.status === 'PENDING' && r.dueAt.slice(0, 10) <= today).length,
-    [state.reminders, today],
+      liveReminders.filter((r) => r.status === 'PENDING' && r.dueAt.slice(0, 10) <= today).length,
+    [liveReminders, today],
   );
   const todayStatus = getDayStatus(doseLog, today);
   const progress = summarizeProgress(
@@ -221,26 +227,9 @@ export default function TodayPage() {
     const soonItems: AgendaItem[] = [];
 
     // 1. 提醒（复查、空腹、预约未确认）
-    for (const r of state.reminders) {
+    for (const r of liveReminders) {
       if (r.status !== 'PENDING') continue;
       const d = r.dueAt.slice(0, 10);
-
-      /*
-       * 关联预约的提醒：预约已经过去，提醒就失去意义。
-       *
-       * 实测发现的问题：今天（11-16）打开首页，看到
-       * 「明天早上空腹抽血，今晚 22 点后禁食」—— 但它关联的预约
-       * 是 11-15 08:30，早就过了。提醒是两天前生成的，一直挂着没清。
-       *
-       * 这类提醒不像复查提醒那样"过期更该做"：抽血这件事没去就是没去，
-       * 留着只会让人以为明天真要抽血。所以按关联预约是否过期来判断。
-       */
-      if (r.refType === 'BOOKING' && r.refId != null) {
-        const linked = state.bookings.find((b) => b.id === r.refId);
-        if (linked && new Date(linked.visitTime).getTime() < now.getTime()) {
-          continue; // 关联预约已过 → 该提醒作废
-        }
-      }
 
       const item: AgendaItem = {
         key: `rem-${r.id}`,
@@ -293,7 +282,7 @@ export default function TodayPage() {
     }
 
     return { todayItems, soonItems };
-  }, [state.reminders, state.bookings, now]);
+  }, [liveReminders, state.bookings, now]);
 
   /**
    * 下一次就诊。

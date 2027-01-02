@@ -21,16 +21,16 @@ INSERT INTO patient_profile (user_id, birth_year, gender, allergy_json, chronic_
 
 -- 跨院就诊记录
 INSERT INTO medical_record (user_id, hospital_code, visit_date, department, diagnosis_brief, ocr_text, file_name, file_size, source) VALUES
-  (1, 'Z2-JFL', '2026-09-12', '内分泌科', '2型糖尿病，血糖控制欠佳',
+  (1, 'Z2-JFL', DATE_ADD(CURDATE(), INTERVAL -63 DAY), '内分泌科', '2型糖尿病，血糖控制欠佳',
    '空腹血糖 8.4 mmol/L，糖化血红蛋白 7.8%。建议调整饮食结构，三个月后复查糖化血红蛋白。',
    '化验单-20260912.pdf', 184320, 'UPLOAD'),
-  (1, 'Z2-BJ', '2026-10-20', '内分泌科', '2型糖尿病复诊',
+  (1, 'Z2-BJ', DATE_ADD(CURDATE(), INTERVAL -25 DAY), '内分泌科', '2型糖尿病复诊',
    '空腹血糖 7.9 mmol/L。患者自述近期在外院已查过血糖，本次未重复开具糖化血红蛋白。',
    '门诊病历-20261020.pdf', 102400, 'UPLOAD'),
-  (1, 'Z2-JFL', '2026-11-02', '心血管内科', '原发性高血压 2 级',
+  (1, 'Z2-JFL', DATE_ADD(CURDATE(), INTERVAL -12 DAY), '心血管内科', '原发性高血压 2 级',
    '血压 158/96 mmHg。建议低盐饮食，继续监测，两周后复查。',
    '门诊病历-20261102.pdf', 88064, 'MANUAL'),
-  (1, 'Z2-JFL', '2026-11-10', '内分泌科', '2型糖尿病，原发性高血压',
+  (1, 'Z2-JFL', DATE_ADD(CURDATE(), INTERVAL -4 DAY), '内分泌科', '2型糖尿病，原发性高血压',
    '血压 152/94 mmHg，空腹血糖 7.6 mmol/L。
 处方：
 二甲双胍缓释片 0.5g 每日2次 餐后
@@ -50,32 +50,32 @@ DELETE FROM medical_record WHERE file_name IN (
 );
 
 INSERT INTO medical_record (user_id, hospital_code, visit_date, department, diagnosis_brief, ocr_text, file_name, file_size, source) VALUES
-  (1, 'Z2-JFL', '2026-10-08', '呼吸内科', '体检胸片',
+  (1, 'Z2-JFL', DATE_ADD(CURDATE(), INTERVAL -37 DAY), '呼吸内科', '体检胸片',
    '检查名称：胸部正位片
 X线所见：两肺纹理清晰，未见明显实质性病变。心影大小形态在正常范围。双侧肺门不大。双侧膈面光滑，肋膈角锐利。
 X线诊断：心肺未见明显异常。',
    '胸部正位片-20261008.pdf', 524288, 'UPLOAD'),
-  (1, 'Z2-JFL', '2026-09-28', '消化内科', '腹部超声筛查',
+  (1, 'Z2-JFL', DATE_ADD(CURDATE(), INTERVAL -47 DAY), '消化内科', '腹部超声筛查',
    '检查名称：腹部彩超
 超声所见：肝脏大小形态正常，实质回声均匀，肝内血管走行清晰。胆囊大小正常，壁光滑，腔内未见明显异常回声。胰腺显示清晰。脾脏不大。双肾大小形态正常，皮髓质分界清。
 超声提示：肝、胆、胰、脾、双肾未见明显异常。',
    '腹部彩超-20260928.pdf', 614400, 'UPLOAD'),
-  (1, 'Z2-BJ', '2026-10-15', '呼吸内科', '肺部结节复查',
+  (1, 'Z2-BJ', DATE_ADD(CURDATE(), INTERVAL -30 DAY), '呼吸内科', '肺部结节复查',
    '检查名称：胸部 CT 平扫
 检查所见：双侧胸廓对称。双肺见散在少许条索影，边界清。右肺上叶见一磨玻璃结节，直径约 4mm。纵隔居中，未见肿大淋巴结。心影不大。双侧胸腔未见积液。
 检查结论：1. 右肺上叶磨玻璃结节（约 4mm），建议 6-12 个月复查；2. 双肺少许陈旧性条索影。',
    '胸部CT-20261015.pdf', 2097152, 'UPLOAD'),
-  (1, 'Z2-JFL', '2026-10-22', '消化内科', '上腹不适待查',
+  (1, 'Z2-JFL', DATE_ADD(CURDATE(), INTERVAL -23 DAY), '消化内科', '上腹不适待查',
    '检查名称：胃镜
 内镜所见：食管黏膜光滑。贲门开闭好。胃底胃体黏膜光滑，未见溃疡。胃窦黏膜充血水肿，散在糜烂。幽门圆，开闭好。十二指肠球部及降段未见异常。
 内镜诊断：慢性非萎缩性胃炎伴糜烂。',
    '胃镜-20261022.pdf', 786432, 'UPLOAD'),
-  (1, 'Z2-BJ', '2026-11-05', '心血管内科', '高血压靶器官评估',
+  (1, 'Z2-BJ', DATE_ADD(CURDATE(), INTERVAL -9 DAY), '心血管内科', '高血压靶器官评估',
    '检查名称：颈动脉彩超
 超声所见：双侧颈总动脉内中膜略增厚，右侧厚约 1.1mm。右侧颈动脉分叉处见强回声斑块，大小约 3.2×1.8mm，管腔未见明显狭窄。
 超声提示：双侧颈动脉内中膜增厚伴右侧斑块形成。',
    '颈动脉彩超-20261105.pdf', 552960, 'UPLOAD'),
-  (1, 'Z2-JFL', '2026-11-05', '心血管内科', '高血压常规检查',
+  (1, 'Z2-JFL', DATE_ADD(CURDATE(), INTERVAL -9 DAY), '心血管内科', '高血压常规检查',
    '检查名称：十二导联心电图
 心电图特征：窦性心律，心率 72 次/分。PR 间期 160ms，QRS 时限 96ms，QT/QTc 400/420ms。ST 段无明显偏移。T 波直立。
 心电图诊断：窦性心律，大致正常心电图。',
@@ -83,14 +83,14 @@ X线诊断：心肺未见明显异常。',
 
 -- 预约单
 INSERT INTO booking_order (user_id, hospital_code, department, visit_time, status, external_order_no, remark) VALUES
-  (1, 'Z2-JFL', '内分泌科', '2026-11-15 08:30:00', 'CONFIRMED', 'Z2-JFL-1001', '空腹抽血，需禁食'),
-  (1, 'Z2-JFL', '心血管内科', '2026-11-22 14:00:00', 'CREATED', NULL, NULL);
+  (1, 'Z2-JFL', '内分泌科', DATE_ADD(CAST(CURDATE() AS DATETIME), INTERVAL 117000 SECOND), 'CONFIRMED', 'Z2-JFL-1001', '空腹抽血，需禁食'),
+  (1, 'Z2-JFL', '心血管内科', DATE_ADD(CAST(CURDATE() AS DATETIME), INTERVAL 741600 SECOND), 'CREATED', NULL, NULL);
 
 -- 提醒任务
 INSERT INTO reminder_task (user_id, ref_type, ref_id, title, detail, reason, due_at, status) VALUES
   (1, 'BOOKING', 1, '明天早上空腹抽血，今晚 22 点后禁食',
    '内分泌科复诊需要空腹血糖，请从今晚 22 点后停止进食，可少量饮水。',
-   '距就诊还有 24 小时，且该科室开具了空腹抽血项目', '2026-11-14 00:30:00', 'PENDING');
+   '距就诊还有 24 小时，且该科室开具了空腹抽血项目', DATE_ADD(CAST(CURDATE() AS DATETIME), INTERVAL 1800 SECOND), 'PENDING');
 
 -- 两个 Mock 院区（幂等）
 INSERT INTO hospital (hospital_code, name, level, city, adapter_type) VALUES
@@ -266,11 +266,11 @@ DELETE FROM sys_notice WHERE title IN (
 INSERT INTO sys_notice (title, content, level, pinned, status, published_at) VALUES
   ('门诊时间调整：11 月 25 日起周六门诊 8:00-12:00',
    '为方便上班族就诊，自 11 月 25 日起，周六门诊时间调整为 8:00-12:00。请提前在预约页面选择对应时段，并按预约时间到院。',
-   'INFO', 0, 'PUBLISHED', '2026-11-18 09:00:00'),
+   'INFO', 0, 'PUBLISHED', DATE_ADD(CAST(CURDATE() AS DATETIME), INTERVAL -226800 SECOND)),
 
   ('流感高发期，发热患者请先到发热门诊分诊',
    '近期流感就诊人数明显增加。如有发热、咳嗽等症状，请先到发热门诊分诊，不要直接前往普通门诊候诊区，以免交叉感染。',
-   'WARN', 1, 'PUBLISHED', '2026-11-20 08:00:00'),
+   'WARN', 1, 'PUBLISHED', DATE_ADD(CAST(CURDATE() AS DATETIME), INTERVAL -144000 SECOND)),
 
   ('【草稿】12 月大型义诊活动安排',
    '草稿：活动时间、地点与参与科室尚未最终确定，请勿对外发布。',
@@ -291,10 +291,10 @@ INSERT INTO knowledge_doc (title, doc_type, hospital_code, department, content, 
 
 解放路院区常规检验抽血位于 10 号楼（名医馆）4 楼检验抽血窗口，建议于门诊时间 7:00 至 10:00 前往取号排队，慢病常规晨间口服药是否随水服用请遵医嘱。',
    'ACTIVE',
-   '2026-01-01',
+   DATE_ADD(CURDATE(), INTERVAL -317 DAY),
    NULL,
    2,
-   '2026-11-14 08:00:00'),
+   DATE_ADD(CAST(CURDATE() AS DATETIME), INTERVAL 28800 SECOND)),
 
   ('内分泌科就诊指南',
    'DEPARTMENT_INTRO',
@@ -304,10 +304,10 @@ INSERT INTO knowledge_doc (title, doc_type, hospital_code, department, content, 
 
 初诊或跨院复诊患者建议携带近 3 个月的空腹及餐后血糖记录、糖化血红蛋白（HbA1c）化验单、肝肾功能报告以及正在使用的降糖药物清单，以便医生评估调药方案。',
    'ACTIVE',
-   '2026-01-01',
+   DATE_ADD(CURDATE(), INTERVAL -317 DAY),
    NULL,
    2,
-   '2026-11-14 08:00:00');
+   DATE_ADD(CAST(CURDATE() AS DATETIME), INTERVAL 28800 SECOND));
 
 -- ============================================================
 -- 大作业补齐模块种子数据（MySQL 8 语法）
@@ -385,10 +385,10 @@ INSERT INTO medicine (hospital_code, name, category, spec, stock, price, usage_c
 
 DELETE FROM weekly_report;
 INSERT INTO weekly_report (hospital_code, title, week_start, week_end, content, submitter, status) VALUES
-  ('Z2-JFL', '解放路院区第 50 周运营周报', '2026-12-07', '2026-12-13',
+  ('Z2-JFL', '解放路院区第 50 周运营周报', DATE_ADD(CURDATE(), INTERVAL -13 DAY), DATE_ADD(CURDATE(), INTERVAL -7 DAY),
    '本周门诊量稳步增长，心血管内科与内分泌科预约量居前；完成门诊导诊设备巡检。',
    '院方管理员', 'PUBLISHED'),
-  ('Z2-BJ', '滨江院区第 50 周运营周报', '2026-12-07', '2026-12-13',
+  ('Z2-BJ', '滨江院区第 50 周运营周报', DATE_ADD(CURDATE(), INTERVAL -13 DAY), DATE_ADD(CURDATE(), INTERVAL -7 DAY),
    '本周骨科预约量上升，完成院内导航指示牌更新；下周计划开展慢病随访活动。',
    '院方管理员', 'SUBMITTED');
 

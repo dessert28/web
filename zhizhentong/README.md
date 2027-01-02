@@ -101,7 +101,7 @@ MySQL 8（37 张表；默认 H2 内存库）
 `sys_admin_hospital`、`family_member`、`self_metric`、`medication_plan`、`follow_up_plan`、`follow_up_feedback`、`care_message`、`booking_queue_state`
 
 - H2 测试：`schema.sql` + `schema-his.sql` + `schema-access.sql` + `schema-chat.sql` + `schema-visit.sql` + `schema-backport.sql`
-- MySQL：`schema-mysql.sql` + `data-mysql.sql`；全量导出 `db/zhidao-mysql.sql` 同为 37 张表
+- MySQL：`schema-mysql.sql` + `data-mysql.sql` + `data-demo-mysql.sql`；全量导出 `db/zhidao-mysql.sql` 同为 37 张表
 - 已在本机 MySQL 8.0.46 以 `mysql` profile 启动验证：37 张表存在，演示账号登录成功
 
 ## AI 与安全

@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -147,53 +148,58 @@ public class ReminderEngine {
     List<ReminderTask> ruleFastingBeforeVisit(long userId, LocalDateTime now,
                                               java.util.Set<String> existing, Long memberId) {
         List<ReminderTask> out = new ArrayList<>();
-        // 用传入的 now 作为「今天」，和下面算 hours 的时间轴保持一致
-        BookingOrder next = hospitalService.nextBooking(userId, now.toLocalDate(), memberId);
-        if (next == null || next.getVisitTime() == null) {
-            return out;
-        }
+        /*
+         * 用传入的 now 作为「现在」，不再只用 nextBooking(date)：
+         * 同一天里可能既有上午的已确认预约、又有明天的空腹检查；
+         * nextBooking 按日期取到上午那条，hours 为负后直接返回，
+         * 会让明天抽血的禁食提醒永远不触发。这里按时间筛出所有未来 24 小时内的预约。
+         */
+        List<BookingOrder> bookings = hospitalService.bookingsOf(userId, memberId).stream()
+                .filter(b -> !BookingOrder.STATUS_CANCELLED.equals(b.getStatus()))
+                .filter(b -> !BookingOrder.STATUS_COMPLETED.equals(b.getStatus()))
+                .filter(b -> b.getVisitTime() != null && !b.getVisitTime().isBefore(now))
+                .filter(b -> Duration.between(now, b.getVisitTime()).toHours() <= 24)
+                .filter(b -> FASTING_DEPARTMENTS.contains(b.getDepartment()))
+                .sorted(Comparator.comparing(BookingOrder::getVisitTime))
+                .toList();
 
-        long hours = Duration.between(now, next.getVisitTime()).toHours();
-        if (hours < 0 || hours > 24) {
-            return out;
-        }
-        if (!FASTING_DEPARTMENTS.contains(next.getDepartment())) {
-            return out;
-        }
+        for (BookingOrder next : bookings) {
+            long hours = Duration.between(now, next.getVisitTime()).toHours();
 
-        // 提醒时间点定在就诊前一晚 22:00；已经过了就立刻提醒（不能再等）
-        LocalDateTime dueAt = next.getVisitTime().toLocalDate().atTime(22, 0).minusDays(1);
-        if (dueAt.isBefore(now.minusHours(lookbackHours))) {
-            // 已经过了补发窗口，不发
-            return out;
-        }
-        if (dueAt.isAfter(now)) {
-            dueAt = now; // 到点才能提醒，定时任务每 5 分钟会再看一次
-        }
+            // 提醒时间点定在就诊前一晚 22:00；已经过了就立刻提醒（不能再等）
+            LocalDateTime dueAt = next.getVisitTime().toLocalDate().atTime(22, 0).minusDays(1);
+            if (dueAt.isBefore(now.minusHours(lookbackHours))) {
+                // 已经过了补发窗口，不发
+                continue;
+            }
+            if (dueAt.isAfter(now)) {
+                dueAt = now; // 到点才能提醒，定时任务每 5 分钟会再看一次
+            }
 
-        String key = scopedKey(dedupeKey("FASTING", "BOOKING", next.getId(),
-                next.getVisitTime().toLocalDate().toString()), memberId);
-        if (existing.contains(key)) {
-            return out;
-        }
+            String key = scopedKey(dedupeKey("FASTING", "BOOKING", next.getId(),
+                    next.getVisitTime().toLocalDate().toString()), memberId);
+            if (existing.contains(key)) {
+                continue;
+            }
 
-        String hospital = hospitalService.nameOf(next.getHospitalCode());
-        ReminderTask t = new ReminderTask();
-        t.setUserId(userId);
-        t.setMemberId(memberId);
-        t.setRefType(ReminderTask.REF_BOOKING);
-        t.setRefId(next.getId());
-        t.setTitle("明天在" + hospital + "空腹抽血，今晚 22 点后禁食");
-        t.setDetail("就诊时间 " + next.getVisitTime().toLocalDate() + " "
-                + next.getVisitTime().toLocalTime().withSecond(0) + "，科室：" + next.getDepartment()
-                + "。请从今晚 22 点后停止进食，可少量饮水。");
-        // reason 是"为什么提醒你"，不是"提醒你什么"—— 这句话不带 forget-me-not 之外的任何要求
-        t.setReason("距「" + next.getDepartment() + "」就诊还有 " + hours
-                + " 小时，且该科室的检查需要空腹");
-        t.setDueAt(dueAt);
-        t.setDedupeKey(key);
-        t.setStatus(ReminderTask.STATUS_PENDING);
-        out.add(t);
+            String hospital = hospitalService.nameOf(next.getHospitalCode());
+            ReminderTask t = new ReminderTask();
+            t.setUserId(userId);
+            t.setMemberId(memberId);
+            t.setRefType(ReminderTask.REF_BOOKING);
+            t.setRefId(next.getId());
+            t.setTitle("明天在" + hospital + "空腹抽血，今晚 22 点后禁食");
+            t.setDetail("就诊时间 " + next.getVisitTime().toLocalDate() + " "
+                    + next.getVisitTime().toLocalTime().withSecond(0) + "，科室：" + next.getDepartment()
+                    + "。请从今晚 22 点后停止进食，可少量饮水。");
+            // reason 是"为什么提醒你"，不是"提醒你什么"—— 这句话不带 forget-me-not 之外的任何要求
+            t.setReason("距「" + next.getDepartment() + "」就诊还有 " + hours
+                    + " 小时，且该科室的检查需要空腹");
+            t.setDueAt(dueAt);
+            t.setDedupeKey(key);
+            t.setStatus(ReminderTask.STATUS_PENDING);
+            out.add(t);
+        }
         return out;
     }
 
